@@ -3,6 +3,11 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.43.2] - 2026-11-28 16:00
+
+### Changed
+- **Short description.** Updated Papier's desktop entry and site metadata to the concise "Clipboard manager" label.
+
 ## [0.43.1] - 2026-11-28 14:41
 
 ### Added
@@ -615,6 +620,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.43.2]: https://github.com/sachahjkl/papier/releases/tag/v0.43.2
 [0.43.1]: https://github.com/sachahjkl/papier/releases/tag/v0.43.1
 [0.43.0]: https://github.com/sachahjkl/papier/releases/tag/v0.43.0
 [0.42.0]: https://github.com/sachahjkl/papier/releases/tag/v0.42.0

@@ -29,52 +29,41 @@
 
   <figure class="shot wide">
     <a class="frame" href="img/main.png"><img src="img/main.png" alt="Papier's window: the history on the left, a snippet of code in full on the right" loading="lazy"></a>
-    <figcaption>The history on the left, the entry in full beside it; the search and the filters in the title bar.</figcaption>
+    <figcaption>History and preview.</figcaption>
   </figure>
 
   <section id="features" class="grid">
     <article class="card">
       <h3>Every kind of copy</h3>
-      <p>Text, the HTML a browser or an editor gives with it, images (PNG, JPEG, WebP, GIF, BMP, SVG) and files copied in a
-        file manager. Put back, an entry offers every type it had, so a rich paste stays rich.</p>
+      <p>Text, rich HTML, images and files.</p>
     </article>
     <article class="card">
       <h3>Fast to reach</h3>
-      <p>One process for the session, in the notification area. Bind <code>papier toggle</code> to a key: the window comes
-        up in a few milliseconds, the newest entry selected, the keyboard in the search.</p>
+      <p>Bind <code>papier toggle</code> to a key.</p>
     </article>
     <article class="card">
       <h3>Search as you type</h3>
-      <p>Every word you type narrows the list, case ignored. Tab switches between All, Text, Images, Files and Pinned.
-        Enter puts the entry back; Alt+1 to Alt+9 the first nine.</p>
+      <p>Filters: All, Text, Images, Files, Pinned.</p>
     </article>
     <article class="card">
       <h3>Pinned entries</h3>
-      <p>Ctrl+P pins an entry: it stays whatever the limits of the history, and the Pinned filter lists them.</p>
+      <p>Ctrl+P keeps an entry.</p>
     </article>
     <article class="card">
       <h3>Secrets stay secret</h3>
-      <p>What a password manager marks as a secret (KeePassXC and others: <code>x-kde-passwordManagerHint</code>) is never
-        recorded. Types of your own can be left out too.</p>
+      <p>Password-manager copies are never recorded.</p>
     </article>
     <article class="card">
       <h3>The clipboard kept</h3>
-      <p>When the program you copied from quits and the clipboard empties, Papier puts the last entry back.</p>
+      <p>Restored when the source program quits.</p>
     </article>
     <article class="card">
       <h3>Light on the machine</h3>
-      <p>0 % CPU at rest, hidden or shown. The list builds only the rows in view, whatever the length of the history. The
-        same bytes copied twice are stored once.</p>
-    </article>
-    <article class="card">
-      <h3>Yours to set</h3>
-      <p>How many entries, for how long, what to record, the size limit, the primary selection, the colours (its own or one
-        of twenty palettes), the size of the window and of its text: <code>papier prefs</code>, <code>papier set</code>.</p>
+      <p>0 % CPU at rest.</p>
     </article>
     <article class="card">
       <h3>A command line too</h3>
-      <p><code>papier list</code>, <code>get</code>, <code>copy</code>, <code>pin</code>, <code>delete</code>,
-        <code>clear</code>: the history for your scripts, the bytes of an entry on the standard output.</p>
+      <p><code>papier list</code>, <code>get</code>, <code>copy</code>, <code>pin</code>, <code>delete</code>, <code>clear</code>.</p>
     </article>
   </section>
 
@@ -90,28 +79,23 @@
     <h2>Download</h2>
     <div class="cols">
       <div class="well">
-        <h3>The archive</h3>
-        <p>One program for Linux x64. Unpack it and run <code>./papier install</code>: a launcher in the applications menu,
-          <code>~/.local/bin/papier</code>, and the start with the session. Needs a Wayland compositor with data-control
-          (Hyprland, Sway, KDE Plasma, river, niri…), Vulkan, fontconfig.</p>
+        <h3>Linux</h3>
+        <p>Unpack and run <code>./papier install</code>. Needs Wayland with data-control, Vulkan, fontconfig.</p>
         <code><a href="https://github.com/sachahjkl/papier/releases/download/v{{version}}/papier-{{version}}-linux-x64.tar.gz">papier-{{version}}-linux-x64.tar.gz</a></code>
       </div>
       <div class="well">
         <h3>Windows</h3>
-        <p>One program for Windows 10 and 11 (x64). It shows the system's clipboard history, the one Win+V shows, at
-          Ctrl+Shift+ù. Unzip it and start <code>papier.exe</code>: its Setup installs it, with a launcher in the Start menu, <code>papier</code>
-          on your PATH, and the start with the session.</p>
+        <p>Windows 10 and 11, x64. Unzip and start <code>papier.exe</code>.</p>
         <code><a href="https://github.com/sachahjkl/papier/releases/download/v{{version}}/papier-{{version}}-windows-x64.zip">papier-{{version}}-windows-x64.zip</a></code>
       </div>
       <div class="well">
         <h3>Nix</h3>
-        <p>The flake builds Papier from source with everything it needs: <code>nix run github:sachahjkl/papier</code>, or
-          add <code>packages.x86_64-linux.default</code> to your configuration.</p>
+        <p>Or <code>nix run github:sachahjkl/papier</code>.</p>
         <code>nix profile add github:sachahjkl/papier</code>
       </div>
     </div>
-    <p class="small">Then bind a key, for Hyprland: <code>bind = SUPER, V, exec, papier toggle</code>. The <a href="https://github.com/sachahjkl/papier#readme">README</a> says the rest.</p>
   </section>
+  <p class="small">Hyprland: <code>bind = SUPER, V, exec, papier toggle</code> · <a href="https://github.com/sachahjkl/papier#readme">README</a></p>
 </main>
 
 <!-- site-footer -->

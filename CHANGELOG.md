@@ -3,6 +3,16 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.43.1] - 2026-11-28 14:41
+
+### Added
+- **An overlay over every window** (Linux, opt-in: `papier set window.overlay true`): Papier shows above every window as a launcher does, on a compositor with the layer shell: the desktop dimmed, the history in a panel in the middle of the screen, the keyboard in the search from the start; a click beside the panel hides it, as Escape does.
+
+### Fixed
+- **Image previews stay connected to the active history database.** The image decoder now keeps a persistent database connection instead of reopening `history.db` by path on every click or thumbnail, preventing previews from failing after a bind-mount change and distinguishing a missing image from an unsupported format.
+- **The first start on a new history**: Papier could stop at once with "the history cannot be opened: database is locked", when its two threads made the history's file at the same moment.
+- **The window manager's close key hides the window**: a close from the compositor (Hyprland's or sway's close key, `swaymsg kill`) froze the window and made Papier's memory grow by tens of megabytes a second; it now hides the window, as Escape does.
+
 ## [0.43.0] - 2026-11-21 18:49
 
 ### Changed
@@ -605,6 +615,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.43.1]: https://github.com/sachahjkl/papier/releases/tag/v0.43.1
 [0.43.0]: https://github.com/sachahjkl/papier/releases/tag/v0.43.0
 [0.42.0]: https://github.com/sachahjkl/papier/releases/tag/v0.42.0
 [0.41.0]: https://github.com/sachahjkl/papier/releases/tag/v0.41.0

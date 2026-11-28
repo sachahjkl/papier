@@ -28,7 +28,7 @@ project :: proc() -> toolbox.Project {
 		name = "papier", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.odin", version_line = "APP_VERSION :: ", program = PROGRAM,
 		launcher = {default_rule = "wait", others = "(none),toggle,--hidden", refuses_exit = 2},
-		title = "Papier", description = "A fast clipboard history, searched as you type.",
+		title = "Papier", description = "Clipboard manager",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
 		// (live and shots drive the release build over CDP: Devtools; only the icons papier names: Lucide_Subset; a
 		// ```mermaid block of a Markdown entry drawn: Mermaid)

@@ -24,7 +24,7 @@ SITE_LD :: [?][2]string{
 
 site_meta :: proc() -> tk_site.Meta {
 	// Where the site is published, what it is: the one place that says it (the vendor's fields are the toolkit's).
-	m := tk_site.meta_default(name = "Papier", url = "https://papier.froment.software/", repository = REPOSITORY, tagline = "A fast clipboard history, searched as you type", theme = "#131315", accent = "#cbbca3")
+	m := tk_site.meta_default(name = "Papier", url = "https://papier.froment.software/", repository = REPOSITORY, tagline = "Clipboard manager", theme = "#131315", accent = "#cbbca3")
 	@(static) ld := SITE_LD
 	m.ld_fields = ld[:]   // (static: the site command keeps the Meta as long as the tool runs)
 	m.shop = SHOP

@@ -1,5 +1,5 @@
 {
-  description = "papier: a fast clipboard history, searched as you type.";
+  description = "Papier: clipboard manager.";
 
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
@@ -130,7 +130,7 @@
           name = "papier";
           desktopName = "Papier";
           genericName = "Clipboard Manager";
-          comment = "A fast clipboard history, searched as you type.";
+          comment = "Clipboard manager";
           exec = "papier";
           icon = "papier";
           categories = ["Utility"];
@@ -153,7 +153,7 @@
       '';
 
       meta = {
-        description = "A fast clipboard history, searched as you type.";
+        description = "Clipboard manager";
         homepage = "https://papier.froment.software/";
         license = lib.licenses.mit;
         platforms = [system];

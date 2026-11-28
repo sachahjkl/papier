@@ -25,7 +25,7 @@ ICON_PNGS := [?]desktop.Icon{
 papier_identity :: proc() -> desktop.Identity {
 	sync.once_do(&identity_once, proc() {
 		id := desktop.identity_of("Froment Software", APP_TITLE, APP_NAME, runtime.heap_allocator())
-		id.description = "The clipboard's history: text, rich text, images and files, searched and put back in a keystroke."
+		id.description = "Clipboard manager"
 		id.generic_name, id.categories, id.keywords = "Clipboard Manager", "Utility;", "clipboard;history;copy;paste;"
 		id.uninstall_arguments = "--setup"   // (Settings > Apps: the install's dialog, its Uninstall)
 		identity = id

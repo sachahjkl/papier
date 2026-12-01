@@ -418,7 +418,7 @@ build_title :: proc(app: ^App, em: f32) {
 	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FIELD_EM) + 2 * (ui.MACHINED_OVERFLOW_PX + HALO_ROOM_PX) * ui.scale())})
 	if ui.title_bar("###titlebar") {
 		ui.space(ui.SPACE_2)
-		glyph(app, lucide.CLIPBOARD, em * 1.8, ui.color("accent"))
+		ui.logo("###logo", em * 1.4)
 		ui.space(ui.ICON_GAP)
 		// (the list's fold button: the list's first row is an entry, which scrolls; here it is above the list, at the same
 		// pixel open and folded)

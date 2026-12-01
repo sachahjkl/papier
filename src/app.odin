@@ -168,6 +168,7 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	// standard_watch reads keys.custom and keys.aliases into the keymap below)
 	ui.keymap_known(&app.keymap, slice.enumerated_array(&ACTIONS))
 	ui.keymap_use(&h.state, &app.keymap)
+	ui.set_logo(&h.state, {ICON_PNGS[1].png, ICON_PNGS[2].png, ICON_PNGS[3].png})
 	qr_register(app)
 	// (a message said between two builds, a task's result, shows in this window's state)
 	app.announcer = {mode = app.settings.messages, window = win, state = &h.state}

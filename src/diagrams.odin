@@ -40,8 +40,8 @@ diagrams_make :: proc(doc: ^markdown.Doc) -> []Diagram {
 		code := markdown.block_text(doc, n)
 		d := Diagram{fence = fence}
 		why: string
-		d.light, why = mermaid.diagram(code, false)
-		if why == "" { d.dark, why = mermaid.diagram(code, true) }
+		d.light, why = mermaid.diagram(code, "default")
+		if why == "" { d.dark, why = mermaid.diagram(code, "dark") }
 		if why != "" {
 			svg.destroy(&d.light)
 			d.why = strings.clone(first_line(why))

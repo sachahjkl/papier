@@ -239,9 +239,11 @@ live_window :: proc(l: ^Live) {
 	check(l, cdp.wait_for(&c, "Graphite", SESSION_WAIT), "the settings show the themes")
 	check(l, cdp.click_text(&c, "Graphite"), "click Graphite's card")
 	saved := false
-	for _ in 0 ..< 50 {
+	// (the preferences are written after a delay, longer on a software renderer: the same bound as the other waits)
+	saved_by := time.tick_add(time.tick_now(), SESSION_WAIT)
+	for !saved && time.tick_diff(time.tick_now(), saved_by) > 0 {
 		if data, err := os.read_entire_file(fmt.tprintf("%s/prefs", cfg), context.temp_allocator); err == nil && strings.contains(string(data), "appearance.theme\tGraphite") { saved = true; break }
-		time.sleep(100 * time.Millisecond)
+		time.sleep(SESSION_POLL)
 	}
 	check(l, saved, "the theme is in %s/prefs", cfg)
 	prefs: string

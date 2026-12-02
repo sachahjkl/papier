@@ -16,6 +16,22 @@
         "type": "github"
       }
     },
+    "flake-compat_2": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1767039857,
+        "narHash": "sha256-vNpUSpF5Nuw8xvDLj2KCwwksIbjua2LZCqhV1LNRDns=",
+        "owner": "NixOS",
+        "repo": "flake-compat",
+        "rev": "5edf11c44bc78a0d334f6334cdaf7d60d732daab",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "flake-compat",
+        "type": "github"
+      }
+    },
     "git-hooks": {
       "inputs": {
         "flake-compat": "flake-compat",
@@ -36,20 +52,46 @@
         "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1"
       }
     },
-    "gui_toolkit": {
-      "flake": false,
+    "git-hooks_2": {
+      "inputs": {
+        "flake-compat": "flake-compat_2",
+        "nixpkgs": [
+          "gui_toolkit",
+          "nixpkgs"
+        ]
+      },
       "locked": {
-        "lastModified": 1796221693,
-        "narHash": "sha256-8Oh8aLv/YZRMJ2ulUTyLJGF79wPum/KPWvgXKaoalcw=",
+        "lastModified": 1793686154,
+        "narHash": "sha256-Zb/0L3soxrkfcrywpfp0J++0WFLB3tzh0Xtx9up+VNc=",
+        "rev": "204b6977e00caac19e2313015a598543ca7be150",
+        "revCount": 1265,
+        "type": "tarball",
+        "url": "https://api.flakehub.com/f/pinned/cachix/git-hooks.nix/0.1.1265%2Brev-204b6977e00caac19e2313015a598543ca7be150/01a1a27b-21bc-7563-8b9b-5aa927dae9c6/source.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1"
+      }
+    },
+    "gui_toolkit": {
+      "inputs": {
+        "git-hooks": "git-hooks_2",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796246567,
+        "narHash": "sha256-bEh4POS0BVLwgKH/Yw9PWajTL0SatqehtkKqAbnsEnc=",
         "owner": "sachahjkl",
         "repo": "gui_toolkit",
-        "rev": "5414a6dbf836cf42ea39a485f7d6142fcbcf96cf",
+        "rev": "44b2c25abd8a4b0d252640e04035ca58ee4808e4",
         "type": "github"
       },
       "original": {
         "owner": "sachahjkl",
         "repo": "gui_toolkit",
-        "rev": "5414a6dbf836cf42ea39a485f7d6142fcbcf96cf",
+        "rev": "44b2c25abd8a4b0d252640e04035ca58ee4808e4",
         "type": "github"
       }
     },

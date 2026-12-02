@@ -16,34 +16,24 @@ permissions:
 jobs:
   # Linux: built in Debian 12 (glibc 2.36): the archive starts on Debian 12, Ubuntu 22.04 and later, and the distributions of
   # their age; its packages come from deb.debian.org, not from one distribution's mirror on the runner.
+  # tk build_native auto-fetches gui_toolkit's prebuilt glibc 2.36 gt-native-linux-x64.tar.gz (no Rust/Cargo install).
   release:
     name: Linux x64
     runs-on: ubuntu-24.04
     container: debian:bookworm
     timeout-minutes: 40
     steps:
-      - name: git, curl, the GitHub CLI, Rust
+      - name: git, curl, the GitHub CLI
         run: |
           apt-get update -qq
           apt-get install -y -qq git ca-certificates curl jq gh binutils xz-utils >/dev/null
           git config --global --add safe.directory '*'
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable >/dev/null
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - uses: actions/checkout@v4
         with:
           submodules: recursive
 
       - uses: ./.github/actions/setup-odin-linux
-
-      - name: Restore native library cache
-        id: cache-native
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-linux-release-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Restore SQLite cache
         id: cache-sqlite
@@ -55,20 +45,12 @@ jobs:
           key: sqlite-linux-release-v1-${{ hashFiles('ext/sqlite/**', 'tools/papiertool/build.odin') }}
 
       - name: Build and test
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build
           odin build tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool -vet
           build/papiertool check
-
-      - name: Save native library cache
-        if: always() && steps.cache-native.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-linux-release-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Save SQLite cache
         if: always() && steps.cache-sqlite.outputs.cache-hit != 'true'
@@ -114,15 +96,6 @@ jobs:
 
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
 
-      - name: Restore native library cache
-        id: cache-native
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-windows-release-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
-
       - name: Restore D3D12 runtime cache
         id: cache-d3d12
         uses: actions/cache/restore@v6
@@ -142,6 +115,7 @@ jobs:
       - name: Build, test, package
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
@@ -155,16 +129,6 @@ jobs:
             build/papiertool.exe package
           }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Save native library cache
-        if: always() && steps.cache-native.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-windows-release-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Save D3D12 runtime cache
         if: always() && steps.cache-d3d12.outputs.cache-hit != 'true'

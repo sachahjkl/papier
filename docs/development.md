@@ -5,10 +5,11 @@
 ```sh
 git clone --recurse-submodules https://github.com/sachahjkl/papier
 cd papier
-nix develop        # the pinned Odin, Rust, sway and wl-clipboard for the live test, the git hooks
+nix develop        # the pinned Odin, prebuilt gt_native, sway and wl-clipboard for the live test, the git hooks
 ```
 
-Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, cargo (the toolkit's native library), fontconfig; sway and wl-clipboard
+Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, fontconfig (`tk build_native` fetches the toolkit's
+prebuilt native library; cargo is needed only to rebuild it locally with `GT_NATIVE_BUILD_LOCAL=1`); sway and wl-clipboard
 for `papiertool live`.
 
 ## papiertool

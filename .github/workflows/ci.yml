@@ -18,8 +18,8 @@ permissions:
   id-token: write
 
 jobs:
-  # Linux: the flake's development shell (nix develop), as on a developer's machine: Odin, cargo, sway, wl-clipboard,
-  # Mesa's lavapipe, from the NixOS and homelab caches. No distribution's package mirror in the way.
+  # Linux: the flake's development shell (nix develop), as on a developer's machine: Odin, prebuilt gt_native
+  # (GT_NATIVE_PREBUILT from cache.froment.software), sway, wl-clipboard, Mesa's lavapipe. No Cargo build.
   linux:
     name: Linux x64
     runs-on: ubuntu-24.04
@@ -30,27 +30,6 @@ jobs:
           submodules: recursive
 
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@v6.2.0
-
-      # (pull the prebuilt native library from cache.froment.software without building locally; on a miss, fall back to
-      # the GitHub Actions cache and a fast parallel no-LTO Cargo build below)
-      - name: Prebuilt native library from Nix cache
-        id: nix-native
-        run: |
-          if out="$(nix build --no-link --print-out-paths --max-jobs 0 .#gt-native 2>/dev/null)"; then
-            mkdir -p ext/gui_toolkit/build/native
-            cp "$out/libgt_native.a" "$out/STAMP" ext/gui_toolkit/build/native/
-            echo "hit=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Restore native library cache
-        id: cache-native
-        if: steps.nix-native.outputs.hit != 'true'
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-linux-ci-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Restore SQLite cache
         id: cache-sqlite
@@ -87,11 +66,9 @@ jobs:
           mesa="$(nix build --no-link --print-out-paths --inputs-from . nixpkgs#mesa | head -1)"
           echo "VK_DRIVER_FILES=$(find "$mesa" -name 'lvp_icd*.json' | head -1)" >> "$GITHUB_ENV"
 
-      # (CI uses fast parallel Rust builds without fat LTO on a cache miss; shipping builds in release.yml and flake.nix keep fat LTO)
       - name: papiertool check
         env:
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          GH_TOKEN: ${{ github.token }}
         run: |
           nix develop --command sh -c '
             set -e
@@ -99,16 +76,6 @@ jobs:
             odin build tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool -vet
             build/papiertool check
           '
-
-      - name: Save native library cache
-        if: always() && steps.nix-native.outputs.hit != 'true' && steps.cache-native.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ext/gui_toolkit/build/native/libgt_native.a
-            ext/gui_toolkit/build/native/STAMP
-          key: native-linux-ci-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Save SQLite cache
         if: always() && steps.cache-sqlite.outputs.cache-hit != 'true'
@@ -137,6 +104,7 @@ jobs:
 
   # Windows: odin check -vet, the unit tests (the system's clipboard history, turned on for the runner's user, read and
   # changed through the Windows Runtime), a release build of the windows subsystem, the archive.
+  # tk build_native auto-fetches gui_toolkit's verified prebuilt gt-native-windows-x64.zip (no Cargo build).
   windows:
     name: Windows x64
     runs-on: windows-2025
@@ -147,15 +115,6 @@ jobs:
           submodules: recursive
 
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
-
-      - name: Restore native library cache
-        id: cache-native
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-windows-ci-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Restore D3D12 runtime cache
         id: cache-d3d12
@@ -176,12 +135,10 @@ jobs:
           # may still have none, and the test says so)
           Get-Service cbdhsvc_* -ErrorAction SilentlyContinue | ForEach-Object { Restart-Service $_.Name -Force -ErrorAction Continue }
 
-      # (CI uses fast parallel Rust builds without fat LTO on a cache miss; shipping builds in release.yml keep fat LTO)
       - name: papiertool check, package
         shell: pwsh
         env:
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
           odin build tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool.exe -vet
@@ -190,16 +147,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/papiertool.exe package
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
-      - name: Save native library cache
-        if: always() && steps.cache-native.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ext/gui_toolkit/build/native/gt_native.lib
-            ext/gui_toolkit/build/native/STAMP
-          key: native-windows-ci-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
 
       - name: Save D3D12 runtime cache
         if: always() && steps.cache-d3d12.outputs.cache-hit != 'true'

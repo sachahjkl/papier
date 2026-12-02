@@ -77,30 +77,16 @@
     in
       builtins.head (builtins.match ''APP_VERSION :: "([^"]+)".*'' line);
 
-    # papier, built from this tree as the release is: papiertool build release.
-    papier = pkgs.stdenv.mkDerivation {
-      pname = "papier";
-      inherit version;
-      src = lib.fileset.toSource {
-        root = ./.;
-        fileset = lib.fileset.difference ./. (lib.fileset.unions (map lib.fileset.maybeMissing [./site ./build ./ext/gui_toolkit]));
-      };
-      # (the toolkit from its input, where the submodule goes; writable: its build writes the native library there)
-      postUnpack = ''
-        mkdir -p $sourceRoot/ext
-        cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
-        chmod -R u+w $sourceRoot/ext/gui_toolkit
-      '';
+    # The toolkit's native Rust library (text, mermaid, webp), built in its own derivation so papier's Odin edits skip
+    # Cargo completely and reuse this cached output from https://cache.froment.software.
+    gtNative = pkgs.stdenv.mkDerivation {
+      pname = "papier-gt-native";
+      version = "0.1.0";
+      src = gui_toolkit;
       # the crates of the toolkit's native library (its lock lists every part, text and Mermaid among them), vendored:
       # cargo makes no request
       cargoDeps = pkgs.rustPlatform.importCargoLock {lockFile = "${gui_toolkit}/native/gt/Cargo.lock";};
-
-      nativeBuildInputs = [odin pkgs.cargo pkgs.rustc pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems pkgs.makeWrapper];
-      buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
-      # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
-      runtimeDependencies = runtime;
-      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
-      NIX_ENFORCE_PURITY = 0;
+      nativeBuildInputs = [odin pkgs.cargo pkgs.rustc pkgs.clang pkgs.lld];
 
       configurePhase = ''
         runHook preConfigure
@@ -115,6 +101,58 @@
         export CARGO_NET_OFFLINE=true
         runHook postConfigure
       '';
+
+      buildPhase = ''
+        runHook preBuild
+        mkdir -p build
+        odin build tools/tk -out:build/tk
+        build/tk build_native -features:text,mermaid,webp
+        runHook postBuild
+      '';
+
+      installPhase = ''
+        runHook preInstall
+        install -Dm644 build/native/libgt_native.a $out/libgt_native.a
+        install -Dm644 build/native/STAMP $out/STAMP
+        runHook postInstall
+      '';
+    };
+
+    # papier, built from this tree as the release is: papiertool build release.
+    papier = pkgs.stdenv.mkDerivation {
+      pname = "papier";
+      inherit version;
+      src = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.difference (lib.fileset.unions [
+          ./src
+          ./tools
+          ./assets
+          ./i18n
+          ./ext/sqlite
+          ./docs/configuration.md
+          ./LICENSE
+          ./README.md
+          ./CHANGELOG.md
+          ./odin.version
+        ]) (lib.fileset.maybeMissing ./src/md);
+      };
+      # (the toolkit from its input, where the submodule goes, with the prebuilt native library and its stamp so
+      # papiertool skips Cargo completely)
+      postUnpack = ''
+        mkdir -p $sourceRoot/ext
+        cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
+        chmod -R u+w $sourceRoot/ext/gui_toolkit
+        mkdir -p $sourceRoot/ext/gui_toolkit/build/native
+        cp ${gtNative}/libgt_native.a ${gtNative}/STAMP $sourceRoot/ext/gui_toolkit/build/native/
+      '';
+
+      nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems pkgs.makeWrapper];
+      buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
+      # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
+      runtimeDependencies = runtime;
+      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
+      NIX_ENFORCE_PURITY = 0;
 
       buildPhase = ''
         runHook preBuild
@@ -171,6 +209,7 @@
   in {
     packages.${system} = {
       inherit papier odin;
+      gt-native = gtNative;
       default = papier;
     };
     apps.${system}.default = {

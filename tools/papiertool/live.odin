@@ -64,8 +64,18 @@ line_count :: proc(list: string) -> int {
 }
 
 run_live :: proc(args: []string) -> cli.Exit {
-	keep := len(args) > 0 && args[0] == "--keep"
-	if !toolbox.program_build(build_options()) { return .Failed }
+	keep, no_build := false, false
+	for a in args {
+		switch a {
+		case "--keep":     keep = true
+		case "--no-build": no_build = true
+		}
+	}
+	if no_build {
+		if !os.exists(PROGRAM) { fmt.eprintfln("papiertool live: %s is not built", PROGRAM); return .Failed }
+	} else if !toolbox.program_build(build_options()) {
+		return .Failed
+	}
 	l: Live
 	if why := session_start(&l.session, LIVE_DIR); why != "" {
 		fmt.eprintfln("papiertool live: %s", why)

@@ -86,7 +86,7 @@ commands :: proc() -> []toolbox.Command {
 	when ODIN_OS == .Linux {
 		append(&list,
 			toolbox.Command{name = "shots", usage = "[--out folder]: the pictures of the README and the site, the program's own frames in a sway nobody sees", run = run_shots},
-			toolbox.Command{name = "live", usage = "[--keep]: the real program in a sway nobody sees: copies of each kind, a secret, the window hidden and shown", run = run_live},
+			toolbox.Command{name = "live", usage = "[--keep] [--no-build]: the real program in a sway nobody sees: copies of each kind, a secret, the window hidden and shown", run = run_live},
 		)
 	}
 	return list[:]

@@ -1,9 +1,9 @@
 name: Release
 
-# A version tag vX.Y.Z (papiertool ship makes it) builds papier and publishes it: the Linux and the Windows archives, each
-# with its SHA-256, the programs alone and their update manifests signed by the secret UPDATE_SIGNING_KEY (what installed
-# copies update themselves from), on a GitHub release whose notes are the changelog's section of that version. The Linux job makes the
-# release; the Windows job adds its archive. The tag must be APP_VERSION's (papiertool package checks).
+# A version tag vX.Y.Z (papiertool ship makes it) builds papier on Linux and Windows in parallel, then publishes the
+# GitHub release: both archives, each with its SHA-256, the programs alone and their update manifests signed by the
+# secret UPDATE_SIGNING_KEY (what installed copies update themselves from), with notes from the changelog's section of
+# that version. The tag must be APP_VERSION's (papiertool package checks).
 on:
   push:
     tags: ['v*']
@@ -17,6 +17,7 @@ jobs:
   # Linux: built in Debian 12 (glibc 2.36): the archive starts on Debian 12, Ubuntu 22.04 and later, and the distributions of
   # their age; its packages come from deb.debian.org, not from one distribution's mirror on the runner.
   release:
+    name: Linux x64
     runs-on: ubuntu-24.04
     container: debian:bookworm
     timeout-minutes: 40
@@ -35,43 +36,75 @@ jobs:
 
       - uses: ./.github/actions/setup-odin-linux
 
+      - name: Restore native library cache
+        id: cache-native
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/native/libgt_native.a
+            ext/gui_toolkit/build/native/STAMP
+          key: native-linux-release-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+
+      - name: Restore SQLite cache
+        id: cache-sqlite
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            build/sqlite/libsqlite3.a
+            build/sqlite/STAMP
+          key: sqlite-linux-release-v1-${{ hashFiles('ext/sqlite/**', 'tools/papiertool/build.odin') }}
+
       - name: Build and test
         run: |
           mkdir -p build
           odin build tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool -vet
           build/papiertool check
 
+      - name: Save native library cache
+        if: always() && steps.cache-native.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/native/libgt_native.a
+            ext/gui_toolkit/build/native/STAMP
+          key: native-linux-release-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+
+      - name: Save SQLite cache
+        if: always() && steps.cache-sqlite.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            build/sqlite/libsqlite3.a
+            build/sqlite/STAMP
+          key: sqlite-linux-release-v1-${{ hashFiles('ext/sqlite/**', 'tools/papiertool/build.odin') }}
+
       - name: Package
         if: startsWith(github.ref, 'refs/tags/')
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
-        run: build/papiertool package ${{ github.ref_name }}
+        run: |
+          build/papiertool package ${{ github.ref_name }}
+          build/papiertool notes ${{ github.ref_name }} > build/notes.md
 
       - name: Package (a try, unsigned)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: build/papiertool package
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
-          name: papier-linux-x64-try
+          name: papier-linux-x64
           path: build/dist/*
 
-      - name: Publish
+      - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          build/papiertool notes ${{ github.ref_name }} > build/notes.md
-          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
-            gh release upload "${{ github.ref_name }}" build/dist/* --clobber
-          else
-            gh release create "${{ github.ref_name }}" build/dist/* --title "papier ${GITHUB_REF_NAME#v}" --notes-file build/notes.md
-          fi
+        with:
+          name: release-notes
+          path: build/notes.md
 
   windows:
-    needs: release
-    if: startsWith(github.ref, 'refs/tags/')
+    name: Windows x64
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -80,6 +113,25 @@ jobs:
           submodules: recursive
 
       - uses: ./ext/gui_toolkit/.github/actions/setup-odin
+
+      - name: Restore native library cache
+        id: cache-native
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/native/gt_native.lib
+            ext/gui_toolkit/build/native/STAMP
+          key: native-windows-release-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+
+      - name: Restore D3D12 runtime cache
+        id: cache-d3d12
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
 
       - name: The clipboard history on
         shell: pwsh
@@ -97,11 +149,68 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/papiertool.exe check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          build/papiertool.exe package ${{ github.ref_name }}
+          if ("${{ github.ref }}".StartsWith("refs/tags/")) {
+            build/papiertool.exe package ${{ github.ref_name }}
+          } else {
+            build/papiertool.exe package
+          }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Save native library cache
+        if: always() && steps.cache-native.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/native/gt_native.lib
+            ext/gui_toolkit/build/native/STAMP
+          key: native-windows-release-v1-${{ hashFiles('ext/gui_toolkit/native/**', 'ext/gui_toolkit/tools/tk/native.odin') }}
+
+      - name: Save D3D12 runtime cache
+        if: always() && steps.cache-d3d12.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ext/gui_toolkit/build/D3D12
+            ext/gui_toolkit/build/d3d10warp.dll
+            ext/gui_toolkit/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: papier-windows-x64
+          path: build/dist/*
+
+  publish:
+    name: Publish
+    needs: [release, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: papier-linux-x64
+          path: dist/linux
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: papier-windows-x64
+          path: dist/windows
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: dist/notes
+
       - name: Publish
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.ref_name }}" (Get-ChildItem build/dist/*).FullName --clobber
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "${{ github.ref_name }}" >/dev/null 2>&1; then
+            gh release upload "${{ github.ref_name }}" dist/linux/* dist/windows/* --clobber
+          else
+            gh release create "${{ github.ref_name }}" dist/linux/* dist/windows/* --title "papier ${GITHUB_REF_NAME#v}" --notes-file dist/notes/notes.md
+          fi

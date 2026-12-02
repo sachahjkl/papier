@@ -3,6 +3,11 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.45.0] - 2026-12-02 23:08
+
+### Changed
+- **Compact settings with hover tooltips and smaller executables (`gui_toolkit` v0.375.0).** Settings now show each option's description in a 500 ms delayed hover tooltip on its name instead of an inline paragraph. Both Linux and Windows executables are smaller thanks to slim Mermaid diagrams (the 11 standard diagram families compiled with `opt-level = "z"`) and Linux `--gc-sections` dead-code elimination, and builds reuse the toolkit's prebuilt native library.
+
 ## [0.44.1] - 2026-12-02 15:51
 
 ### Fixed
@@ -634,6 +639,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.45.0]: https://github.com/sachahjkl/papier/releases/tag/v0.45.0
 [0.44.1]: https://github.com/sachahjkl/papier/releases/tag/v0.44.1
 [0.44.0]: https://github.com/sachahjkl/papier/releases/tag/v0.44.0
 [0.43.2]: https://github.com/sachahjkl/papier/releases/tag/v0.43.2

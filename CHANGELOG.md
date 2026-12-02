@@ -3,6 +3,15 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.44.0] - 2026-12-02 15:28
+
+### Added
+- **Binary cache for `nix run`**: `nix run github:sachahjkl/papier` downloads the built program from https://cache.froment.software instead of building it.
+
+### Changed
+- **Native Vulkan renderer on Linux and Direct3D 12 on Windows.** Linux draws with Vulkan directly instead of wgpu-native, starts at the screen's fractional Wayland scale on the first frame, and releases the graphics device when hidden at rest. Windows draws with Direct3D 12 (embedding the Agility SDK runtime in the single executable) and falls back to Vulkan when an older driver lacks Shader Model 6.9, with fixes for AltGr shortcuts, window occlusion, and clean update handoff.
+- **Papier's logo in the title bar, and Mermaid's own diagram layout.** The title bar shows papier's logo instead of a clipboard icon. Diagrams in Markdown entries keep the size of the text and scroll sideways instead of shrinking, and the monospace font is Paper Mono, with a chooser in Appearance › Text.
+
 ## [0.43.2] - 2026-11-28 16:00
 
 ### Changed
@@ -620,6 +629,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.44.0]: https://github.com/sachahjkl/papier/releases/tag/v0.44.0
 [0.43.2]: https://github.com/sachahjkl/papier/releases/tag/v0.43.2
 [0.43.1]: https://github.com/sachahjkl/papier/releases/tag/v0.43.1
 [0.43.0]: https://github.com/sachahjkl/papier/releases/tag/v0.43.0

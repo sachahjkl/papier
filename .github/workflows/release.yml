@@ -37,6 +37,7 @@ jobs:
 
       - name: Build and test
         run: |
+          mkdir -p build
           odin build tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool -vet
           build/papiertool check
 

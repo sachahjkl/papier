@@ -46,11 +46,20 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 }
 
 // What goes beside the program in a release's archive: the file, and its name there (the icons' licence is the
-// toolkit's).
-@(rodata)
-RELEASE_FILES := [?][2]string{
-	{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-	{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+// toolkit's; on Windows, the Agility SDK licence accompanies the embedded D3D12 runtime).
+when ODIN_OS == .Windows {
+	@(rodata)
+	RELEASE_FILES := [?][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{"ext/gui_toolkit/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
+	}
+} else {
+	@(rodata)
+	RELEASE_FILES := [?][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+	}
 }
 
 // papier's texts, from its code, into i18n/<language>.txt (the program embeds them: src/app.odin).

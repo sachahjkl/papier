@@ -5,11 +5,10 @@
 ```sh
 git clone --recurse-submodules https://github.com/sachahjkl/papier
 cd papier
-nix develop        # the pinned Odin with wgpu-native, Rust, sway and wl-clipboard for the live test, the git hooks
+nix develop        # the pinned Odin, Rust, sway and wl-clipboard for the live test, the git hooks
 ```
 
-Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, cargo (the toolkit's text library), wgpu-native's static
-library in Odin's `vendor/wgpu/lib` (`odin run ext/gui_toolkit/tools/tk -- fetch_wgpu`), fontconfig; sway and wl-clipboard
+Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, cargo (the toolkit's native library), fontconfig; sway and wl-clipboard
 for `papiertool live`.
 
 ## papiertool

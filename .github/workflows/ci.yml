@@ -34,11 +34,11 @@ jobs:
         with:
           server-url: https://cache.froment.software
 
-      # (the toolkit's text library: cargo's target directory, keyed by its sources)
+      # (the toolkit's native library: cargo's output, keyed by its sources)
       - uses: actions/cache@v4
         with:
-          path: ext/gui_toolkit/build/text
-          key: text-linux-nix-${{ hashFiles('ext/gui_toolkit/native/text/**', 'flake.lock') }}
+          path: ext/gui_toolkit/build/native
+          key: native-linux-nix-${{ hashFiles('ext/gui_toolkit/native/**', 'flake.lock') }}
 
       # (the shell's dbus reads its session bus's configuration where NixOS keeps it, /etc/dbus-1, which this runner does not
       # have: a session bus of its own for sway's dbus-run-session)

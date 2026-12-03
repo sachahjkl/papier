@@ -3,6 +3,14 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.45.1] - 2026-12-03 10:42
+
+### Removed
+- **Clear the history in the tray menu**: removed the one-click clear entry from the system tray icon menu so an accidental click cannot wipe clipboard history without confirmation; clearing remains available from the command palette and `papier clear`.
+
+### Fixed
+- **Windows white window on shortcut open**: updated to gui_toolkit 0.375.1, fixing the blank white window when reopening Papier via the global shortcut or waking from device rest on Windows.
+
 ## [0.45.0] - 2026-12-02 23:08
 
 ### Changed
@@ -639,6 +647,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.45.1]: https://github.com/sachahjkl/papier/releases/tag/v0.45.1
 [0.45.0]: https://github.com/sachahjkl/papier/releases/tag/v0.45.0
 [0.44.1]: https://github.com/sachahjkl/papier/releases/tag/v0.44.1
 [0.44.0]: https://github.com/sachahjkl/papier/releases/tag/v0.44.0

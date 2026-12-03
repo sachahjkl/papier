@@ -47,6 +47,9 @@ keyboard; a hidden one is shown. A toggle that looked at visibility alone hid th
   hidden window starts a new look.
 - The tray's click toggles by visibility alone: the click takes the keyboard from the window first (the taskbar's), so
   the focus rule would never hide it.
+- The tray's menu holds only "Show the history" and "Quit Papier". Clearing the history was removed from it: a single
+  accidental click in a compact notification-area menu wiped every non-pinned entry without confirmation. Clearing stays
+  in the command palette and `papier clear`.
 
 ## The order of show and hide
 

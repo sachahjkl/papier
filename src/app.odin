@@ -40,7 +40,7 @@ when PINS { FILTER_COUNT :: int(Filter.Pinned) + 1 } else { FILTER_COUNT :: int(
 
 
 // The tray menu's items.
-Tray_Item :: enum { None, Show, Clear, Quit }
+Tray_Item :: enum { None, Show, Quit }
 
 // Frames owed at a show (what it set off settles: the layout, the reveal of the selected row).
 FRAMES_AT_SHOW     :: 4
@@ -681,18 +681,24 @@ app_requests :: proc(app: ^App) {
 	app_reload(app)
 }
 
+// The tray menu's items in the language in use: only Show and Quit, with no destructive clear action that an accidental
+// click in the notification area could trigger without confirmation.
+tray_menu_items :: proc() -> [3]platform.Tray_Menu_Item {
+	return {
+		{id = int(Tray_Item.Show), text = i18n.tr("Show the history"), default = true},
+		{kind = .Separator},
+		{id = int(Tray_Item.Quit), text = i18n.tr("Quit Papier")},
+	}
+}
+
 // The tray menu, in the language in use; made again when the language changes (app_tray), as the system keeps the texts
 // it was given.
 @(private = "file")
 app_tray_menu :: proc(app: ^App) {
 	if app.tray == nil { return }
 	app.tray_language = i18n.version()
-	platform.tray_set_menu(app.tray, {
-		{id = int(Tray_Item.Show), text = i18n.tr("Show the history"), default = true},
-		{kind = .Separator},
-		{id = int(Tray_Item.Clear), text = i18n.tr("Clear the history (pinned entries stay)")},
-		{id = int(Tray_Item.Quit), text = i18n.tr("Quit Papier")},
-	})
+	items := tray_menu_items()
+	platform.tray_set_menu(app.tray, items[:])
 }
 
 @(private = "file")
@@ -704,9 +710,8 @@ app_tray :: proc(app: ^App) {
 		case .Click: app_toggle(app, by_visibility = true)
 		case .Menu_Item:
 			switch Tray_Item(e.item) {
-			case .Show:  app_show(app)
-			case .Clear: watcher_send(&app.watcher, {verb = .Clear})
-			case .Quit:  app.quit = true
+			case .Show: app_show(app)
+			case .Quit: app.quit = true
 			case .None:
 			}
 		}

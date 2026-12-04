@@ -45,7 +45,6 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
 - [infrastructure/one-process.md](infrastructure/one-process.md): why one resident process that hides its window, the
   second start, what the shortcut does (hide, show or bring to the front), the order of show and hide, the switch to an
   update
-- [infrastructure/formula-port.md](infrastructure/formula-port.md): the pure-Formula port (`src_fm/`), flat slot+slab
   history with BLAKE3 dedup, cached fuzzy+Frecency ranking, non-blocking `gt:tasks` persistence, and headless mode
 - [features/clipboard.md](features/clipboard.md): data-control instead of a focused window, papier's own copies, an
   empty selection, what a copy becomes (`plan_capture`, `classify`)

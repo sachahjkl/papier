@@ -1,0 +1,1184 @@
+module papier_fm
+
+// Pure-Formula clipboard history engine:
+// - Flat slot pool (`HISTORY_CAPACITY = 16384`) + contiguous byte slab (`HISTORY_SLAB_CAP = 4 MiB`)
+//   for zero per-entry heap allocations and O(1) insertion.
+// - O(1) BLAKE3 (`formula:crypto`) open-addressing deduplication index.
+// - Automatic content kind and syntax language detection (Text, Code, Markdown, Link, Color, Path).
+// - Cached fuzzy + Frecency ranking (`gt:ui.fuzzy_score` + `gt:ui.Frecency` + `formula:sort.pdq_sort`)
+//   that recomputes only when query, filter tab, or history version changes (never per frame).
+// - Undo/redo for entry delete, clear-unpinned, and content edit via `gt:undo.Stack`.
+// - Atomic JSON persistence (`gt:fsx` + `formula:json`), non-blocking async save via `gt:tasks`,
+//   and optional LZ4-compressed archive export/import via `formula:compress`.
+
+import "formula:compress"
+import "formula:crypto"
+import "formula:io"
+import "formula:json"
+import "formula:memory"
+import "formula:os"
+import "formula:sort"
+import "formula:strings"
+import "gt:base"
+import "gt:fsx"
+import "gt:syntax"
+import "gt:tasks"
+import "gt:ui"
+import "gt:undo"
+
+HISTORY_CAPACITY     :: 16384
+HISTORY_HASH_BUCKETS :: 32768
+HISTORY_HASH_MASK    :: HISTORY_HASH_BUCKETS - 1
+HISTORY_SLAB_CAP     :: 4 * 1024 * 1024
+HISTORY_QUERY_CAP    :: 256
+HISTORY_APP_NAME_CAP :: 32
+HISTORY_PREVIEW_MAX  :: 160
+HISTORY_SAVE_BUF_CAP :: 4 * 1024 * 1024
+
+BUCKET_EMPTY     :: i32(-1)
+BUCKET_TOMBSTONE :: i32(-2)
+
+UNDO_KIND_DELETE :: u16(101)
+UNDO_KIND_EDIT   :: u16(102)
+
+Entry_Kind :: enum u8 {
+	Text     = 0,
+	Code     = 1,
+	Markdown = 2,
+	Link     = 3,
+	Color    = 4,
+	Path     = 5,
+}
+
+Filter_Tab :: enum u8 {
+	All    = 0,
+	Pinned = 1,
+	Code   = 2,
+	Links  = 3,
+	Text   = 4,
+}
+
+FILTER_TAB_COUNT :: 5
+
+Entry :: struct {
+	id:             u64,
+	kind:           Entry_Kind,
+	lang:           syntax.Language,
+	blake3_hash:    crypto.Digest_256,
+	content_off:    u32,
+	content_len:    u32,
+	first_line_len: u16,
+	pinned:         bool,
+	favorite:       bool,
+	alive:          bool,
+	timestamp:      i64,
+	use_count:      u32,
+	source_app:     [HISTORY_APP_NAME_CAP]u8,
+	source_app_len: u8,
+}
+
+Ranked_Hit :: struct {
+	slot:      i32,
+	score:     i32,
+	timestamp: i64,
+}
+
+History_Store :: struct {
+	entries:        [HISTORY_CAPACITY]Entry,
+	slot_count:     int, // high-water allocated slots
+	alive_count:    int,
+
+	// Active slot indices in oldest-to-newest order (newest sits at `order[order_len - 1]`).
+	// Keeping newest at the tail makes append O(1) when seeding 10,000+ entries.
+	order:          [HISTORY_CAPACITY]i32,
+	order_len:      int,
+
+	// O(1) open-addressing hash table mapping `blake3_hash` -> slot index.
+	buckets:        [HISTORY_HASH_BUCKETS]i32,
+	tombstones:     int,
+
+	// Contiguous backing slab for entry UTF-8 content.
+	slab:           [HISTORY_SLAB_CAP]u8,
+	slab_used:      int,
+
+	next_id:        u64,
+	version:        u64,
+	frecency:       ui.Frecency,
+
+	// Cached query/filter results; recomputed strictly when inputs change.
+	filtered:       [HISTORY_CAPACITY]Ranked_Hit,
+	filtered_len:   int,
+	cached_version: u64,
+	cached_filter:  Filter_Tab,
+	cached_query:   [HISTORY_QUERY_CAP]u8,
+	cached_qlen:    int,
+	cache_valid:    bool,
+}
+
+// Non-blocking async save job submitted to `gt:tasks.Task_Pool`.
+History_Async_Save_Job :: struct {
+	file_path_buf: [512]u8,
+	file_path_len: int,
+	payload_buf:   [HISTORY_SAVE_BUF_CAP]u8,
+	payload_len:   int,
+	entry_count:   int,
+	ok:            bool,
+}
+
+// ============================================================================
+// Kind & Language Auto-Detection
+// ============================================================================
+
+kind_label :: proc "contextless" (k: Entry_Kind) -> string {
+	switch k {
+	case .Text:     return "text"
+	case .Code:     return "code"
+	case .Markdown: return "markdown"
+	case .Link:     return "link"
+	case .Color:    return "color"
+	case .Path:     return "path"
+	}
+	return "text"
+}
+
+kind_badge :: proc "contextless" (k: Entry_Kind) -> string {
+	switch k {
+	case .Text:     return "TXT"
+	case .Code:     return "COD"
+	case .Markdown: return "MD "
+	case .Link:     return "URL"
+	case .Color:    return "CLR"
+	case .Path:     return "PTH"
+	}
+	return "TXT"
+}
+
+kind_from_name :: proc "contextless" (name: string) -> Entry_Kind {
+	if strings.ascii_equal_fold(name, "code") do return .Code
+	if strings.ascii_equal_fold(name, "markdown") do return .Markdown
+	if strings.ascii_equal_fold(name, "link") do return .Link
+	if strings.ascii_equal_fold(name, "color") do return .Color
+	if strings.ascii_equal_fold(name, "path") do return .Path
+	return .Text
+}
+
+@(private)
+is_hex_digit :: proc "contextless" (b: u8) -> bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+@(private)
+hex_nibble :: proc "contextless" (b: u8) -> u8 {
+	if b >= '0' && b <= '9' do return b - '0'
+	if b >= 'a' && b <= 'f' do return b - 'a' + 10
+	if b >= 'A' && b <= 'F' do return b - 'A' + 10
+	return 0
+}
+
+// Parses `#RGB`, `#RRGGBB`, or `#RRGGBBAA` into a `base.Color` for swatch preview.
+parse_color_hex :: proc "contextless" (text: string) -> (col: base.Color, ok: bool) {
+	t := strings.trim_space(text)
+	if len(t) < 4 || t[0] != '#' do return base.Color{}, false
+	hex := t[1:]
+	if len(hex) != 3 && len(hex) != 6 && len(hex) != 8 do return base.Color{}, false
+	for b in transmute([]u8)hex {
+		if !is_hex_digit(b) do return base.Color{}, false
+	}
+	if len(hex) == 3 {
+		r := hex_nibble(hex[0]) * 17
+		g := hex_nibble(hex[1]) * 17
+		b := hex_nibble(hex[2]) * 17
+		return base.color_rgb(r, g, b), true
+	}
+	r := (hex_nibble(hex[0]) << 4) | hex_nibble(hex[1])
+	g := (hex_nibble(hex[2]) << 4) | hex_nibble(hex[3])
+	b := (hex_nibble(hex[4]) << 4) | hex_nibble(hex[5])
+	a := u8(255)
+	if len(hex) == 8 {
+		a = (hex_nibble(hex[6]) << 4) | hex_nibble(hex[7])
+	}
+	return base.color_rgba(r, g, b, a), true
+}
+
+@(private)
+has_newline :: proc "contextless" (text: string) -> bool {
+	return strings.index_byte(text, '\n') >= 0
+}
+
+// Auto-detects the clipboard entry kind and `gt:syntax.Language` from text content.
+detect_kind_and_lang :: proc "contextless" (text: string) -> (kind: Entry_Kind, lang: syntax.Language) {
+	trimmed := strings.trim_space(text)
+	if len(trimmed) == 0 do return .Text, .Plain
+
+	single_line := !has_newline(trimmed)
+
+	// 1. Color literals: `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(...)`, `hsl(...)`, `oklch(...)`.
+	if single_line {
+		if _, ok_hex := parse_color_hex(trimmed); ok_hex {
+			return .Color, .Plain
+		}
+		if (strings.has_prefix(trimmed, "rgb(") || strings.has_prefix(trimmed, "rgba(") ||
+			strings.has_prefix(trimmed, "hsl(") || strings.has_prefix(trimmed, "oklch(")) &&
+			trimmed[len(trimmed) - 1] == ')' {
+			return .Color, .Plain
+		}
+	}
+
+	// 2. Single-line URLs / Links.
+	if single_line && strings.index_byte(trimmed, ' ') < 0 {
+		if strings.has_prefix(trimmed, "https://") || strings.has_prefix(trimmed, "http://") ||
+			strings.has_prefix(trimmed, "ftp://") || strings.has_prefix(trimmed, "mailto:") {
+			return .Link, .Plain
+		}
+	}
+
+	// 3. Single-line filesystem paths (Unix absolute/home/relative or Windows drive).
+	if single_line && len(trimmed) >= 2 {
+		is_unix_path := (trimmed[0] == '/' && len(trimmed) > 1 && trimmed[1] != '/') ||
+			strings.has_prefix(trimmed, "~/") ||
+			strings.has_prefix(trimmed, "./") ||
+			strings.has_prefix(trimmed, "../")
+		is_win_path := len(trimmed) >= 3 &&
+			((trimmed[0] >= 'A' && trimmed[0] <= 'Z') || (trimmed[0] >= 'a' && trimmed[0] <= 'z')) &&
+			trimmed[1] == ':' && (trimmed[2] == '\\' || trimmed[2] == '/')
+		if is_unix_path || is_win_path {
+			// Avoid misclassifying shell commands with flags or spaces + pipes.
+			if strings.index_byte(trimmed, '|') < 0 && strings.index_byte(trimmed, ';') < 0 {
+				return .Path, .Plain
+			}
+		}
+	}
+
+	// 4. JSON objects or arrays.
+	if (trimmed[0] == '{' && trimmed[len(trimmed) - 1] == '}') ||
+		(trimmed[0] == '[' && trimmed[len(trimmed) - 1] == ']') {
+		if strings.contains(trimmed, "\":") || strings.contains(trimmed, "\" :") {
+			return .Code, .Json
+		}
+	}
+
+	// 5. Shell scripts & shebangs.
+	if strings.has_prefix(trimmed, "#!/") || strings.has_prefix(trimmed, "export ") ||
+		strings.has_prefix(trimmed, "set -e") || strings.contains(trimmed, "\nexport ") {
+		return .Code, .Shell
+	}
+
+	// 6. C / C++ snippets.
+	if strings.has_prefix(trimmed, "#include") || strings.contains(trimmed, "\n#include") ||
+		strings.contains(trimmed, "int main(") || strings.contains(trimmed, "typedef struct") {
+		return .Code, .C
+	}
+
+	// 7. Formula / Odin code.
+	if strings.has_prefix(trimmed, "module ") || strings.contains(trimmed, ":: proc") ||
+		strings.contains(trimmed, ":: struct") || strings.contains(trimmed, ":: enum") ||
+		strings.has_prefix(trimmed, "package ") {
+		if strings.has_prefix(trimmed, "package ") {
+			return .Code, .Odin
+		}
+		return .Code, .Formula
+	}
+
+	// 8. Markdown documents (headings, fenced code, checklists, pipe tables, links).
+	if strings.has_prefix(trimmed, "# ") || strings.has_prefix(trimmed, "## ") ||
+		strings.has_prefix(trimmed, "### ") || strings.contains(trimmed, "\n```") ||
+		strings.has_prefix(trimmed, "```") || strings.contains(trimmed, "| --- |") ||
+		strings.contains(trimmed, "- [ ] ") || strings.contains(trimmed, "- [x] ") {
+		return .Markdown, .Markdown
+	}
+
+	// 9. Generic code heuristic (braces + semicolons or `:=`).
+	if strings.contains(trimmed, " := ") && (strings.contains(trimmed, "{") || strings.contains(trimmed, "return ")) {
+		return .Code, .Formula
+	}
+
+	return .Text, .Plain
+}
+
+// ============================================================================
+// Internal Hash Table & Slab Helpers
+// ============================================================================
+
+@(private)
+digest_bucket_index :: proc "contextless" (h: crypto.Digest_256) -> int {
+	lo := u64(h[0]) | (u64(h[1]) << 8) | (u64(h[2]) << 16) | (u64(h[3]) << 24) |
+		(u64(h[4]) << 32) | (u64(h[5]) << 40) | (u64(h[6]) << 48) | (u64(h[7]) << 56)
+	return int(lo & u64(HISTORY_HASH_MASK))
+}
+
+@(private)
+digest_equal :: proc "contextless" (a: crypto.Digest_256, b: crypto.Digest_256) -> bool {
+	for i in 0 ..< 32 {
+		if a[i] != b[i] do return false
+	}
+	return true
+}
+
+@(private)
+hash_table_clear :: proc "contextless" (s: ^History_Store) {
+	for i in 0 ..< HISTORY_HASH_BUCKETS {
+		s.buckets[i] = BUCKET_EMPTY
+	}
+	s.tombstones = 0
+}
+
+@(private)
+hash_table_find :: proc "contextless" (s: ^History_Store, digest: crypto.Digest_256) -> (slot: int, bucket: int, found: bool) {
+	idx := digest_bucket_index(digest)
+	first_tomb := -1
+	for _ in 0 ..< HISTORY_HASH_BUCKETS {
+		v := s.buckets[idx]
+		if v == BUCKET_EMPTY {
+			return -1, first_tomb if first_tomb >= 0 else idx, false
+		}
+		if v == BUCKET_TOMBSTONE {
+			if first_tomb < 0 do first_tomb = idx
+		} else {
+			sl := int(v)
+			if sl >= 0 && sl < s.slot_count && s.entries[sl].alive && digest_equal(s.entries[sl].blake3_hash, digest) {
+				return sl, idx, true
+			}
+		}
+		idx = (idx + 1) & HISTORY_HASH_MASK
+	}
+	return -1, -1, false
+}
+
+@(private)
+hash_table_rebuild :: proc "contextless" (s: ^History_Store) {
+	hash_table_clear(s)
+	for i in 0 ..< s.order_len {
+		sl := int(s.order[i])
+		if sl < 0 || sl >= s.slot_count || !s.entries[sl].alive do continue
+		_, bkt, found := hash_table_find(s, s.entries[sl].blake3_hash)
+		if !found && bkt >= 0 {
+			s.buckets[bkt] = i32(sl)
+		}
+	}
+}
+
+@(private)
+hash_table_insert :: proc "contextless" (s: ^History_Store, slot: int) {
+	if s.tombstones > HISTORY_HASH_BUCKETS / 4 {
+		hash_table_rebuild(s)
+		return
+	}
+	_, bkt, found := hash_table_find(s, s.entries[slot].blake3_hash)
+	if !found && bkt >= 0 {
+		if s.buckets[bkt] == BUCKET_TOMBSTONE && s.tombstones > 0 {
+			s.tombstones -= 1
+		}
+		s.buckets[bkt] = i32(slot)
+	}
+}
+
+@(private)
+hash_table_remove :: proc "contextless" (s: ^History_Store, digest: crypto.Digest_256) {
+	_, bkt, found := hash_table_find(s, digest)
+	if found && bkt >= 0 {
+		s.buckets[bkt] = BUCKET_TOMBSTONE
+		s.tombstones += 1
+	}
+}
+
+@(private)
+slab_append :: proc "contextless" (s: ^History_Store, text: string) -> (off: u32, length: u32, ok: bool) {
+	n := len(text)
+	if n == 0 do return u32(s.slab_used), 0, true
+	if s.slab_used + n > HISTORY_SLAB_CAP do return 0, 0, false
+	start := s.slab_used
+	_ = memory.bytes_copy(s.slab[start : start + n], transmute([]u8)text)
+	s.slab_used += n
+	return u32(start), u32(n), true
+}
+
+@(private)
+compute_first_line_len :: proc "contextless" (text: string) -> u16 {
+	n := len(text)
+	if n > HISTORY_PREVIEW_MAX do n = HISTORY_PREVIEW_MAX
+	for i in 0 ..< n {
+		if text[i] == '\n' || text[i] == '\r' {
+			return u16(i)
+		}
+	}
+	return u16(n)
+}
+
+@(private)
+copy_source_app :: proc "contextless" (e: ^Entry, app_name: string) {
+	n := len(app_name)
+	if n > HISTORY_APP_NAME_CAP do n = HISTORY_APP_NAME_CAP
+	if n > 0 do _ = memory.bytes_copy(e.source_app[:n], (transmute([]u8)app_name)[:n])
+	e.source_app_len = u8(n)
+}
+
+@(private)
+order_remove_slot :: proc "contextless" (s: ^History_Store, slot: i32) {
+	pos := -1
+	for i := s.order_len - 1; i >= 0; i -= 1 {
+		if s.order[i] == slot {
+			pos = i
+			break
+		}
+	}
+	if pos < 0 do return
+	for i := pos; i + 1 < s.order_len; i += 1 {
+		s.order[i] = s.order[i + 1]
+	}
+	s.order_len -= 1
+}
+
+@(private)
+order_move_to_newest :: proc "contextless" (s: ^History_Store, slot: i32) {
+	if s.order_len > 0 && s.order[s.order_len - 1] == slot do return
+	order_remove_slot(s, slot)
+	if s.order_len < HISTORY_CAPACITY {
+		s.order[s.order_len] = slot
+		s.order_len += 1
+	}
+}
+
+@(private)
+order_insert_by_timestamp :: proc "contextless" (s: ^History_Store, slot: i32) {
+	if s.order_len >= HISTORY_CAPACITY do return
+	ts := s.entries[slot].timestamp
+	pos := s.order_len
+	for pos > 0 && s.entries[s.order[pos - 1]].timestamp > ts {
+		s.order[pos] = s.order[pos - 1]
+		pos -= 1
+	}
+	s.order[pos] = slot
+	s.order_len += 1
+}
+
+@(private)
+format_id_key :: proc "contextless" (id: u64, dst: []u8) -> string {
+	tmp: [24]u8
+	n := 0
+	v := id
+	if v == 0 {
+		tmp[0] = '0'
+		n = 1
+	} else {
+		for v > 0 && n < len(tmp) {
+			tmp[n] = u8('0' + (v % 10))
+			v /= 10
+			n += 1
+		}
+	}
+	out_n := n if n < len(dst) else len(dst)
+	for i in 0 ..< out_n {
+		dst[i] = tmp[n - 1 - i]
+	}
+	return transmute(string)(dst[:out_n])
+}
+
+// ============================================================================
+// Public History Store Lifecycle & Accessors
+// ============================================================================
+
+history_init :: proc "contextless" (s: ^History_Store) {
+	if s == nil do return
+	s.slot_count = 0
+	s.alive_count = 0
+	s.order_len = 0
+	s.slab_used = 0
+	s.next_id = 1
+	s.version = 1
+	s.frecency = ui.Frecency{}
+	s.filtered_len = 0
+	s.cached_version = 0
+	s.cached_filter = .All
+	s.cached_qlen = 0
+	s.cache_valid = false
+	hash_table_clear(s)
+}
+
+history_entry_content :: proc "contextless" (s: ^History_Store, e: ^Entry) -> string {
+	if s == nil || e == nil || e.content_len == 0 do return ""
+	off := int(e.content_off)
+	end := off + int(e.content_len)
+	if off < 0 || end > s.slab_used || end > HISTORY_SLAB_CAP do return ""
+	return transmute(string)(s.slab[off:end])
+}
+
+history_entry_preview :: proc "contextless" (s: ^History_Store, e: ^Entry) -> string {
+	if s == nil || e == nil || e.first_line_len == 0 do return ""
+	off := int(e.content_off)
+	end := off + int(e.first_line_len)
+	if off < 0 || end > s.slab_used || end > HISTORY_SLAB_CAP do return ""
+	return transmute(string)(s.slab[off:end])
+}
+
+history_entry_source_app :: proc "contextless" (e: ^Entry) -> string {
+	if e == nil || e.source_app_len == 0 do return ""
+	n := int(e.source_app_len)
+	if n > HISTORY_APP_NAME_CAP do n = HISTORY_APP_NAME_CAP
+	return transmute(string)(e.source_app[:n])
+}
+
+history_find_slot_by_id :: proc "contextless" (s: ^History_Store, id: u64) -> int {
+	if s == nil || id == 0 do return -1
+	// Scan order from newest to oldest since active selections are usually recent.
+	for i := s.order_len - 1; i >= 0; i -= 1 {
+		sl := int(s.order[i])
+		if s.entries[sl].alive && s.entries[sl].id == id do return sl
+	}
+	return -1
+}
+
+history_get_by_id :: proc "contextless" (s: ^History_Store, id: u64) -> ^Entry {
+	sl := history_find_slot_by_id(s, id)
+	if sl < 0 do return nil
+	return &s.entries[sl]
+}
+
+// Formats the first `hex_bytes` (up to 32) of a BLAKE3 digest into lowercase hex.
+blake3_format_hex :: proc "contextless" (digest: crypto.Digest_256, out: []u8, byte_count: int = 8) -> string {
+	hex_chars :: "0123456789abcdef"
+	n := byte_count
+	if n > 32 do n = 32
+	if n * 2 > len(out) do n = len(out) / 2
+	for i in 0 ..< n {
+		b := digest[i]
+		out[i * 2] = hex_chars[b >> 4]
+		out[i * 2 + 1] = hex_chars[b & 0x0F]
+	}
+	return transmute(string)(out[:n * 2])
+}
+
+// ============================================================================
+// O(1) BLAKE3 Deduplicating Insert & Mutations
+// ============================================================================
+
+// Inserts clipboard text with O(1) BLAKE3 deduplication.
+// If identical content already exists, updates its timestamp/use_count, moves it
+// to newest, and returns `(existing_id, deduplicated = true, ok = true)`.
+history_insert :: proc "contextless" (
+	s:          ^History_Store,
+	content:    string,
+	source_app: string = "",
+	timestamp:  i64 = 0,
+	pinned:     bool = false,
+	favorite:   bool = false,
+) -> (id: u64, deduplicated: bool, ok: bool) {
+	if s == nil || len(content) == 0 do return 0, false, false
+
+	digest := crypto.blake3_hash_string(content)
+	existing_slot, _, found := hash_table_find(s, digest)
+	if found {
+		e := &s.entries[existing_slot]
+		if timestamp > e.timestamp do e.timestamp = timestamp
+		e.use_count += 1
+		if pinned do e.pinned = true
+		if favorite do e.favorite = true
+		if len(source_app) > 0 do copy_source_app(e, source_app)
+		order_move_to_newest(s, i32(existing_slot))
+		s.version += 1
+		return e.id, true, true
+	}
+
+	if s.slot_count >= HISTORY_CAPACITY || s.order_len >= HISTORY_CAPACITY {
+		return 0, false, false
+	}
+	off, length, slab_ok := slab_append(s, content)
+	if !slab_ok do return 0, false, false
+
+	kind, lang := detect_kind_and_lang(content)
+	slot := s.slot_count
+	s.slot_count += 1
+
+	assigned_id := s.next_id
+	s.next_id += 1
+	ts := timestamp if timestamp > 0 else i64(assigned_id * 1000)
+
+	e := &s.entries[slot]
+	e^ = Entry{
+		id             = assigned_id,
+		kind           = kind,
+		lang           = lang,
+		blake3_hash    = digest,
+		content_off    = off,
+		content_len    = length,
+		first_line_len = compute_first_line_len(content),
+		pinned         = pinned,
+		favorite       = favorite,
+		alive          = true,
+		timestamp      = ts,
+		use_count      = 1,
+	}
+	copy_source_app(e, source_app)
+
+	s.order[s.order_len] = i32(slot)
+	s.order_len += 1
+	s.alive_count += 1
+	hash_table_insert(s, slot)
+	s.version += 1
+	return assigned_id, false, true
+}
+
+history_toggle_pin :: proc "contextless" (s: ^History_Store, id: u64) -> (pinned: bool, ok: bool) {
+	e := history_get_by_id(s, id)
+	if e == nil do return false, false
+	e.pinned = !e.pinned
+	s.version += 1
+	return e.pinned, true
+}
+
+history_toggle_favorite :: proc "contextless" (s: ^History_Store, id: u64) -> (favorite: bool, ok: bool) {
+	e := history_get_by_id(s, id)
+	if e == nil do return false, false
+	e.favorite = !e.favorite
+	s.version += 1
+	return e.favorite, true
+}
+
+// Records an activation/copy of `id` in both `use_count` and `gt:ui.Frecency`.
+history_note_use :: proc "contextless" (s: ^History_Store, id: u64) -> bool {
+	e := history_get_by_id(s, id)
+	if e == nil do return false
+	e.use_count += 1
+	kbuf: [24]u8
+	key_s := format_id_key(id, kbuf[:])
+	names := [1]string{key_s}
+	ui.frecency_note_use(&s.frecency, names[:])
+	s.version += 1
+	return true
+}
+
+// Deletes entry `id` and records an undoable step in `undo_stack` (if non-nil).
+history_delete :: proc "contextless" (s: ^History_Store, id: u64, undo_stack: ^undo.Stack = nil) -> bool {
+	sl := history_find_slot_by_id(s, id)
+	if sl < 0 do return false
+	e := &s.entries[sl]
+
+	if undo_stack != nil {
+		// Record slot index in meta_before and id in meta_after; content remains intact in slab.
+		_ = undo.stack_push(undo_stack, UNDO_KIND_DELETE, nil, nil, i64(sl), i64(e.id))
+	}
+
+	hash_table_remove(s, e.blake3_hash)
+	order_remove_slot(s, i32(sl))
+	e.alive = false
+	if s.alive_count > 0 do s.alive_count -= 1
+	s.version += 1
+	return true
+}
+
+// Edits entry `id`'s content in place, updating BLAKE3 hash and kind, with `gt:undo` support.
+history_edit_content :: proc "contextless" (
+	s:           ^History_Store,
+	id:          u64,
+	new_content: string,
+	undo_stack:  ^undo.Stack = nil,
+) -> bool {
+	if s == nil || len(new_content) == 0 do return false
+	sl := history_find_slot_by_id(s, id)
+	if sl < 0 do return false
+	e := &s.entries[sl]
+	old_content := history_entry_content(s, e)
+	if old_content == new_content do return false
+
+	off, length, slab_ok := slab_append(s, new_content)
+	if !slab_ok do return false
+
+	if undo_stack != nil {
+		_ = undo.stack_push_string(undo_stack, UNDO_KIND_EDIT, old_content, new_content, i64(e.id), i64(e.id))
+	}
+
+	hash_table_remove(s, e.blake3_hash)
+	e.content_off = off
+	e.content_len = length
+	e.first_line_len = compute_first_line_len(new_content)
+	e.blake3_hash = crypto.blake3_hash_string(new_content)
+	e.kind, e.lang = detect_kind_and_lang(new_content)
+	hash_table_insert(s, sl)
+	s.version += 1
+	return true
+}
+
+// Removes all unpinned entries. Records an atomic `gt:undo` group when unpinned <= 128.
+history_clear_unpinned :: proc "contextless" (s: ^History_Store, undo_stack: ^undo.Stack = nil) -> int {
+	if s == nil do return 0
+	unpinned := 0
+	for i in 0 ..< s.order_len {
+		if !s.entries[s.order[i]].pinned do unpinned += 1
+	}
+	if unpinned == 0 do return 0
+
+	record_undo := undo_stack != nil && unpinned <= 128
+	if record_undo do undo.stack_begin_group(undo_stack)
+
+	kept := 0
+	removed := 0
+	for i in 0 ..< s.order_len {
+		sl := int(s.order[i])
+		e := &s.entries[sl]
+		if e.pinned {
+			s.order[kept] = i32(sl)
+			kept += 1
+		} else {
+			if record_undo {
+				_ = undo.stack_push(undo_stack, UNDO_KIND_DELETE, nil, nil, i64(sl), i64(e.id))
+			}
+			e.alive = false
+			removed += 1
+		}
+	}
+	if record_undo do undo.stack_end_group(undo_stack)
+
+	s.order_len = kept
+	s.alive_count = kept
+	hash_table_rebuild(s)
+	s.version += 1
+	return removed
+}
+
+// Undoes the latest delete, clear-unpinned group, or edit on `History_Store`.
+history_undo :: proc "contextless" (s: ^History_Store, undo_stack: ^undo.Stack) -> bool {
+	if s == nil || undo_stack == nil || !undo.stack_can_undo(undo_stack) do return false
+	applied := false
+	for {
+		step := undo.stack_undo_step(undo_stack)
+		if !step.ok do break
+		if step.entry.kind == UNDO_KIND_DELETE {
+			sl := int(step.entry.meta_before)
+			if sl >= 0 && sl < s.slot_count && !s.entries[sl].alive {
+				s.entries[sl].alive = true
+				order_insert_by_timestamp(s, i32(sl))
+				s.alive_count += 1
+				hash_table_insert(s, sl)
+				applied = true
+			}
+		} else if step.entry.kind == UNDO_KIND_EDIT {
+			id := u64(step.entry.meta_before)
+			prev_txt := transmute(string)step.before
+			if history_edit_content(s, id, prev_txt, nil) {
+				applied = true
+			}
+		}
+		if !step.more_in_group do break
+	}
+	if applied do s.version += 1
+	return applied
+}
+
+// Redoes the latest undone delete, clear-unpinned group, or edit on `History_Store`.
+history_redo :: proc "contextless" (s: ^History_Store, undo_stack: ^undo.Stack) -> bool {
+	if s == nil || undo_stack == nil || !undo.stack_can_redo(undo_stack) do return false
+	applied := false
+	for {
+		step := undo.stack_redo_step(undo_stack)
+		if !step.ok do break
+		if step.entry.kind == UNDO_KIND_DELETE {
+			id := u64(step.entry.meta_after)
+			if history_delete(s, id, nil) {
+				applied = true
+			}
+		} else if step.entry.kind == UNDO_KIND_EDIT {
+			id := u64(step.entry.meta_after)
+			next_txt := transmute(string)step.after
+			if history_edit_content(s, id, next_txt, nil) {
+				applied = true
+			}
+		}
+		if !step.more_in_group do break
+	}
+	if applied do s.version += 1
+	return applied
+}
+
+// ============================================================================
+// Cached Fuzzy + Frecency Query & Filter Ranking (Never O(N) per frame!)
+// ============================================================================
+
+@(private)
+entry_matches_filter :: proc "contextless" (e: ^Entry, tab: Filter_Tab) -> bool {
+	switch tab {
+	case .All:    return true
+	case .Pinned: return e.pinned
+	case .Code:   return e.kind == .Code
+	case .Links:  return e.kind == .Link
+	case .Text:   return e.kind == .Text || e.kind == .Markdown || e.kind == .Color || e.kind == .Path
+	}
+	return true
+}
+
+@(private)
+ranked_hit_less :: proc(a: Ranked_Hit, b: Ranked_Hit) -> bool {
+	if a.score != b.score do return a.score > b.score
+	if a.timestamp != b.timestamp do return a.timestamp > b.timestamp
+	return a.slot > b.slot
+}
+
+// Updates `s.filtered[:s.filtered_len]` ONLY when `query`, `tab`, or `s.version` changed.
+// Steady-state cost during UI rendering frames is strictly O(1).
+history_query_update :: proc(s: ^History_Store, query: string, tab: Filter_Tab) -> (recomputed: bool) {
+	if s == nil do return false
+	qlen := len(query)
+	if qlen > HISTORY_QUERY_CAP do qlen = HISTORY_QUERY_CAP
+	q := query[:qlen]
+
+	cached_q := transmute(string)(s.cached_query[:s.cached_qlen])
+	if s.cache_valid && s.cached_version == s.version && s.cached_filter == tab && cached_q == q {
+		return false
+	}
+
+	s.cached_version = s.version
+	s.cached_filter = tab
+	s.cached_qlen = qlen
+	if qlen > 0 do _ = memory.bytes_copy(s.cached_query[:qlen], transmute([]u8)q)
+	s.cache_valid = true
+	s.filtered_len = 0
+
+	if qlen == 0 {
+		// Empty query: newest first in O(N) with zero sorting needed!
+		for i := s.order_len - 1; i >= 0; i -= 1 {
+			sl := int(s.order[i])
+			e := &s.entries[sl]
+			if !e.alive || !entry_matches_filter(e, tab) do continue
+			s.filtered[s.filtered_len] = Ranked_Hit{
+				slot      = i32(sl),
+				score     = 0,
+				timestamp = e.timestamp,
+			}
+			s.filtered_len += 1
+		}
+		return true
+	}
+
+	// Non-empty query: score via `gt:ui.fuzzy_score` + `gt:ui.frecency_bonus` (0..8)
+	// and sort descending via `formula:sort.pdq_sort`.
+	kbuf: [24]u8
+	for i := s.order_len - 1; i >= 0; i -= 1 {
+		sl := int(s.order[i])
+		e := &s.entries[sl]
+		if !e.alive || !entry_matches_filter(e, tab) do continue
+
+		content := history_entry_content(s, e)
+		// Cap per-entry haystack scan to 512 bytes for snappy 10k-entry interactive search.
+		hay := content[:512] if len(content) > 512 else content
+		fscore, matched := ui.fuzzy_score(q, hay)
+		if !matched {
+			// Also allow matching source application name.
+			app_s := history_entry_source_app(e)
+			if len(app_s) > 0 {
+				fscore, matched = ui.fuzzy_score(q, app_s)
+			}
+		}
+		if !matched do continue
+
+		key_s := format_id_key(e.id, kbuf[:])
+		bonus := ui.frecency_bonus(&s.frecency, key_s)
+		pin_bonus := 4 if e.pinned else 0
+		s.filtered[s.filtered_len] = Ranked_Hit{
+			slot      = i32(sl),
+			score     = i32(fscore + bonus + pin_bonus),
+			timestamp = e.timestamp,
+		}
+		s.filtered_len += 1
+	}
+
+	if s.filtered_len > 1 {
+		sort.pdq_sort(s.filtered[:s.filtered_len], ranked_hit_less)
+	}
+	return true
+}
+
+history_filtered_entry :: proc "contextless" (s: ^History_Store, vis_idx: int) -> ^Entry {
+	if s == nil || vis_idx < 0 || vis_idx >= s.filtered_len do return nil
+	sl := int(s.filtered[vis_idx].slot)
+	if sl < 0 || sl >= s.slot_count do return nil
+	return &s.entries[sl]
+}
+
+// ============================================================================
+// Atomic JSON Persistence (`formula:json` + `gt:fsx` + `gt:tasks`) & LZ4 Export
+// ============================================================================
+
+history_serialize_json_into :: proc "contextless" (s: ^History_Store, dst: []u8) -> (text: string, ok: bool) {
+	if s == nil || len(dst) == 0 do return "", false
+	sw := io.slice_writer_make(dst)
+	w := json.writer_make(&sw, 0)
+
+	if !json.write_object_begin(&w) do return "", false
+	if !json.write_key(&w, "version") || !json.write_int(&w, 1) do return "", false
+	if !json.write_key(&w, "entries") || !json.write_array_begin(&w) do return "", false
+
+	// Serialize oldest-to-newest so loading replays natural chronological order.
+	hex_buf: [64]u8
+	for i in 0 ..< s.order_len {
+		sl := int(s.order[i])
+		e := &s.entries[sl]
+		if !e.alive do continue
+
+		if !json.write_object_begin(&w) do return "", false
+		if !json.write_key(&w, "id") || !json.write_uint(&w, e.id) do return "", false
+		if !json.write_key(&w, "kind") || !json.write_string(&w, kind_label(e.kind)) do return "", false
+		if !json.write_key(&w, "content") || !json.write_string(&w, history_entry_content(s, e)) do return "", false
+		if !json.write_key(&w, "blake3") || !json.write_string(&w, blake3_format_hex(e.blake3_hash, hex_buf[:], 32)) do return "", false
+		if !json.write_key(&w, "pinned") || !json.write_bool(&w, e.pinned) do return "", false
+		if !json.write_key(&w, "favorite") || !json.write_bool(&w, e.favorite) do return "", false
+		if !json.write_key(&w, "timestamp") || !json.write_int(&w, e.timestamp) do return "", false
+		if !json.write_key(&w, "source_app") || !json.write_string(&w, history_entry_source_app(e)) do return "", false
+		if !json.write_key(&w, "use_count") || !json.write_uint(&w, u64(e.use_count)) do return "", false
+		if !json.write_object_end(&w) do return "", false
+	}
+
+	if !json.write_array_end(&w) do return "", false
+	if !json.write_object_end(&w) do return "", false
+	return transmute(string)io.slice_writer_written(&sw), true
+}
+
+history_load_json :: proc(s: ^History_Store, arena: ^memory.Arena, source: string) -> bool {
+	if s == nil || arena == nil || len(source) == 0 do return false
+	tape, err := json.tape_parse(arena, source)
+	if err.kind != .None do return false
+	root := json.tape_root(&tape)
+	if json.tape_kind(&tape, root) != .Object do return false
+
+	entries_val, has_entries := json.tape_object_get(&tape, root, "entries")
+	if !has_entries || json.tape_kind(&tape, entries_val) != .Array do return false
+
+	history_init(s)
+
+	elem, ok := json.tape_array_first(&tape, entries_val)
+	for ok {
+		if json.tape_kind(&tape, elem) == .Object {
+			content := ""
+			if cv, ok_c := json.tape_object_get(&tape, elem, "content"); ok_c {
+				if cs, ok_s := json.tape_string(&tape, cv); ok_s do content = cs
+			}
+			if len(content) > 0 {
+				pinned := false
+				favorite := false
+				ts := i64(0)
+				app_name := ""
+				uses := u32(1)
+
+				if pv, ok_p := json.tape_object_get(&tape, elem, "pinned"); ok_p {
+					if pb, ok_b := json.tape_bool(&tape, pv); ok_b do pinned = pb
+				}
+				if fv, ok_f := json.tape_object_get(&tape, elem, "favorite"); ok_f {
+					if fb, ok_b := json.tape_bool(&tape, fv); ok_b do favorite = fb
+				}
+				if tv, ok_t := json.tape_object_get(&tape, elem, "timestamp"); ok_t {
+					if ti, ok_i := json.tape_int(&tape, tv); ok_i do ts = ti
+				}
+				if av, ok_a := json.tape_object_get(&tape, elem, "source_app"); ok_a {
+					if as, ok_s := json.tape_string(&tape, av); ok_s do app_name = as
+				}
+				if uv, ok_u := json.tape_object_get(&tape, elem, "use_count"); ok_u {
+					if ui_v, ok_ui := json.tape_uint(&tape, uv); ok_ui && ui_v > 0 do uses = u32(ui_v)
+				}
+
+				new_id, _, ins_ok := history_insert(s, content, app_name, ts, pinned, favorite)
+				if ins_ok {
+					if e := history_get_by_id(s, new_id); e != nil {
+						e.use_count = uses
+					}
+				}
+			}
+		}
+		elem, ok = json.tape_array_next(&tape, entries_val, elem)
+	}
+	return true
+}
+
+// Synchronous atomic JSON write (intended for CLI / tests / workers, never the UI frame).
+history_save_file :: proc(s: ^History_Store, file_path: string, scratch: []u8) -> bool {
+	if s == nil || len(file_path) == 0 || len(scratch) == 0 do return false
+	text, ok := history_serialize_json_into(s, scratch)
+	if !ok do return false
+	return fsx.write_file_atomic(file_path, transmute([]u8)text)
+}
+
+// Synchronous JSON load from `file_path` into `s` using `arena`.
+history_load_file :: proc(s: ^History_Store, file_path: string, arena: ^memory.Arena) -> bool {
+	if s == nil || len(file_path) == 0 || arena == nil do return false
+	bytes, ok := os.read_entire_file(arena, file_path)
+	if !ok do return false
+	return history_load_json(s, arena, transmute(string)bytes)
+}
+
+@(private)
+history_async_save_worker :: proc "contextless" (user_data: rawptr, res: ^tasks.Task_Result) {
+	ctx := context_default()
+	push_context ctx {
+		job := (^History_Async_Save_Job)(user_data)
+		if job == nil || job.file_path_len <= 0 {
+			res.ok = false
+			return
+		}
+		p := transmute(string)(job.file_path_buf[:job.file_path_len])
+		data := job.payload_buf[:job.payload_len]
+		ok := fsx.write_file_atomic(p, data)
+		job.ok = ok
+		res.ok = ok
+		res.value_int = i64(job.entry_count)
+		res.value_ptr = user_data
+	}
+}
+
+// Snapshots JSON into `job` and dispatches atomic disk persistence onto `gt:tasks`
+// so the interface thread never touches disk or blocks.
+history_save_async :: proc "contextless" (
+	pool:      ^tasks.Task_Pool,
+	channel:   u32,
+	s:         ^History_Store,
+	file_path: string,
+	job:       ^History_Async_Save_Job,
+) -> tasks.Task_Ticket {
+	if pool == nil || s == nil || job == nil || len(file_path) == 0 {
+		return tasks.Task_Ticket{ok = false}
+	}
+	pn := len(file_path)
+	if pn > len(job.file_path_buf) do pn = len(job.file_path_buf)
+	_ = memory.bytes_copy(job.file_path_buf[:pn], (transmute([]u8)file_path)[:pn])
+	job.file_path_len = pn
+
+	text, ok := history_serialize_json_into(s, job.payload_buf[:])
+	if !ok do return tasks.Task_Ticket{ok = false}
+	job.payload_len = len(text)
+	job.entry_count = s.alive_count
+	job.ok = false
+	return tasks.pool_submit(pool, channel, history_async_save_worker, rawptr(job))
+}
+
+// Exports history as an LZ4-frame compressed JSON archive via `formula:compress` + `gt:fsx`.
+history_export_lz4 :: proc(s: ^History_Store, file_path: string, json_buf: []u8, lz4_buf: []u8) -> (compressed_bytes: int, ok: bool) {
+	if s == nil || len(file_path) == 0 || len(lz4_buf) == 0 do return 0, false
+	text, ser_ok := history_serialize_json_into(s, json_buf)
+	if !ser_ok do return 0, false
+	lz4_arena := memory.arena_make(lz4_buf)
+	opts := compress.Lz4_Frame_Options{
+		include_content_size     = true,
+		include_content_checksum = true,
+	}
+	compressed, comp_ok := compress.lz4_frame_compress(&lz4_arena, transmute([]u8)text, opts)
+	if !comp_ok do return 0, false
+	if !fsx.write_file_atomic(file_path, compressed) do return 0, false
+	return len(compressed), true
+}
+
+// Imports history from an LZ4-frame compressed JSON archive via `formula:compress`.
+history_import_lz4 :: proc(s: ^History_Store, file_path: string, arena: ^memory.Arena) -> bool {
+	if s == nil || len(file_path) == 0 || arena == nil do return false
+	raw, read_ok := os.read_entire_file(arena, file_path)
+	if !read_ok do return false
+	decompressed, dec_ok := compress.lz4_frame_decompress_arena(arena, raw)
+	if !dec_ok do return false
+	return history_load_json(s, arena, transmute(string)decompressed)
+}
+
+// ============================================================================
+// Synthetic Dataset Seeding (for Benchmarking & Deterministic Headless Demos)
+// ============================================================================
+
+@(private)
+seed_build_line :: proc "contextless" (dst: []u8, prefix: string, index: int, suffix: string) -> string {
+	pos := 0
+	for b in transmute([]u8)prefix {
+		if pos >= len(dst) do break
+		dst[pos] = b
+		pos += 1
+	}
+	nbuf: [24]u8
+	num_s := format_id_key(u64(index), nbuf[:])
+	for b in transmute([]u8)num_s {
+		if pos >= len(dst) do break
+		dst[pos] = b
+		pos += 1
+	}
+	for b in transmute([]u8)suffix {
+		if pos >= len(dst) do break
+		dst[pos] = b
+		pos += 1
+	}
+	return transmute(string)(dst[:pos])
+}
+
+// Populates `count` realistic clipboard entries across all 6 kinds (Code, Markdown,
+// Link, Color, Path, Text) with deterministic timestamps and pinned flags.
+history_seed_synthetic :: proc "contextless" (s: ^History_Store, count: int) -> int {
+	if s == nil || count <= 0 do return 0
+	n := count
+	if n > HISTORY_CAPACITY - s.slot_count do n = HISTORY_CAPACITY - s.slot_count
+
+	// Rich initial showcase entries so the newest items immediately exercise
+	// Markdown preview, syntax highlighting, color swatch, link, path, and Myers diff.
+	buf: [512]u8
+	inserted := 0
+	base_ts := i64(1_700_000_000_000)
+
+	// Bulk synthetic items first (oldest), rich showcase entries last (newest).
+	rich_n := 8 if n >= 8 else 0
+	bulk_n := n - rich_n
+
+	for i in 0 ..< bulk_n {
+		ts := base_ts + i64(i) * 1000
+		pinned := (i % 97) == 0
+		txt := ""
+		app := "Terminal"
+		switch i % 6 {
+		case 0:
+			txt = seed_build_line(buf[:], "module clip_", i, "\n\ncompute :: proc(x: int) -> int {\n    return x * 2 + 1\n}")
+			app = "Editor"
+		case 1:
+			txt = seed_build_line(buf[:], "https://docs.example.org/papier/entry/", i, "?view=raw")
+			app = "Browser"
+		case 2:
+			txt = seed_build_line(buf[:], "# Clipboard Note ", i, "\n\n- Fast **pure-Formula** search\n- Zero blocking I/O")
+			app = "Notes"
+		case 3:
+			txt = seed_build_line(buf[:], "/home/sacha/Projects/papier/item_", i, ".fm")
+			app = "Files"
+		case 4:
+			// Bijective 24-bit Knuth hash guarantees strictly unique `#RRGGBB` colors across 10k+ entries.
+			hex_chars :: "0123456789ABCDEF"
+			v := (u32(i + 1) * u32(2654435761)) & 0xFFFFFF
+			r := int((v >> 16) & 0xFF)
+			g := int((v >> 8) & 0xFF)
+			b := int(v & 0xFF)
+			buf[0] = '#'
+			buf[1] = hex_chars[(r >> 4) & 0xF]
+			buf[2] = hex_chars[r & 0xF]
+			buf[3] = hex_chars[(g >> 4) & 0xF]
+			buf[4] = hex_chars[g & 0xF]
+			buf[5] = hex_chars[(b >> 4) & 0xF]
+			buf[6] = hex_chars[b & 0xF]
+			txt = transmute(string)(buf[:7])
+			app = "Picker"
+		case 5:
+			txt = seed_build_line(buf[:], "Meeting note #", i, ": review clipboard deduplication latency and release notes.")
+			app = "Chat"
+		}
+		_, _, ok := history_insert(s, txt, app, ts, pinned, false)
+		if ok do inserted += 1
+	}
+
+	if rich_n > 0 {
+		t0 := base_ts + i64(bulk_n) * 1000
+		samples := [8]struct {
+			text:   string,
+			app:    string,
+			pinned: bool,
+		}{
+			{"/home/sacha/Projects/gui_toolkit/src_fm/ui/widgets.fm", "Files", false},
+			{"#38BDF8", "ColorPicker", true},
+			{"https://srcmd.org/", "Browser", false},
+			{"{\"app\": \"papier\", \"engine\": \"formula\", \"dedup\": \"blake3\", \"max_entries\": 16384}", "Terminal", false},
+			{"#!/bin/sh\nexport PAPIER_MODE=fast\necho \"Papier pure-Formula ready\"\n", "Terminal", false},
+			{"# Papier Architecture\n\nPure-Formula clipboard manager with **BLAKE3 deduplication**, *O(visible)* virtualized list, and `gt:tasks` async JSON persistence.\n\n- Zero C/Rust/Zig dependencies\n- Press `Ctrl+K` for the command palette\n\n| Feature | Module |\n| --- | --- |\n| Dedup | `formula:crypto` |\n| Diff | `gt:diff` |\n", "Notes", true},
+			{"module papier_demo\n\nimport \"gt:ui\"\n\nrank_entries :: proc(count: int) -> int {\n    limit := 10000\n    if count > limit {\n        return limit\n    }\n    return count\n}\n", "Editor", false},
+			{"module papier_demo\n\nimport \"gt:ui\"\nimport \"gt:syntax\"\n\nrank_entries :: proc(count: int, pinned: int) -> int {\n    limit := 16384\n    total := count + pinned\n    if total > limit {\n        return limit\n    }\n    return total\n}\n", "Editor", true},
+		}
+		for idx in 0 ..< len(samples) {
+			sm := samples[idx]
+			_, _, ok := history_insert(s, sm.text, sm.app, t0 + i64(idx + 1) * 1000, sm.pinned, idx == 7)
+			if ok do inserted += 1
+		}
+	}
+
+	return inserted
+}

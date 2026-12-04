@@ -1,0 +1,197 @@
+module papier_fm
+
+// Pure-Formula Papier entry point:
+//   --frames=N       Strictly headless mode (zero OS windows) for CI & benchmarks.
+//   --seed=N         Populate N synthetic clipboard entries before running.
+//   --bench          Headless benchmark mode (defaults to --frames=100 --seed=10000).
+//   --history=<path> Optional JSON persistence file loaded at startup & saved async.
+// Without `--frames` or `--bench`, opens a native X11/Win32 window via `gt:host`.
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:prefs_page"
+import "gt:render"
+import "gt:tasks"
+import "gt:ui"
+
+main :: proc() -> int {
+	arg_buf: [8192]u8
+	arg_arena := memory.arena_make(arg_buf[:])
+	args, _ := os.command_line_arguments(&arg_arena)
+
+	headless_frames := 0
+	seed_count := 0
+	bench_mode := false
+	history_path := ""
+
+	if len(args) > 1 {
+		for a in args[1:] {
+			if strings.has_prefix(a, "--frames=") {
+				if parsed, ok := strings.parse_int(a[len("--frames="):]); ok && parsed > 0 {
+					headless_frames = int(parsed)
+				}
+			} else if strings.has_prefix(a, "--seed=") {
+				if parsed, ok := strings.parse_int(a[len("--seed="):]); ok && parsed > 0 {
+					seed_count = int(parsed)
+				}
+			} else if a == "--bench" {
+				bench_mode = true
+			} else if strings.has_prefix(a, "--history=") {
+				history_path = a[len("--history="):]
+			}
+		}
+	}
+
+	if bench_mode {
+		if headless_frames <= 0 do headless_frames = 100
+		if seed_count <= 0 do seed_count = 10_000
+	}
+
+	app_bytes, alloc_ok := os.memory_allocate(size_of(Papier_App))
+	if !alloc_ok do return 1
+	defer _ = os.memory_free(app_bytes)
+	app := (^Papier_App)(raw_data(app_bytes))
+	app_init(app)
+
+	if len(history_path) > 0 {
+		app_set_history_path(app, history_path)
+		if os.path_exists(history_path) {
+			if load_bytes, lok := os.memory_allocate(8 * 1024 * 1024); lok {
+				load_arena := memory.arena_make(load_bytes)
+				_ = history_load_file(&app.history, history_path, &load_arena)
+				_ = os.memory_free(load_bytes)
+			}
+		}
+	}
+
+	t_seed0 := os.monotonic_nanoseconds()
+	if seed_count > 0 {
+		_ = history_seed_synthetic(&app.history, seed_count)
+	} else if app.history.alive_count == 0 {
+		// Provide rich demo entries on fresh startup so the window is immediately useful.
+		_ = history_seed_synthetic(&app.history, 24)
+	}
+	t_seed1 := os.monotonic_nanoseconds()
+	seed_ms := f64(t_seed1 - t_seed0) / 1_000_000.0
+
+	is_headless := headless_frames > 0 || bench_mode
+	opts := host.Window_Options{
+		title    = "papier (pure Formula)",
+		size     = base.vec2(1024.0, 640.0),
+		headless = is_headless,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, papier_build, rawptr(app)) do return 1
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	if is_headless {
+		vp := base.rect(0.0, 0.0, 1024.0, 640.0)
+		// Warmup 2 frames (populates glyph atlas and initial caches).
+		for _ in 0 ..< 2 {
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+			if !host.host_frame(&app.main) do return 1
+		}
+
+		// Measure cold fuzzy+Frecency search across all seeded entries in bench mode.
+		search_us := f64(0.0)
+		if bench_mode {
+			ts0 := os.monotonic_nanoseconds()
+			_ = history_query_update(&app.history, "compute", .All)
+			ts1 := os.monotonic_nanoseconds()
+			search_us = f64(ts1 - ts0) / 1000.0
+			_ = history_query_update(&app.history, "", .All)
+		}
+
+		total_layout_ns := i64(0)
+		total_raster_ns := i64(0)
+		for f in 0 ..< headless_frames {
+			// Exercise virtualized scrolling across entries without forcing O(N) re-queries.
+			if app.history.filtered_len > 64 {
+				ui.virtual_list_set_scroll(app.main.state, "hist_vlist", f32((f * 7) % (app.history.filtered_len - 32)) * 28.0)
+			}
+			platform.window_advance_clock(&app.main.win, 16_666_667)
+
+			t0 := os.monotonic_nanoseconds()
+			render.draw_list_clear(&app.main.draw_list)
+			ui.begin_frame(app.main.state, vp, &app.main.win.events, 1.0 / 60.0, app.shared.font_sys, &app.main.draw_list)
+			papier_build(&app.main, base.vec2(1024.0, 640.0))
+			ui.end_frame(app.main.state)
+			t1 := os.monotonic_nanoseconds()
+
+			render.framebuffer_clear(&app.main.fb, app.main.background)
+			render.rasterize(&app.main.fb, &app.main.draw_list, app.shared.font_sys)
+			t2 := os.monotonic_nanoseconds()
+
+			l_ns := t1 - t0
+			r_ns := t2 - t1
+			total_layout_ns += l_ns
+			total_raster_ns += r_ns
+			prefs_page.frame_ring_push(&app.prefs.diagnostics, f32(l_ns) / 1000.0, f32(r_ns) / 1000.0)
+		}
+
+		checksum := render.framebuffer_checksum(&app.main.fb)
+		layout_us := f64(total_layout_ns) / (f64(headless_frames) * 1000.0)
+		raster_us := f64(total_raster_ns) / (f64(headless_frames) * 1000.0)
+		total_us := layout_us + raster_us
+
+		out_buf: [512]u8
+		out_arena := memory.arena_make(out_buf[:])
+		if bench_mode {
+			fmt_args := [8]format.Value{
+				format.value(headless_frames),
+				format.value(app.history.alive_count),
+				format.value(seed_ms),
+				format.value(search_us),
+				format.value(layout_us),
+				format.value(raster_us),
+				format.value(total_us),
+				format.value(checksum),
+			}
+			if line, ok := format.format_arena(
+				&out_arena,
+				"papier_fm --bench: {0} headless frames (1024x640, {1} entries)\n  seed={2:.2f} ms, fuzzy_search={3:.1f} us\n  layout+draw={4:.1f} us/frame, raster={5:.1f} us/frame, total={6:.1f} us/frame\n  checksum=0x{7:016x}\n",
+				fmt_args[:],
+			); ok {
+				_ = os.write_standard_output(line)
+			}
+		} else {
+			fmt_args := [6]format.Value{
+				format.value(headless_frames),
+				format.value(app.history.alive_count),
+				format.value(layout_us),
+				format.value(raster_us),
+				format.value(total_us),
+				format.value(checksum),
+			}
+			if line, ok := format.format_arena(
+				&out_arena,
+				"papier_fm: {0} headless frames (1024x640, {1} entries)\n  layout+draw={2:.1f} us/frame, raster={3:.1f} us/frame, total={4:.1f} us/frame\n  checksum=0x{5:016x}\n",
+				fmt_args[:],
+			); ok {
+				_ = os.write_standard_output(line)
+			}
+		}
+		return 0
+	}
+
+	// Native interactive desktop loop (X11 on Linux, Win32 on Windows).
+	if tasks.pool_start(app.shared.pool, 2) {
+		app.shared.pool_started = true
+	}
+
+	hosts := [1]^host.Host{&app.main}
+	for !platform.window_is_closed(&app.main.win) {
+		t0 := os.monotonic_nanoseconds()
+		if !host.host_frame(&app.main) do break
+		t1 := os.monotonic_nanoseconds()
+		prefs_page.frame_ring_push(&app.prefs.diagnostics, 0.0, f32(t1 - t0) / 1000.0)
+		host.hosts_wait(hosts[:], 16)
+	}
+	return 0
+}

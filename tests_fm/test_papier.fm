@@ -1,0 +1,394 @@
+module test_papier
+
+// Comprehensive strictly-headless test suite for pure-Formula Papier.
+// Zero OS windows are ever opened (`headless = true`).
+// Covers:
+//   1. BLAKE3 O(1) deduplication & kind/syntax auto-detection
+//   2. Pin/unpin, favorite, delete, edit, clear-unpinned + gt:undo undo/redo
+//   3. Cached fuzzy + Frecency query ranking & filter tabs
+//   4. Atomic JSON persistence (sync + gt:tasks async) & LZ4 archive round-trip
+//   5. Headless UI rendering + synthetic keyboard & click interactions
+//   6. 10,000-entry virtualized list headless frame test (O(visible) draw count)
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "gt:base"
+import "gt:host"
+import "gt:platform"
+import "gt:syntax"
+import "gt:tasks"
+import "gt:ui"
+import "gt:undo"
+import papier "../src_fm"
+
+@(private)
+make_temp_dir :: proc(arena: ^memory.Arena, tag: string) -> (dir_path: string, ok: bool) {
+	ns := os.monotonic_nanoseconds()
+	fargs := [2]format.Value{format.value(tag), format.value(ns)}
+	p, f_ok := format.format_arena(arena, "/tmp/papier_fm_{0}_{1}", fargs[:])
+	if !f_ok do return "", false
+	if !os.make_directory(p) do return "", false
+	return p, true
+}
+
+// run: test_blake3_dedup_and_kind_detection() == 1
+test_blake3_dedup_and_kind_detection :: proc() -> int {
+	bytes, ok_m := os.memory_allocate(size_of(papier.History_Store))
+	if !ok_m do return 10
+	defer _ = os.memory_free(bytes)
+	store := (^papier.History_Store)(raw_data(bytes))
+	papier.history_init(store)
+
+	// 1. Kind & syntax language auto-detection across all 6 kinds.
+	k1, l1 := papier.detect_kind_and_lang("plain hello world note")
+	if k1 != .Text || l1 != .Plain do return 11
+
+	k2, l2 := papier.detect_kind_and_lang("module demo\nfoo :: proc() -> int { return 1 }")
+	if k2 != .Code || l2 != .Formula do return 12
+
+	k3, l3 := papier.detect_kind_and_lang("{\"name\": \"papier\", \"fast\": true}")
+	if k3 != .Code || l3 != .Json do return 13
+
+	k4, l4 := papier.detect_kind_and_lang("# Heading\n\n- **Bold** item")
+	if k4 != .Markdown || l4 != .Markdown do return 14
+
+	k5, _ := papier.detect_kind_and_lang("https://papier.froment.software/docs")
+	if k5 != .Link do return 15
+
+	k6, _ := papier.detect_kind_and_lang("#38BDF8")
+	if k6 != .Color do return 16
+	col, col_ok := papier.parse_color_hex("#38BDF8")
+	if !col_ok || col.r != 0x38 || col.g != 0xBD || col.b != 0xF8 do return 17
+
+	k7, _ := papier.detect_kind_and_lang("/home/sacha/Projects/papier/src_fm/history.fm")
+	if k7 != .Path do return 18
+
+	// 2. O(1) BLAKE3 deduplication.
+	id_a, dedup_a, ok_a := papier.history_insert(store, "alpha snippet", "Terminal", 1000)
+	if !ok_a || dedup_a || id_a == 0 do return 19
+
+	id_b, dedup_b, ok_b := papier.history_insert(store, "beta snippet", "Editor", 2000)
+	if !ok_b || dedup_b || id_b == id_a do return 20
+	if store.alive_count != 2 do return 21
+
+	// Re-inserting exact same text must deduplicate, bump use_count, and move to newest!
+	id_a2, dedup_a2, ok_a2 := papier.history_insert(store, "alpha snippet", "Browser", 3000)
+	if !ok_a2 || !dedup_a2 || id_a2 != id_a do return 22
+	if store.alive_count != 2 do return 23
+
+	ea := papier.history_get_by_id(store, id_a)
+	if ea == nil || ea.use_count != 2 || ea.timestamp != 3000 do return 24
+	if papier.history_entry_source_app(ea) != "Browser" do return 25
+
+	// Newest entry in order must now be id_a.
+	newest_slot := store.order[store.order_len - 1]
+	if store.entries[newest_slot].id != id_a do return 26
+
+	// Verify BLAKE3 hex formatting produces 16 lowercase hex chars for 8 bytes.
+	hbuf: [32]u8
+	hstr := papier.blake3_format_hex(ea.blake3_hash, hbuf[:], 8)
+	if len(hstr) != 16 do return 27
+
+	return 1
+}
+
+// run: test_pin_delete_edit_clear_and_undo() == 1
+test_pin_delete_edit_clear_and_undo :: proc() -> int {
+	bytes, ok_m := os.memory_allocate(size_of(papier.History_Store))
+	if !ok_m do return 30
+	defer _ = os.memory_free(bytes)
+	store := (^papier.History_Store)(raw_data(bytes))
+	papier.history_init(store)
+
+	undo_slab: [32768]u8
+	ustack: undo.Stack
+	undo.stack_init(&ustack, undo_slab[:], 256, 0)
+
+	id1, _, _ := papier.history_insert(store, "first note", "Notes", 1000)
+	id2, _, _ := papier.history_insert(store, "second note", "Notes", 2000)
+	id3, _, _ := papier.history_insert(store, "third note", "Notes", 3000)
+
+	// Pin entry 1.
+	pinned, ok_p := papier.history_toggle_pin(store, id1)
+	if !ok_p || !pinned do return 31
+
+	// Delete entry 2, then undo & redo.
+	if !papier.history_delete(store, id2, &ustack) do return 32
+	if store.alive_count != 2 || papier.history_get_by_id(store, id2) != nil do return 33
+
+	if !papier.history_undo(store, &ustack) do return 34
+	if store.alive_count != 3 || papier.history_get_by_id(store, id2) == nil do return 35
+
+	if !papier.history_redo(store, &ustack) do return 36
+	if store.alive_count != 2 || papier.history_get_by_id(store, id2) != nil do return 37
+
+	// Undo back so all 3 exist, then test edit + undo + redo (including kind change).
+	if !papier.history_undo(store, &ustack) do return 38
+	if !papier.history_edit_content(store, id3, "https://example.org/updated", &ustack) do return 39
+	e3 := papier.history_get_by_id(store, id3)
+	if e3 == nil || e3.kind != .Link || papier.history_entry_content(store, e3) != "https://example.org/updated" do return 40
+
+	if !papier.history_undo(store, &ustack) do return 41
+	e3 = papier.history_get_by_id(store, id3)
+	if e3 == nil || e3.kind != .Text || papier.history_entry_content(store, e3) != "third note" do return 42
+
+	// Clear unpinned: must keep id1 (pinned) and remove id2 + id3.
+	removed := papier.history_clear_unpinned(store, &ustack)
+	if removed != 2 || store.alive_count != 1 do return 43
+	if papier.history_get_by_id(store, id1) == nil do return 44
+
+	// Single grouped undo restores both unpinned entries!
+	if !papier.history_undo(store, &ustack) do return 45
+	if store.alive_count != 3 do return 46
+
+	return 1
+}
+
+// run: test_fuzzy_frecency_ranking_and_cache() == 1
+test_fuzzy_frecency_ranking_and_cache :: proc() -> int {
+	bytes, ok_m := os.memory_allocate(size_of(papier.History_Store))
+	if !ok_m do return 50
+	defer _ = os.memory_free(bytes)
+	store := (^papier.History_Store)(raw_data(bytes))
+	papier.history_init(store)
+
+	id_a, _, _ := papier.history_insert(store, "build_config alpha", "Editor", 1000)
+	id_b, _, _ := papier.history_insert(store, "build_config beta", "Editor", 2000)
+	_, _, _ = papier.history_insert(store, "https://example.com/build", "Browser", 3000)
+	_, _, _ = papier.history_insert(store, "module test\nrun :: proc() {}", "Editor", 4000, true)
+
+	// First query computes results; identical second call must be an O(1) cache hit!
+	if !papier.history_query_update(store, "build_config", .All) do return 51
+	if papier.history_query_update(store, "build_config", .All) do return 52
+	if store.filtered_len != 2 do return 53
+
+	// Initially id_b is newer so id_b ranks first on tie.
+	top0 := papier.history_filtered_entry(store, 0)
+	if top0 == nil || top0.id != id_b do return 54
+
+	// Boost id_a via Frecency -> id_a must overtake id_b!
+	if !papier.history_note_use(store, id_a) do return 55
+	if !papier.history_note_use(store, id_a) do return 56
+	if !papier.history_query_update(store, "build_config", .All) do return 57
+	top1 := papier.history_filtered_entry(store, 0)
+	if top1 == nil || top1.id != id_a do return 58
+
+	// Verify filter tabs: Pinned (1), Code (1), Links (1), Text (2).
+	_ = papier.history_query_update(store, "", .Pinned)
+	if store.filtered_len != 1 do return 59
+	_ = papier.history_query_update(store, "", .Code)
+	if store.filtered_len != 1 do return 60
+	_ = papier.history_query_update(store, "", .Links)
+	if store.filtered_len != 1 do return 61
+	_ = papier.history_query_update(store, "", .Text)
+	if store.filtered_len != 2 do return 62
+
+	return 1
+}
+
+// run: test_json_async_and_lz4_persistence() == 1
+test_json_async_and_lz4_persistence :: proc() -> int {
+	arena_bytes, ok_a := os.memory_allocate(2 * 1024 * 1024)
+	if !ok_a do return 70
+	defer _ = os.memory_free(arena_bytes)
+	arena := memory.arena_make(arena_bytes)
+
+	root, ok_root := make_temp_dir(&arena, "persist")
+	if !ok_root do return 71
+	defer _ = os.remove_tree(root)
+
+	json_path, _ := path.join(&arena, root, "history.json")
+	lz4_path, _ := path.join(&arena, root, "history.json.lz4")
+
+	s1_bytes, ok_s1 := os.memory_allocate(size_of(papier.History_Store))
+	if !ok_s1 do return 72
+	defer _ = os.memory_free(s1_bytes)
+	s1 := (^papier.History_Store)(raw_data(s1_bytes))
+	papier.history_init(s1)
+
+	id1, _, _ := papier.history_insert(s1, "line 1\n\"quoted\" \\ slash", "Editor", 10_000, true, true)
+	_, _, _ = papier.history_insert(s1, "#38BDF8", "Picker", 20_000, false, false)
+	_, _, _ = papier.history_insert(s1, "https://srcmd.org/", "Browser", 30_000, false, true)
+	_ = papier.history_note_use(s1, id1)
+
+	// 1. Non-blocking async atomic save via `gt:tasks` (deterministic inline step).
+	job_bytes, ok_j := os.memory_allocate(size_of(papier.History_Async_Save_Job))
+	if !ok_j do return 73
+	defer _ = os.memory_free(job_bytes)
+	job := (^papier.History_Async_Save_Job)(raw_data(job_bytes))
+
+	pool: tasks.Task_Pool
+	t := papier.history_save_async(&pool, papier.TASK_CHAN_HISTORY_SAVE, s1, json_path, job)
+	if !t.ok do return 74
+	if !tasks.pool_step_inline(&pool) do return 75
+	res, has := tasks.pool_poll(&pool)
+	if !has || !res.ok || res.value_int != 3 do return 76
+
+	// 2. Reload into fresh store and verify full round-trip fidelity.
+	s2_bytes, ok_s2 := os.memory_allocate(size_of(papier.History_Store))
+	if !ok_s2 do return 77
+	defer _ = os.memory_free(s2_bytes)
+	s2 := (^papier.History_Store)(raw_data(s2_bytes))
+	if !papier.history_load_file(s2, json_path, &arena) do return 78
+	if s2.alive_count != 3 do return 79
+
+	// Verify newest entry is URL and oldest entry kept content, pinned, favorite, use_count, and BLAKE3!
+	_ = papier.history_query_update(s2, "", .All)
+	e_newest := papier.history_filtered_entry(s2, 0)
+	e_oldest := papier.history_filtered_entry(s2, 2)
+	if e_newest == nil || e_oldest == nil do return 80
+	if e_newest.kind != .Link || papier.history_entry_content(s2, e_newest) != "https://srcmd.org/" do return 81
+	if papier.history_entry_content(s2, e_oldest) != "line 1\n\"quoted\" \\ slash" do return 82
+	if !e_oldest.pinned || !e_oldest.favorite || e_oldest.use_count != 2 do return 83
+
+	// 3. LZ4 archive export & import via `formula:compress`.
+	lz4_scratch, ok_lz := os.memory_allocate(262144)
+	if !ok_lz do return 84
+	defer _ = os.memory_free(lz4_scratch)
+	comp_n, comp_ok := papier.history_export_lz4(s1, lz4_path, lz4_scratch[:131072], lz4_scratch[131072:])
+	if !comp_ok || comp_n <= 0 do return 85
+
+	papier.history_init(s2)
+	if !papier.history_import_lz4(s2, lz4_path, &arena) do return 86
+	if s2.alive_count != 3 do return 87
+
+	return 1
+}
+
+// run: test_headless_ui_interactions() == 1
+test_headless_ui_interactions :: proc() -> int {
+	app_bytes, ok_m := os.memory_allocate(size_of(papier.Papier_App))
+	if !ok_m do return 90
+	defer _ = os.memory_free(app_bytes)
+	app := (^papier.Papier_App)(raw_data(app_bytes))
+	papier.app_init(app)
+	_ = papier.history_seed_synthetic(&app.history, 16)
+
+	opts := host.Window_Options{
+		title    = "Papier Headless Test",
+		size     = base.vec2(1024.0, 640.0),
+		headless = true,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, papier.papier_build, rawptr(app)) do return 91
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+	if app.main.win.backend != .Headless do return 92
+
+	// 1. Two identical frames produce identical deterministic checksum.
+	if !host.host_frame(&app.main) do return 93
+	sum1 := host.host_checksum(&app.main)
+	platform.window_advance_clock(&app.main.win, 16_666_667)
+	if !host.host_frame(&app.main) do return 94
+	sum2 := host.host_checksum(&app.main)
+	if sum1 == 0 || sum1 != sum2 do return 95
+
+	// 2. Keyboard Down + Enter copies second entry.
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Down})
+	if !host.host_frame(&app.main) do return 96
+	if app.selected_idx != 1 do return 97
+
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Enter})
+	if !host.host_frame(&app.main) do return 98
+	if app.copy_count != 1 || len(papier.app_last_copied(app)) == 0 do return 99
+
+	// 3. Ctrl+P toggles pin on selected entry.
+	sel_before := papier.history_get_by_id(&app.history, app.selected_id)
+	if sel_before == nil do return 100
+	was_pinned := sel_before.pinned
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .P, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 101
+	sel_after := papier.history_get_by_id(&app.history, app.selected_id)
+	if sel_after == nil || sel_after.pinned == was_pinned do return 102
+
+	// 4. Switch to Diff mode via Alt+3 -> computes Myers diff against previous entry!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Digit_3, modifiers = base.Modifiers{alt = true}})
+	if !host.host_frame(&app.main) do return 103
+	if app.right_mode != int(papier.Right_Mode.Diff) || !app.diff_result.ok do return 104
+
+	// 5. Click search box and type "srcmd.org" -> filters down to the srcmd.org entry!
+	sx := app.search_rect.x + 12.0
+	sy := app.search_rect.y + app.search_rect.height * 0.5
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(sx, sy), button = .Left})
+	if !host.host_frame(&app.main) do return 105
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = base.vec2(sx, sy), button = .Left})
+	query_chars := [9]u32{'s', 'r', 'c', 'm', 'd', '.', 'o', 'r', 'g'}
+	for cp in query_chars {
+		_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Text_Input, codepoint = cp})
+	}
+	if !host.host_frame(&app.main) do return 106
+	if app.history.filtered_len != 1 do return 107
+	hit0 := papier.history_filtered_entry(&app.history, 0)
+	if hit0 == nil || papier.history_entry_content(&app.history, hit0) != "https://srcmd.org/" do return 107
+
+	// 6. Clear search with Escape, test Shift+Del + Ctrl+Z undo!
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 108
+	if app.history.filtered_len != 16 do return 109
+
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Delete, modifiers = base.Modifiers{shift = true}})
+	if !host.host_frame(&app.main) do return 110
+	if app.history.alive_count != 15 do return 111
+
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Z, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 112
+	if app.history.alive_count != 16 do return 113
+
+	// 7. Open Command Palette (Ctrl+K), close (Escape), then click Preferences button.
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .K, modifiers = base.Modifiers{ctrl = true}})
+	if !host.host_frame(&app.main) do return 114
+	if !app.palette.open do return 115
+
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Key_Down, key = .Escape})
+	if !host.host_frame(&app.main) do return 116
+	if app.palette.open do return 117
+
+	px := app.btn_prefs_rect.x + app.btn_prefs_rect.width * 0.5
+	py := app.btn_prefs_rect.y + app.btn_prefs_rect.height * 0.5
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Down, position = base.vec2(px, py), button = .Left})
+	if !host.host_frame(&app.main) do return 118
+	_ = platform.window_inject_event(&app.main.win, base.Input_Event{kind = .Mouse_Up, position = base.vec2(px, py), button = .Left})
+	if !host.host_frame(&app.main) do return 119
+	if !app.settings_open do return 120
+
+	return 1
+}
+
+// run: test_10k_virtualized_headless_frames() == 1
+test_10k_virtualized_headless_frames :: proc() -> int {
+	app_bytes, ok_m := os.memory_allocate(size_of(papier.Papier_App))
+	if !ok_m do return 130
+	defer _ = os.memory_free(app_bytes)
+	app := (^papier.Papier_App)(raw_data(app_bytes))
+	papier.app_init(app)
+
+	seeded := papier.history_seed_synthetic(&app.history, 10_000)
+	if seeded != 10_000 || app.history.alive_count != 10_000 do return 131
+
+	opts := host.Window_Options{
+		title    = "Papier 10k Headless Test",
+		size     = base.vec2(1024.0, 640.0),
+		headless = true,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, papier.papier_build, rawptr(app)) do return 132
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	// Scroll to row 5,000 and run 5 headless frames; verify O(visible) draw count!
+	ui.virtual_list_set_scroll(app.main.state, "hist_vlist", 5000.0 * 28.0)
+	for _ in 0 ..< 5 {
+		platform.window_advance_clock(&app.main.win, 16_666_667)
+		if !host.host_frame(&app.main) do return 133
+	}
+	if app.history.filtered_len != 10_000 do return 134
+	// Virtualized rendering must stay strictly O(visible), far below 10,000!
+	if app.main.draw_list.count <= 0 || app.main.draw_list.count > 800 do return 135
+
+	// Steady-state frame must NOT recompute query cache.
+	if papier.history_query_update(&app.history, "", .All) do return 136
+
+	return 1
+}

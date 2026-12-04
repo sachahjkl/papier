@@ -1,23 +1,166 @@
 module papier_fm
 
-// Pure-Formula Papier entry point:
+// Formula Papier entry point (with Layer 3 `gt:mermaid` + `gt:text` native FFI):
+//   --headless-test  Strictly headless E2E check of `gt:mermaid` + `gt:text` + UI.
 //   --frames=N       Strictly headless mode (zero OS windows) for CI & benchmarks.
 //   --seed=N         Populate N synthetic clipboard entries before running.
 //   --bench          Headless benchmark mode (defaults to --frames=100 --seed=10000).
 //   --history=<path> Optional JSON persistence file loaded at startup & saved async.
-// Without `--frames` or `--bench`, opens a native X11/Win32 window via `gt:host`.
+// Without `--frames`, `--bench`, or `--headless-test`, opens a native X11/Win32 window.
 
 import "formula:format"
 import "formula:memory"
 import "formula:os"
 import "formula:strings"
+import "formula:threads"
 import "gt:base"
 import "gt:host"
+import gt_mermaid "gt:mermaid"
 import "gt:platform"
 import "gt:prefs_page"
 import "gt:render"
 import "gt:tasks"
+import gt_text "gt:text"
 import "gt:ui"
+
+@(private)
+run_native_headless_test :: proc() -> int {
+	slab, ok_s := os.memory_allocate(2 * 1024 * 1024)
+	if !ok_s do return 10
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	// 1. Direct Layer 3 ABI & FFI probes (`gt:mermaid` + `gt:text`).
+	if gt_mermaid.abi() != gt_mermaid.ABI_VERSION do return 11
+	if gt_text.abi_version() != gt_text.ABI_VERSION do return 12
+
+	t_m0 := os.monotonic_nanoseconds()
+	probe_svg, probe_err, probe_ok := gt_mermaid.render_svg(
+		&arena,
+		"flowchart LR\n  A[Copy] --> B[Classify]\n  B --> C[Preview]",
+		"dark",
+		14.0,
+	)
+	t_m1 := os.monotonic_nanoseconds()
+	if !probe_ok || len(probe_err) != 0 || !strings.has_prefix(probe_svg, "<svg") do return 13
+	if !strings.contains(probe_svg, "Copy") || !strings.contains(probe_svg, "Preview") do return 14
+
+	// Direct `gt:text` bidi + script + line-break probe on mixed LTR + Arabic RTL text.
+	bidi_sample :: "Papier مرحبا بالعالم — HarfRust Café"
+	t_t0 := os.monotonic_nanoseconds()
+	levels, ok_bi := gt_text.bidi_levels(&arena, bidi_sample, .Auto)
+	sruns, ok_sr := gt_text.scripts(&arena, bidi_sample)
+	breaks, ok_br := gt_text.line_breaks(&arena, bidi_sample)
+	t_t1 := os.monotonic_nanoseconds()
+	if !ok_bi || len(levels) != len(bidi_sample) do return 15
+	has_odd_level := false
+	for lv in levels {
+		if (lv & 1) != 0 {
+			has_odd_level = true
+			break
+		}
+	}
+	if !has_odd_level || !ok_sr || len(sruns) < 2 || !ok_br || len(breaks) == 0 do return 16
+
+	// 2. Boot headless `Papier_App` with Layer 3 `gt:mermaid` + `gt:text` enabled.
+	app_bytes, alloc_ok := os.memory_allocate(size_of(Papier_App))
+	if !alloc_ok do return 17
+	defer _ = os.memory_free(app_bytes)
+	app := (^Papier_App)(raw_data(app_bytes))
+	app_init(app, true)
+	defer app_destroy(app)
+
+	opts := host.Window_Options{
+		title    = "papier Native E2E",
+		size     = base.vec2(1024.0, 640.0),
+		headless = true,
+		preset   = .Dark,
+	}
+	if !host.host_open(&app.main, &app.shared, opts, papier_build, rawptr(app)) do return 18
+	defer host.shared_destroy(&app.shared)
+	defer host.host_close(&app.main)
+
+	if !tasks.pool_start(app.shared.pool, 2) do return 19
+	app.shared.pool_started = true
+
+	// 3. Insert Markdown clipboard entry with fenced `mermaid` flowchart + bidi text entry.
+	bidi_id, _, ok_i1 := history_insert(&app.history, bidi_sample, "terminal", 1000)
+	if !ok_i1 || bidi_id == 0 do return 20
+
+	md_sample :: "# Architecture Flow\n\nClipboard pipeline with **Mermaid** rendering:\n\n```mermaid\nflowchart LR\n  A[Copy] --> B[Classify]\n  B --> C[Mermaid]\n  C --> D[Preview]\n```\n"
+	md_id, _, ok_i2 := history_insert(&app.history, md_sample, "editor", 2000)
+	if !ok_i2 || md_id == 0 do return 21
+
+	// Select Markdown entry and trigger async `gt:mermaid` + `gt:text` workers via frame 1.
+	app.selected_id = md_id
+	platform.window_advance_clock(&app.main.win, 16_666_667)
+	if !host.host_frame(&app.main) do return 22
+
+	for _ in 0 ..< 2000 {
+		app_poll_tasks(app, app.shared.pool)
+		if app.mermaid_cache.ready && !app.mermaid_cache.in_flight && app.text_probe.result.entry_id == md_id && app.text_probe.result.ok {
+			break
+		}
+		threads.sleep_milliseconds(1)
+	}
+	if !app.mermaid_cache.ready || app.mermaid_cache.count != 1 do return 23
+	diag := &app.mermaid_cache.diagrams[0]
+	if !diag.ok || diag.svg_bytes < 100 || diag.prim_count < 4 do return 24
+	if !app.text_probe.result.ok || app.text_probe.result.glyph_count < 10 do return 25
+
+	// Render frame 2 with the completed Mermaid vector diagram & HarfRust telemetry visible.
+	t_f0 := os.monotonic_nanoseconds()
+	platform.window_advance_clock(&app.main.win, 16_666_667)
+	if !host.host_frame(&app.main) do return 26
+	t_f1 := os.monotonic_nanoseconds()
+	sum_md := host.host_checksum(&app.main)
+	if sum_md == 0 do return 27
+
+	// 4. Switch selection to the mixed LTR+RTL bidi entry and verify async `gt:text` shaping.
+	app.selected_id = bidi_id
+	app.selected_idx = 1
+	platform.window_advance_clock(&app.main.win, 16_666_667)
+	if !host.host_frame(&app.main) do return 28
+
+	for _ in 0 ..< 2000 {
+		app_poll_tasks(app, app.shared.pool)
+		if !app.text_probe.in_flight && app.text_probe.result.entry_id == bidi_id && app.text_probe.result.ok {
+			break
+		}
+		threads.sleep_milliseconds(1)
+	}
+	tp := app.text_probe.result
+	if !tp.ok || tp.entry_id != bidi_id || !tp.has_rtl || tp.glyph_count < 15 || tp.script_run_count < 2 || tp.measured_width <= 40.0 {
+		return 29
+	}
+
+	platform.window_advance_clock(&app.main.win, 16_666_667)
+	if !host.host_frame(&app.main) do return 30
+	sum_bidi := host.host_checksum(&app.main)
+	if sum_bidi == 0 || sum_bidi == sum_md do return 31
+
+	fbuf: [512]u8
+	fa := memory.arena_make(fbuf[:])
+	fargs := [9]format.Value{
+		format.value(f64(t_m1 - t_m0) / 1_000_000.0),
+		format.value(f64(t_t1 - t_t0) / 1_000_000.0),
+		format.value(f64(t_f1 - t_f0) / 1_000_000.0),
+		format.value(diag.svg_bytes),
+		format.value(diag.prim_count),
+		format.value(tp.glyph_count),
+		format.value(tp.script_run_count),
+		format.value(tp.font_count),
+		format.value(sum_md),
+	}
+	if line, ok := format.format_arena(
+		&fa,
+		"papier_fm --headless-test PASS (gt:mermaid + gt:text)\n  mermaid={0:.2f}ms text_probe={1:.2f}ms frame={2:.2f}ms\n  svg={3} B prims={4} harfrust_glyphs={5} scripts={6} fonts={7} rtl=true checksum=0x{8:016x}\n",
+		fargs[:],
+	); ok {
+		_ = os.write_standard_output(line)
+	}
+	return 0
+}
 
 main :: proc() -> int {
 	arg_buf: [8192]u8
@@ -27,6 +170,7 @@ main :: proc() -> int {
 	headless_frames := 0
 	seed_count := 0
 	bench_mode := false
+	headless_test := false
 	history_path := ""
 
 	if len(args) > 1 {
@@ -39,12 +183,18 @@ main :: proc() -> int {
 				if parsed, ok := strings.parse_int(a[len("--seed="):]); ok && parsed > 0 {
 					seed_count = int(parsed)
 				}
+			} else if a == "--headless-test" {
+				headless_test = true
 			} else if a == "--bench" {
 				bench_mode = true
 			} else if strings.has_prefix(a, "--history=") {
 				history_path = a[len("--history="):]
 			}
 		}
+	}
+
+	if headless_test {
+		return run_native_headless_test()
 	}
 
 	if bench_mode {
@@ -56,7 +206,8 @@ main :: proc() -> int {
 	if !alloc_ok do return 1
 	defer _ = os.memory_free(app_bytes)
 	app := (^Papier_App)(raw_data(app_bytes))
-	app_init(app)
+	app_init(app, true)
+	defer app_destroy(app)
 
 	if len(history_path) > 0 {
 		app_set_history_path(app, history_path)

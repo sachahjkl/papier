@@ -14,6 +14,7 @@ module papier_fm
 import "formula:format"
 import "formula:memory"
 import "formula:strings"
+import "formula:sync"
 import "gt:base"
 import "gt:config"
 import "gt:diff"
@@ -31,6 +32,8 @@ import "gt:undo"
 
 TASK_CHAN_HISTORY_SAVE :: u32(1)
 TASK_CHAN_CONFIG_SAVE  :: u32(2)
+TASK_CHAN_MERMAID      :: u32(3)
+TASK_CHAN_TEXT_PROBE   :: u32(4)
 
 EDITOR_BUF_CAP         :: 8192
 EDIT_UNDO_SLAB_CAP     :: 16384
@@ -75,6 +78,12 @@ Papier_App :: struct {
 	md_doc:             markdown.Document,
 	md_cached_id:       u64,
 	md_cached_ver:      u64,
+
+	// Layer 3 native FFI (`gt:mermaid` diagrams + `gt:text` HarfRust/bidi probe).
+	use_native_ffi:     bool,
+	native_ffi_lock:    sync.Spin_Lock,
+	mermaid_cache:      Mermaid_Cache,
+	text_probe:         Text_Probe_State,
 
 	diff_arena_buf:     [DIFF_ARENA_CAP]u8,
 	diff_result:        diff.Result,
@@ -154,6 +163,10 @@ app_poll_tasks :: proc "contextless" (app: ^Papier_App, pool: ^tasks.Task_Pool) 
 			if res.ok {
 				app.saves_completed += 1
 			}
+		} else if mermaid_cache_on_result(&app.mermaid_cache, res, TASK_CHAN_MERMAID) {
+			continue
+		} else if text_probe_on_result(&app.text_probe, res, TASK_CHAN_TEXT_PROBE) {
+			continue
 		}
 	}
 
@@ -166,8 +179,11 @@ app_poll_tasks :: proc "contextless" (app: ^Papier_App, pool: ^tasks.Task_Pool) 
 	}
 }
 
-app_init :: proc "contextless" (app: ^Papier_App) {
+app_init :: proc "contextless" (app: ^Papier_App, use_native_ffi: bool = false) {
 	if app == nil do return
+	app.use_native_ffi = use_native_ffi
+	app.mermaid_cache = Mermaid_Cache{}
+	app.text_probe = Text_Probe_State{}
 	history_init(&app.history)
 	undo.stack_init(&app.history_undo, app.history_undo_slab[:], 256, 0)
 	undo.stack_init(&app.edit_undo, app.edit_undo_slab[:], 256, 600)
@@ -221,6 +237,13 @@ app_init :: proc "contextless" (app: ^Papier_App) {
 	}
 }
 
+app_destroy :: proc(app: ^Papier_App) {
+	if app == nil do return
+	if app.use_native_ffi {
+		text_probe_destroy(&app.text_probe)
+	}
+}
+
 @(private)
 app_sync_selection :: proc "contextless" (app: ^Papier_App) -> ^Entry {
 	n := app.history.filtered_len
@@ -255,7 +278,7 @@ app_sync_selection :: proc "contextless" (app: ^Papier_App) -> ^Entry {
 }
 
 @(private)
-app_sync_right_caches :: proc "contextless" (app: ^Papier_App, sel: ^Entry) {
+app_sync_right_caches :: proc "contextless" (app: ^Papier_App, sel: ^Entry, pool: ^tasks.Task_Pool = nil, dark_theme: bool = true) {
 	if sel == nil {
 		if app.loaded_entry_id != 0 {
 			ui.text_area_set(&app.preview_area, "")
@@ -286,6 +309,14 @@ app_sync_right_caches :: proc "contextless" (app: ^Papier_App, sel: ^Entry) {
 		app.md_doc = markdown.parse(&arena, content)
 		app.md_cached_id = sel.id
 		app.md_cached_ver = app.history.version
+	}
+
+	// Queue non-blocking Layer 3 `gt:mermaid` and `gt:text` workers when enabled.
+	if app.use_native_ffi && pool != nil {
+		if sel.kind == .Markdown {
+			mermaid_cache_request(&app.mermaid_cache, pool, TASK_CHAN_MERMAID, sel.id, app.history.version, &app.md_doc, dark_theme, &app.native_ffi_lock)
+		}
+		text_probe_request(&app.text_probe, pool, TASK_CHAN_TEXT_PROBE, sel.id, app.history.version, content, &app.native_ffi_lock)
 	}
 
 	// Refresh Myers Diff cache only when Diff tab is active and entry pair changed.
@@ -455,9 +486,10 @@ papier_build :: proc(h: ^host.Host, size: host.Vec2) {
 	}
 
 	// Re-check query cache if shortcuts mutated history or cleared search.
+	pool := h.shared.pool if h.shared != nil else nil
 	_ = history_query_update(&app.history, ui.line_edit_string(&app.search), Filter_Tab(app.filter_tab))
 	sel = app_sync_selection(app)
-	app_sync_right_caches(app, sel)
+	app_sync_right_caches(app, sel, pool, s.theme.dark)
 
 	if ui.column_begin(s, 6.0, 10.0) {
 		// Top application bar.
@@ -519,7 +551,7 @@ papier_build :: proc(h: ^host.Host, size: host.Vec2) {
 				if sr.changed {
 					_ = history_query_update(&app.history, ui.line_edit_string(&app.search), Filter_Tab(app.filter_tab))
 					sel = app_sync_selection(app)
-					app_sync_right_caches(app, sel)
+					app_sync_right_caches(app, sel, pool, s.theme.dark)
 				}
 
 				// Kind filter tabs.
@@ -527,7 +559,7 @@ papier_build :: proc(h: ^host.Host, size: host.Vec2) {
 				if ui.tabs(s, "filter_tabs", filter_labels[:], &app.filter_tab) {
 					_ = history_query_update(&app.history, ui.line_edit_string(&app.search), Filter_Tab(app.filter_tab))
 					sel = app_sync_selection(app)
-					app_sync_right_caches(app, sel)
+					app_sync_right_caches(app, sel, pool, s.theme.dark)
 				}
 
 				// Virtualized O(visible) history list (handles 10,000+ entries in microseconds).
@@ -605,7 +637,7 @@ papier_build :: proc(h: ^host.Host, size: host.Vec2) {
 
 				// Right pane: Action bar + Preview / Edit / Diff.
 				ui.split_pane_second(s)
-				app_sync_right_caches(app, sel)
+				app_sync_right_caches(app, sel, pool, s.theme.dark)
 
 				if sel == nil {
 					_ = ui.label(s, "No clipboard entries match the current filter.", true)
@@ -638,15 +670,32 @@ papier_build :: proc(h: ^host.Host, size: host.Vec2) {
 
 					mode_labels := [3]string{"Preview", "Edit", "Diff"}
 					if ui.tabs(s, "right_tabs", mode_labels[:], &app.right_mode) {
-						app_sync_right_caches(app, sel)
+						app_sync_right_caches(app, sel, pool, s.theme.dark)
 					}
 
 					pane_h := body_h - 92.0
 					if pane_h < 140.0 do pane_h = 140.0
 
 					if app.right_mode == int(Right_Mode.Preview) {
+						if app.use_native_ffi && app.text_probe.result.ok && app.text_probe.result.entry_id == sel.id {
+							tp := app.text_probe.result
+							tbuf: [128]u8
+							ta := memory.arena_make(tbuf[:])
+							dir_lbl := "RTL" if tp.base_rtl else ("Bidi" if tp.has_rtl else "LTR")
+							targs := [4]format.Value{
+								format.value(tp.glyph_count),
+								format.value(tp.line_count),
+								format.value(dir_lbl),
+								format.value(int(tp.measured_width)),
+							}
+							if tline, ok_tp := format.format_arena(&ta, "HarfRust: {0} glyphs | {1} lines | {2} | {3}px", targs[:]); ok_tp {
+								_ = ui.label(s, tline, true)
+								pane_h -= 22.0
+								if pane_h < 120.0 do pane_h = 120.0
+							}
+						}
 						if sel.kind == .Markdown {
-							rr := markdown.render_view(s, "md_prev", &app.md_doc, pane_h)
+							rr := papier_render_markdown_view(s, "md_prev", &app.md_doc, &app.mermaid_cache, app.use_native_ffi, pane_h)
 							if len(rr.clicked_link) > 0 {
 								ui.toast_push(&app.toasts, rr.clicked_link, .Info, 2.5)
 							}

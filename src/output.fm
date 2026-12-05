@@ -1,0 +1,22 @@
+#module papier
+
+// What papier writes for the person or the script that ran it. On Windows papier is a program of the windows subsystem
+// (no console of its own, none flashes at a start with the session): its text goes to the standard outputs the parent
+// gave, or else to the parent's console (trame:process).
+
+fmt :: #import "std:format"
+#import "std:os"
+#import "trame:process"
+
+outf  :: proc(format: string, args: ..fmt.Value) {
+	line := fmt.printf_alloc(context.temp_allocator, format, ..args)
+	process.console_write(fmt.printf_alloc(context.temp_allocator, "%s\n", fmt.value(line)))
+}
+outln :: proc(text: string) { process.console_write(fmt.printf_alloc(context.temp_allocator, "%s\n", fmt.value(text))) }
+outs  :: proc(text: string) { process.console_write(text) }
+errf  :: proc(format: string, args: ..fmt.Value) {
+	line := fmt.printf_alloc(context.temp_allocator, format, ..args)
+	process.console_error(fmt.printf_alloc(context.temp_allocator, "%s\n", fmt.value(line)))
+}
+errln :: proc(text: string) { process.console_error(fmt.printf_alloc(context.temp_allocator, "%s\n", fmt.value(text))) }
+errs  :: proc(text: string) { process.console_error(text) }

@@ -1,0 +1,77 @@
+#module papier
+
+// Setup: papier installs itself for the user from the copy that was downloaded (Trame's setup, through
+// prefs_page.Install): the program in %LOCALAPPDATA%\Programs\papier (~/.local/share/papier on Linux), the Start menu, the
+// start with the session, papier on the PATH with papier.com, the Settings > Apps entry (whose Uninstall runs
+// `papier --setup`). A start of a copy that is not installed offers it, once per version unless the user keeps this copy
+// standalone (Windows; on Linux Nix installs papier, or `papier --install`). The settings' Installation page shows the
+// install and acts on it.
+//
+//   papier --setup        the install's dialog (the running papier shows it)
+//   papier --install      this copy installed, without a window
+//   papier --uninstall    the install taken away (the history stays)
+//   papier --status       what is installed, and whether papier runs
+
+desktop :: #import "trame:desktop"
+i18n :: #import "trame:i18n"
+instance :: #import "trame:instance"
+prefs_page :: #import "trame:prefs_page"
+setup :: #import "trame:setup"
+
+// What the setup knows of papier.
+setup_options :: proc() -> setup.Setup_Options {
+	return setup.Setup_Options{
+		identity = papier_identity(), version = APP_VERSION, icons = ICON_PNGS[:],
+		vendor_url = "https://froment.software",
+		choices = SETUP_CHOICES[:],
+		running = proc() -> bool { return instance.running({name = DAEMON_NAME}) },
+		// (an installer's --quit: the running papier ends as its Quit does)
+		quit = proc() -> bool { return instance.quit({name = DAEMON_NAME}) },
+		prepare = proc(o: ^desktop.Integration_Options, choices: []bool, user: rawptr) {
+			papier_parts(o)
+			if len(choices) == len(SETUP_CHOICES) { o.add_to_path = choices[0] }
+		},
+	}
+}
+
+// The boxes of the dialog, in the order prepare reads them (their labels in English: the dialog translates them). The
+// start with the session has no box: general.autostart says it (prefs_page.install_follow applies it after each install),
+// and a box beside it would be a second answer the setting undoes.
+@(private = "file")
+SETUP_CHOICES := [1]setup.Choice{
+	{label = i18n.later("Papier in the terminal (on the PATH)"), on = true, parts = {.Path}},
+}
+
+// The install's view, the window shown (--setup, Settings > Apps' Uninstall), with its logo.
+setup_open :: proc(app: ^App) {
+	if !app.logo_made { setup_logo(app) }
+	prefs_page.install_open(&app.install)
+	app.main.settle = max(app.main.settle, FRAMES_AT_SHOW)
+}
+
+// The install's machinery each frame (the work that ended, its view's answer). The start's offer opens the view from a
+// task's answer, before a logo was made: it is made then, and the view draws it from its next build.
+setup_build :: proc(app: ^App) {
+	if prefs_page.install_open_now(&app.install) && !app.logo_made { setup_logo(app) }
+	if prefs_page.install_frame(&app.install) == .Launched { app.quit = true }   // (the installed copy starts at the end: app_run)
+}
+
+// The logo of the view and the vendor's mark of its "By" line, textures of the window's renderer (made once, at the
+// view's first show or the settings' first build: the Installation page signs with the mark too). The logo is freed
+// with the window (setup_logo_destroy), the mark by prefs_page.install_end.
+setup_logo :: proc(app: ^App) {
+	app.logo_made = true
+	if logo, ok := setup.logo_make(&app.shared.r, LOGO_PNG_LARGE, {f32(LOGO_SIZE), f32(LOGO_SIZE)}); ok { app.install.logo = logo }
+	// (a view already open draws with what setup.open got: install_vendor_mark gives it the mark itself)
+	if app.install.dialog.open { setup.set_logo(&app.install.dialog, app.install.logo) }
+	prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
+}
+
+// Before the window's renderer goes.
+setup_logo_destroy :: proc(app: ^App) {
+	setup.logo_destroy(&app.shared.r, &app.install.logo)
+}
+
+LOGO_SIZE :: 128
+LOGO_PNG_LARGE :: #load("../assets/logo_128.png")
+VENDOR_MARK_PNG :: #load("../assets/froment-software-64.png")

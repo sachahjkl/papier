@@ -119,7 +119,7 @@ quit). Type to search the actions, the settings and the moves of the dialogs tog
 
 An action that cannot act now is grey and listed last. The palette remembers what you choose (`palette_choices.txt` in
 papier's state folder) and puts it first next time. The palette's keys, the menus' and the tooltips' come from one
-table (`src/actions.odin`).
+table (`src/actions.fm`).
 
 ## Where a dialog goes
 

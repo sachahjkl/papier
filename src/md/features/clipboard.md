@@ -17,7 +17,7 @@ requests).
 - When the selection goes empty (its owner quit), the watcher puts the last entry back. On Wayland the bytes of a copy
   live in the program that copied; papier keeps the clipboard alive after that program ends.
 
-## What a copy becomes (src/capture.odin)
+## What a copy becomes (src/capture.fm)
 
 `plan_capture` picks the types to read from those offered: one text type (stored as `text/plain;charset=utf-8`), the
 HTML, one image type, one file list. A secret or an ignored type stops it: papier never reads the bytes of a password

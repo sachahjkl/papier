@@ -1,0 +1,5 @@
+#module papier
+
+// papier's mark (the tray's icon). Its icons are Trame's Lucide set (trame:lucide).
+
+LOGO_PNG :: #load("../assets/logo_64.png")

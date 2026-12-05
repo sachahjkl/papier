@@ -1,0 +1,279 @@
+#module papiertool
+
+// build, test, check: the same steps on a laptop and in the CI, with papier's SQLite built and linked on Linux.
+
+#import "base:target"
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:slice"
+#import "std:strings"
+base :: #import "trame:base"
+changelog :: #import "trame:changelog"
+cli :: #import "trame:cli"
+toolbox :: #import "trame:toolbox"
+
+// SQLite, from its amalgamation in ext/sqlite (3.54.1), compiled into build/sqlite/libsqlite3.a: the history's database
+// (src/sqlite links it). Built again when its sources or the flags below change (toolbox.build_c_lib's stamp).
+SQLITE_SOURCES := [1]string{"ext/sqlite/sqlite3.c"}
+SQLITE_OUT     :: "build/sqlite"
+SQLITE_LIB     :: "build/sqlite/libsqlite3.a"
+// FTS5 for the search; no extensions loaded at run time, no deprecated or shared-cache code; double quotes only for names.
+SQLITE_FLAGS := [11]string{
+	"-O2", "-fPIC", "-w",
+	"-DSQLITE_ENABLE_FTS5", "-DSQLITE_THREADSAFE=1", "-DSQLITE_DQS=0", "-DSQLITE_DEFAULT_MEMSTATUS=0",
+	"-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_OMIT_DEPRECATED", "-DSQLITE_OMIT_SHARED_CACHE", "-DSQLITE_LIKE_DOESNT_MATCH_BLOBS",
+}
+
+// Linux: SQLite as a static library (Windows reads the system's own history: no database).
+build_sqlite :: proc(_: toolbox.Project) -> bool {
+	#if target.OS == .Linux {
+		return toolbox.build_c_lib("sqlite3", SQLITE_SOURCES[:], SQLITE_OUT, SQLITE_FLAGS[:])
+	} else {
+		return true
+	}
+}
+
+@(private = "file")
+sqlite_libs :: proc() -> []string {
+	#if target.OS == .Linux {
+		@(static) libs := [1]string{SQLITE_LIB}
+		return libs[:]
+	} else {
+		return nil
+	}
+}
+
+@(private = "file")
+lucide_subset_abs :: proc() -> string {
+	if !os.path_exists(toolbox.LUCIDE_SUBSET_FILE) { return "" }
+	abs, err := os.get_absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator)
+	if err != .None { return "" }
+	slashed, _ := strings.replace_all(context.temp_allocator, abs, "\\", "/")
+	return slashed
+}
+
+@(private = "file")
+papier_prepare :: proc(p: toolbox.Project, release: bool = false) -> bool {
+	if !toolbox.build_native(p, release) { return false }
+	if !build_sqlite(p) { return false }
+	_ = os.make_directory_all_err(toolbox.BUILD_DIR)
+	return true
+}
+
+papier_build_commands :: proc() -> [3]toolbox.Command {
+	return {
+		{
+			name = "build",
+			usage = fmt.printf_alloc(context.allocator, "[release|debug]: what papier needs built first, then %s (release: optimised, what ships; debug: fastest build)", fmt.value(PROGRAM)),
+			run = build_cmd, checked = true, positionals = -1,
+		},
+		{
+			name = "test",
+			usage = ": the unit tests of src and src/history",
+			run = test_cmd, checked = true,
+		},
+		{
+			name = "check",
+			usage = ": the changelog and roadmap, scopes, catalogues, flake pin, formula check for Linux and Windows and this tool, tests, release build",
+			run = check_cmd, checked = true,
+		},
+	}
+}
+
+@(private = "file")
+build_cmd :: proc(args: []string) -> cli.Exit {
+	word := len(args) > 0 ? args[0] : ""
+	if word != "" && word != "release" && word != "debug" {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "build: %q is not release or debug\n", fmt.value(word)))
+		return .Usage
+	}
+	return toolbox.ended(papier_build(release = word == "release", debug = word == "debug"))
+}
+
+@(private = "file")
+test_cmd :: proc(_: []string) -> cli.Exit {
+	return toolbox.ended(papier_test())
+}
+
+@(private = "file")
+check_cmd :: proc(_: []string) -> cli.Exit {
+	return toolbox.ended(papier_check())
+}
+
+@(private = "file")
+windows_res_compile :: proc(p: toolbox.Project) -> string {
+	#if target.OS == .Windows {
+		rc := toolbox.windows_resource_path(p)
+		if !os.path_exists(rc) { return "" }
+		res := fmt.printf_alloc(context.temp_allocator, "%s/%s.res", fmt.value(toolbox.WINDOWS_RESOURCE_DIR), fmt.value(p.name))
+		if toolbox.run({"rc", "/nologo", "/fo", res, rc}, {echo = true}) { return res }
+		if toolbox.run({"llvm-rc", "/fo", res, rc}, {echo = true}) { return res }
+	}
+	return ""
+}
+
+papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
+	p := project()
+	mode := release ? toolbox.Build_Mode.Release : toolbox.Build_Mode.Debug
+	_ = debug
+	if !papier_prepare(p, mode == .Release) { return false }
+	lucide := lucide_subset_abs()
+	if .Lucide_Subset in p.features && lucide == "" {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "build: the Lucide subset (%s) is not there\n", fmt.value(toolbox.LUCIDE_SUBSET_FILE)))
+		return false
+	}
+	defs := toolbox.project_defines(p, target.OS, linked = true, lucide = lucide)
+	if mode == .Release {
+		for d in defs {
+			if strings.contains(d, "GT_ELEVATED_UNRESTRICTED") {
+				_ = os.write_standard_error("build: a release never carries GT_ELEVATED_UNRESTRICTED\n")
+				return false
+			}
+		}
+	}
+	opts := toolbox.Formula_Build_Options{
+		pkg              = "src",
+		out              = PROGRAM,
+		root             = toolbox.toolkit_dir(p),
+		collections      = toolbox.project_collections(p),
+		defines          = defs,
+		release          = mode == .Release,
+		link_native      = true,
+		link_fontconfig  = target.OS == .Linux,
+		windows_gui      = mode != .Debug && target.OS == .Windows,
+		windows_system32 = target.OS == .Windows,
+		windows_res      = windows_res_compile(p),
+		extra_libs       = sqlite_libs(),
+	}
+	if !toolbox.formula_build_exe(opts, {echo = true}) { return false }
+	mode_file := fmt.printf_alloc(context.temp_allocator, "%s%s", fmt.value(PROGRAM), fmt.value(toolbox.MODE_SUFFIX))
+	if !toolbox.write_if_changed(mode_file, toolbox.build_mode_name(mode)) {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "build: %s cannot be written\n", fmt.value(mode_file)))
+		return false
+	}
+	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "built %s, %s\n", fmt.value(PROGRAM), fmt.value(toolbox.build_mode_name(mode))))
+	return true
+}
+
+@(private = "file")
+test_env :: proc() -> []string {
+	#if target.OS != .Linux { return nil }
+	given, _ := os.lookup_env(context.temp_allocator, "VK_DRIVER_FILES")
+	if strings.contains(given, "lvp_icd") { return nil }
+	lvp, found := base.software_vulkan_driver()
+	if !found { return nil }
+	return toolbox.env_with({"VK_ICD_FILENAMES"}, strings.concatenate(context.temp_allocator, []string{"VK_DRIVER_FILES=", lvp}) or_else "")
+}
+
+papier_test :: proc() -> bool {
+	p := project()
+	if !papier_prepare(p) { return false }
+	env := test_env()
+	cols := toolbox.project_collections(p)
+	gt := toolbox.toolkit_dir(p)
+	lucide := lucide_subset_abs()
+
+	// 1. src
+	{
+		exe := fmt.printf_alloc(context.temp_allocator, "%s/test_src%s", fmt.value(toolbox.BUILD_DIR), fmt.value(toolbox.EXE_SUFFIX))
+		defs := collections.array_alloc_make(context.temp_allocator, string, 12)
+		collections.array_alloc_append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
+		collections.array_alloc_append(&defs, "TOOLKIT_BLOCKING_CHECK=true")
+		opts := toolbox.Formula_Build_Options{
+			pkg             = "src",
+			out             = exe,
+			root            = gt,
+			collections     = cols,
+			defines         = collections.array_alloc_slice(&defs),
+			test            = true,
+			link_native     = true,
+			link_fontconfig = target.OS == .Linux,
+			extra_libs      = sqlite_libs(),
+		}
+		if !toolbox.formula_build_exe(opts, {echo = true}) { return false }
+		if !toolbox.run({exe}, {echo = true, env = env}) { return false }
+	}
+	// 2. src/history
+	{
+		exe := fmt.printf_alloc(context.temp_allocator, "%s/test_src_history%s", fmt.value(toolbox.BUILD_DIR), fmt.value(toolbox.EXE_SUFFIX))
+		defs := collections.array_alloc_make(context.temp_allocator, string, 4)
+		#if target.OS == .Linux {
+			collections.array_alloc_append(&defs, "THREADS_PTHREAD=true")
+		}
+		opts := toolbox.Formula_Build_Options{
+			pkg         = "src/history",
+			out         = exe,
+			root        = gt,
+			collections = cols,
+			defines     = collections.array_alloc_slice(&defs),
+			test        = true,
+			extra_libs  = sqlite_libs(),
+		}
+		if !toolbox.formula_build_exe(opts, {echo = true}) { return false }
+		if !toolbox.run({exe}, {echo = true, env = env}) { return false }
+	}
+	return true
+}
+
+@(private = "file")
+catalogues_check :: proc(c: toolbox.I18n_Catalogues) -> bool {
+	entries, err := os.read_directory_entries_err(context.temp_allocator, c.folder)
+	if err != .None {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "check: %s cannot be read\n", fmt.value(c.folder)))
+		return false
+	}
+	files := collections.array_alloc_make(context.temp_allocator, string, 0)
+	for e in entries {
+		if e.type != .Directory && strings.has_suffix(e.name, ".txt") { collections.array_alloc_append(&files, e.name) }
+	}
+	if files.count == 0 {
+		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "check: no catalogue in %s\n", fmt.value(c.folder)))
+		return false
+	}
+	slice.sort(collections.array_alloc_slice(&files))
+	for name in collections.array_alloc_slice(&files) {
+		path := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(c.folder), fmt.value(name))
+		if why := toolbox.i18n_catalogue(c.dirs, path, strings.trim_suffix(name, ".txt"), check = true); why != "" {
+			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%s\n", fmt.value(why)))
+			return false
+		}
+	}
+	return true
+}
+
+papier_check :: proc() -> bool {
+	p := project()
+	// 1. Changelog and roadmap
+	cl := changelog.command(p)
+	if cl.run_with != nil {
+		if cl.run_with({"check"}, cl.user) != .Done { return false }
+	} else if cl.run != nil {
+		if cl.run({"check"}) != .Done { return false }
+	}
+	// 2. Scopes (against Trame's src)
+	gt_src := fmt.printf_alloc(context.temp_allocator, "%s/src", fmt.value(toolbox.toolkit_dir(p)))
+	if !toolbox.check_scopes("src", gt_src) { return false }
+	// 3. Translations
+	if !catalogues_check(I18N) { return false }
+	// 4. Flake toolkit pin
+	if !toolbox.flake_toolkit_check(p) { return false }
+	// 5. formula check on host target
+	cols := toolbox.project_collections(p)
+	if !toolbox.formula_check({pkg = "src", collections = cols, defines = toolbox.project_defines(p, target.OS)}, {echo = true}) { return false }
+	// 6. formula check for Windows from non-Windows
+	#if target.OS != .Windows {
+		if !toolbox.check_windows(p) { return false }
+	}
+	// 7. formula check of papiertool
+	if !toolbox.formula_check({pkg = "tools/papiertool", collections = cols}, {echo = true}) { return false }
+	// 8. Unit tests
+	if !papier_test() { return false }
+	// 9. Release build
+	if !papier_build(release = true) { return false }
+	// 10. Windows launcher check
+	#if target.OS == .Windows {
+		if !toolbox.check_launcher(p) { return false }
+	}
+	return true
+}

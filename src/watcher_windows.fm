@@ -1,0 +1,160 @@
+#+build windows
+#module papier
+
+// The watcher on Windows (watcher.fm): the system keeps the history; the watcher reads it (history.system_refresh)
+// when the system says it changed and when the window shows (the system answers the program in the foreground only),
+// and asks the system for what the window wants (copy, remove, clear). Its thread is the Windows Runtime's (a
+// single-threaded apartment: the clipboard's statics refuse the other) and the instance's (its message window): it sleeps
+// in MsgWaitForMultipleObjects on an event (the window's commands, the system's change) and its messages, which it pumps
+// as an apartment of that kind must. 0 % CPU at rest.
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+win :: #import "std:sys/windows"
+thread :: #import "std:threads"
+config :: #import "trame:config"
+instance :: #import "trame:instance"
+#import "trame:platform"
+#import "history"
+
+Watcher_System :: struct {
+	wake:    win.HANDLE,   // an event: a command is queued, the system's history changed, the stop
+	stale:   Atomic(bool), // the system's history changed since it was read
+	refused: bool,         // the last read was refused (the window was not in the foreground): read at the next show
+}
+
+watcher_start :: proc(wt: ^Watcher, owner: instance.Owner, window: ^platform.Window, prefs: ^config.Prefs) -> bool {
+	watcher_init_common(wt)
+	wt.owner = owner
+	wt.window = window
+	wt.settings = prefs_read(prefs)
+	wt.wake = win.CreateEventW(nil, false, false, nil)
+	if wt.wake == nil { return false }
+	wt.thread = thread.create_and_start_with_poly_data(wt, watcher_main, context)
+	return wt.thread != nil
+}
+
+// Stops the thread and waits for it.
+watcher_stop :: proc(wt: ^Watcher) {
+	wt.stop.store(true, .Release)
+	watcher_poke(wt)
+	if wt.thread != nil {
+		thread.join(wt.thread)
+		thread.destroy(wt.thread)
+		wt.thread = nil
+	}
+	_ = win.CloseHandle(wt.wake)
+	watcher_free(wt)
+}
+
+watcher_poke :: proc(wt: ^Watcher) { _ = win.SetEvent(wt.wake) }
+
+@(private = "file")
+watcher_main :: proc(wt: ^Watcher) {
+	if err := history.system_start(classify, watcher_system_changed, wt); err != .None {
+		wt.error = fmt.printf_alloc(context.allocator, "papier: %s", fmt.value(history.SYSTEM_ERROR_TEXT[err]))
+		errln(wt.error)
+		watcher_request(wt, .Quit)
+		return
+	}
+	defer history.system_stop()
+	if !instance.owner_start(&wt.owner, watcher_message, wt) { errln("papier: the command window cannot be made") }
+	defer instance.owner_stop(&wt.owner)
+	watcher_refresh(wt)
+
+	for !wt.stop.load(.Acquire) {
+		handles := [1]win.HANDLE{wt.wake}
+		_ = win.MsgWaitForMultipleObjects(1, raw_data(handles[:]), false, win.INFINITE, win.QS_ALLINPUT)
+		instance.pump_messages()   // (the instance's window: commands of other processes)
+		_ = watcher_take_settings(wt)   // (the system keeps the history: no setting of the window changes it)
+		for c in watcher_take_queue(wt) {
+			watcher_apply(wt, c)
+			memory.allocator_free_string(context.allocator, c.text)
+		}
+		if wt.stale.exchange(false, .Acq_Rel) { watcher_refresh(wt) }
+		memory.allocator_free_all(context.temp_allocator)
+	}
+	instance.owner_closing(&wt.owner)
+}
+
+// The system's history changed (on a thread of the system's): read at the next turn of the loop.
+@(private = "file")
+watcher_system_changed :: proc(user: rawptr) {
+	wt := (^Watcher)(user)
+	wt.stale.store(true, .Release)
+	watcher_poke(wt)
+}
+
+// Reads the system's history; the window reads the snapshot again when it moved.
+@(private = "file")
+watcher_refresh :: proc(wt: ^Watcher) {
+	changed, err := history.system_refresh()
+	wt.refused = err == .Access_Denied
+	if err != .None && err != .Access_Denied { errf("papier: %s", fmt.value(history.SYSTEM_ERROR_TEXT[err])) }
+	if changed { watcher_changed(wt) }
+}
+
+// A command from another process (the instance's window), on this thread. What the window must do (quit) goes to it
+// through watcher_request: the window's state is never touched here.
+watcher_message :: proc(user: rawptr, message: []u8) {
+	wt := (^Watcher)(user)
+	if c, ok := command_received(message); ok { watcher_apply(wt, c) }
+}
+
+@(private = "file")
+watcher_apply :: proc(wt: ^Watcher, c: Command) {
+	switch c.verb {
+	case .Ping:
+	case .Show:   watcher_token(wt, c.token); watcher_request(wt, .Show)
+	case .Hide:   watcher_request(wt, .Hide)
+	case .Toggle: watcher_token(wt, c.token); watcher_request(wt, .Toggle)
+	case .Quit:   watcher_request(wt, .Quit)
+	case .Setup:  watcher_token(wt, c.token); watcher_request(wt, .Setup)
+	case .Refresh: watcher_refresh(wt)
+	case .Copy:
+		if !history.system_copy(c.id) { errf("papier: entry %d cannot be put on the clipboard", fmt.value(c.id)); break }
+		if c.paste { watcher_request(wt, .Paste) }
+	case .Copy_Plain:
+		if text, ok := entry_text(c.id); ok && put_text(wt, text) && c.paste { watcher_request(wt, .Paste) }
+	case .Add_Text:
+		if put_text(wt, c.text) && c.paste { watcher_request(wt, .Paste) }
+	case .Replace_Text:
+		// (the system's entries cannot change: the new text is a copy, and the old entry goes)
+		if put_text(wt, c.text) { _ = history.system_delete(c.id) }
+	case .Pin, .Unpin:   // (the system does not let a program pin)
+	case .Delete: _ = history.system_delete(c.id)
+	case .Clear:  _ = history.system_clear()
+	case .Reload:
+		prefs: config.Prefs
+		_, _ = prefs_open(&prefs, nil, context.temp_allocator)
+		settings_free(&wt.settings)
+		wt.settings = prefs_read(&prefs)
+		config.prefs_destroy(&prefs)
+		watcher_request(wt, .Reload)
+	}
+	// (each change comes back as the system's HistoryChanged, which reads the history again)
+}
+
+// A text on the clipboard, through the window (the Win32 clipboard wants a window to own it): the system records it.
+@(private = "file")
+put_text :: proc(wt: ^Watcher, text: string) -> bool {
+	if platform.clipboard_set(wt.window, {text = text}) { return true }
+	errln("papier: the clipboard cannot be written")
+	return false
+}
+
+// The text of the entry `id`, from the snapshot.
+@(private = "file")
+entry_text :: proc(id: u64) -> (text: string, ok: bool) {
+	s: history.Store
+	_, _ = history.open(&s, "")
+	defer history.close(&s)
+	at := history.find(&s, id)
+	if at < 0 { return }
+	e := s.entries.data[at]
+	r := history.rep_find(e, TEXT_MIME)
+	if r < 0 { return }
+	data := history.blob_read(&s, e.reps[r].hash, context.temp_allocator)
+	return string(data), data != nil
+}

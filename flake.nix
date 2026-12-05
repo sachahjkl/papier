@@ -10,9 +10,9 @@
   inputs = {
     # The toolkit, at the submodule's commit: a flake fetched from GitHub is a tarball without submodules
     # (gui_toolkit docs/toolbox.md, "The flake's toolkit"). Keeping it as a flake lets us reuse its
-    # prebuilt `odin` and `native` (libgt_native.a) derivations directly from https://cache.froment.software.
+    # prebuilt `formula` and `native` (libtrame_native.a) derivations directly from https://cache.froment.software.
     gui_toolkit = {
-      url = "github:sachahjkl/gui_toolkit/d0fd387721b42ef0d86d29191ea77d8ad03859a9";
+      url = "github:sachahjkl/gui_toolkit/ef142ccc4824c0a07e87d58d41af0c26c517b745";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
@@ -32,10 +32,10 @@
     pkgs = nixpkgs.legacyPackages.${system};
     inherit (pkgs) lib;
 
-    inherit (gui_toolkit.packages.${system}) odin;
-    gtNative = gui_toolkit.packages.${system}.native;
+    inherit (gui_toolkit.packages.${system}) formula;
+    trameNative = gui_toolkit.packages.${system}.native;
 
-    # The text of an image (gt:ocr opens libtesseract.so.5 with dlopen), with the English and French data only: the
+    # The text of an image (trame:ocr opens libtesseract.so.5 with dlopen), with the English and French data only: the
     # package's default carries every language, about 1 GB.
     tesseract = pkgs.tesseract.override {enableLanguages = ["eng" "fra"];};
 
@@ -51,15 +51,15 @@
       freetype
       dbus
       tesseract
-      curl # gt:http opens libcurl at run time: the updates, and the live check's DevTools WebSocket
+      curl # trame:http opens libcurl at run time: the updates, and the live check's DevTools WebSocket
     ];
 
-    # tesseract's language data: gt:ocr reads $TESSDATA_PREFIX first
+    # tesseract's language data: trame:ocr reads $TESSDATA_PREFIX first
     tessdata = "${tesseract}/share/tessdata";
 
-    # APP_VERSION of src/main.odin
+    # APP_VERSION of src/main.fm
     version = let
-      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.odin));
+      line = lib.findFirst (lib.hasPrefix "APP_VERSION ::") "" (lib.splitString "\n" (builtins.readFile ./src/main.fm));
     in
       builtins.head (builtins.match ''APP_VERSION :: "([^"]+)".*'' line);
 
@@ -79,29 +79,34 @@
           ./LICENSE
           ./README.md
           ./CHANGELOG.md
-          ./odin.version
+          ./flake.nix
         ]) (lib.fileset.maybeMissing ./src/md);
       };
-      # (the toolkit from its input, where the submodule goes; tk build_native reuses GT_NATIVE_PREBUILT directly)
+      # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
       postUnpack = ''
         mkdir -p $sourceRoot/ext
         cp -r ${gui_toolkit} $sourceRoot/ext/gui_toolkit
         chmod -R u+w $sourceRoot/ext/gui_toolkit
       '';
 
-      GT_NATIVE_PREBUILT = gtNative;
+      TRAME_NATIVE_PREBUILT = trameNative;
 
-      nativeBuildInputs = [odin pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems pkgs.makeWrapper];
+      nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems pkgs.makeWrapper];
       buildInputs = [pkgs.fontconfig pkgs.freetype pkgs.stdenv.cc.cc.lib];
       # what it opens with dlopen goes in its RUNPATH; the Vulkan driver is the system's (/run/opengl-driver)
       runtimeDependencies = runtime;
-      # Odin links a foreign library as -l:<absolute path> with -L/, which the purity check of the linker wrapper drops
       NIX_ENFORCE_PURITY = 0;
 
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        odin run tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool -- build release
+        formula build --emit-obj \
+          --collection trame=ext/gui_toolkit/src \
+          --collection vendor=ext/gui_toolkit/vendor \
+          tools/papiertool -o build/papiertool.o
+        cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool
+        rm -f build/papiertool.o
+        ./build/papiertool build release
         runHook postBuild
       '';
 
@@ -152,8 +157,8 @@
     };
   in {
     packages.${system} = {
-      inherit papier odin;
-      gt-native = gtNative;
+      inherit papier formula;
+      trame-native = trameNative;
       default = papier;
     };
     apps.${system}.default = {
@@ -170,14 +175,15 @@
       # (sway and wl-clipboard: papiertool live)
       # (dbus: sway starts its session bus with dbus-run-session; the one of the system would load the shell's libdbus)
       # (tesseract: papiertool live reads the text of an image, through the library in LD_LIBRARY_PATH and its data)
-      packages = [odin] ++ (with pkgs; [sway wl-clipboard dbus]) ++ [tesseract] ++ preCommitCheck.enabledPackages;
+      packages = [formula] ++ (with pkgs; [clang lld sway wl-clipboard dbus libwebp]) ++ [tesseract] ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook
         + ''
-          export GT_NATIVE_PREBUILT=${gtNative}
+          export TRAME_NATIVE_PREBUILT=${trameNative}
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
           export TESSDATA_PREFIX=${tessdata}
+          export TRAME_TEST_LAVAPIPE=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
         '';
     };
   };

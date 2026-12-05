@@ -2,7 +2,7 @@
 
 The palette is gui_toolkit's, the same in every program: its sources, its prefixes, its keys and its usage memory are
 the toolkit's ([gui_toolkit's palette intent](../../../ext/gui_toolkit/src/md/features/palette.md)). Papier gives it its
-data only (`src/actions.odin`).
+data only (`src/actions.fm`).
 
 ## What papier fills
 

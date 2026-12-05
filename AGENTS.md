@@ -1,18 +1,18 @@
 # papier
 
-A clipboard manager for Linux (Wayland), in Odin, on the `ext/gui_toolkit` submodule (collection `gt`).
+A clipboard manager for Linux (Wayland) and Windows, in Formula, on the `ext/gui_toolkit` submodule (Trame, collections `trame` and `vendor`).
 
 Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/architecture.md](docs/architecture.md),
 [docs/development.md](docs/development.md).
 
 ## Build and test
 
-Every step is a command of `tools/papiertool` (`help` lists them):
+Every step is a command of `tools/papiertool` (`help` lists them). Build it once:
 
-    odin run tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool -keep-executable -- <command>
+    formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/papiertool -o build/papiertool.o && cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f build/papiertool.o
 
-- `build [release]` builds `build/papier` (`build.sh` / `build.bat` are shortcuts).
-- `check`: the toolkit's (`toolbox.build_commands`): the changelog's fragments and the roadmap, the scopes, the catalogues, `odin check` (this system, Windows and macOS) and of this tool (`-vet`), the unit tests, a release build. `live`: the real program in a headless sway (112 checks).
+- `./build/papiertool build [release]` builds `build/papier` (`build.sh` / `build.bat` are shortcuts).
+- `./build/papiertool check`: the changelog fragments and the roadmap, the scopes, the catalogues, the flake pin, `formula check` (Linux, Windows, and this tool), the unit tests, and a release build. `live`: the real program in a headless sway.
 - `shots` makes the pictures, `package` the release archive, `ship <patch|minor|major|x.y.z>` a release, `site build` the site, `changelog new` a fragment.
 - Linux: `nix develop` first (`flake.nix`). `nix build` builds the package.
 
@@ -20,7 +20,7 @@ Every step is a command of `tools/papiertool` (`help` lists them):
 
 - What more than one program needs goes in gui_toolkit, generic, with its docs, test and changelog fragment; papier then
   points to the toolkit's new tag.
-- A preference is a `config.Def` in `src/settings.odin` with its line in `docs/configuration.md` (a test checks it).
+- A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md` (a test checks it).
 - Tests never read or write the person's clipboard or desktop: `live` and `shots` run in a sway of their own.
 - Automation is a command of `tools/papiertool`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.

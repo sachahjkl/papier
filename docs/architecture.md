@@ -1,31 +1,31 @@
 # Architecture
 
-Papier is one program in [Odin](https://odin-lang.org) on [gui_toolkit](https://github.com/sachahjkl/gui_toolkit) (the
-`ext/gui_toolkit` submodule, the collection `gt`). This page says how its parts fit. The reasons behind them (the
+Papier is one program in [Formula](https://github.com/sachahjkl/formula) on [Trame](https://github.com/sachahjkl/gui_toolkit) (the
+`ext/gui_toolkit` submodule, collections `trame` and `vendor`). This page says how its parts fit. The reasons behind them (the
 decisions, the refused alternatives, the subtle points) are in [src/md](../src/md/README.md).
 
 ## One process, its threads
 
 ```
-papier --hidden ─┬─ the window's thread (app.odin, view.odin)
+papier --hidden ─┬─ the window's thread (app.fm, view.fm)
                  │     the window, hidden or shown; the tray icon; the list and the view the reader gave it
                  │
-                 ├─ the watcher thread (watcher.odin)
+                 ├─ the watcher thread (watcher.fm)
                  │     the clipboard (wlclip), the history it writes (history), the instance socket
                  │
-                 ├─ the reader (reader.odin)
+                 ├─ the reader (reader.fm)
                  │     the history as the window reads it, the search, the selected entry's text, the window's files
                  │
-                 ├─ the decoder (decoder.odin)
+                 ├─ the decoder (decoder.fm)
                  │     the picture of the selected image (and the QR code in it), the images' thumbnails
                  │
-                 ├─ the slow worker (slow.odin)
+                 ├─ the slow worker (slow.fm)
                  │     the text of an image (OCR), the system's thumbnails of copied files
                  │
                  └─ the toolkit's threads: the preferences' writer, the log's writer, the chores (the Save dialog)
 ```
 
-The reader, the decoder and the slow worker are each a `tasks.Job` on a `tasks.Pool` of one thread of its own (gt:tasks):
+The reader, the decoder and the slow worker are each a `tasks.Job` on a `tasks.Pool` of one thread of its own (trame:tasks):
 an ask while a run waits adds nothing, an ask during a run makes one more run, and none of the three waits behind
 another.
 
@@ -36,7 +36,7 @@ another.
 - **The reader** owns the window's connection to the history. It reads the list again, computes the view of a search
   (the newest query wins), reads the selected entry's text (the newest selection wins), and does the window's jobs in
   order: an entry saved or opened as a file, a program started, a drag's data, the preferences read again, the window's
-  state written, what the install is (gt:setup). The preferences are written by gt:config's writer. It puts each answer in a mailbox and wakes the window. A new list comes with its view, in one hold of the
+  state written, what the install is (trame:setup). The preferences are written by trame:config's writer. It puts each answer in a mailbox and wakes the window. A new list comes with its view, in one hold of the
   mailbox: the window never shows the view of one list with another. An entry the user removes leaves the reader's list
   at once, and the view comes again without it.
 - **The decoder** decodes pictures, through a connection of its own to the store. It reads the preview's picture for a
@@ -64,16 +64,16 @@ At rest every thread sleeps: 0 % CPU, hidden or shown (the caret's blink aside).
 
 | Part | Code | Its reasons |
 |---|---|---|
-| The one process, the instance socket | `src/app.odin`, `src/commands.odin` | [one-process.md](../src/md/infrastructure/one-process.md) |
-| The clipboard (Wayland data-control) | `src/wlclip`, `src/watcher.odin` | [clipboard.md](../src/md/features/clipboard.md) |
-| What a copy becomes | `src/capture.odin` (pure, tested) | [clipboard.md](../src/md/features/clipboard.md) |
+| The one process, the instance socket | `src/app.fm`, `src/commands.fm` | [one-process.md](../src/md/infrastructure/one-process.md) |
+| The clipboard (Wayland data-control) | `src/wlclip`, `src/watcher.fm` | [clipboard.md](../src/md/features/clipboard.md) |
+| What a copy becomes | `src/capture.fm` (pure, tested) | [clipboard.md](../src/md/features/clipboard.md) |
 | The history (SQLite, `history.db`) | `src/history`, SQLite in `ext/sqlite` | [history.md](../src/md/data/history.md) |
-| The window: list, search, preview, thumbnails | `src/view.odin`, `src/reader.odin`, `src/decoder.odin`, `src/thumbs.odin` | [window.md](../src/md/features/window.md) |
+| The window: list, search, preview, thumbnails | `src/view.fm`, `src/reader.fm`, `src/decoder.fm`, `src/thumbs.fm` | [window.md](../src/md/features/window.md) |
 
 The interface is built again at each frame (immediate mode), and only when something changed. The list is the toolkit's
 virtual list: it builds the rows in view, whatever the length of the history.
 
-## Updates (src/updates.odin)
+## Updates (src/updates.fm)
 
 gui_toolkit's `update.Updater` runs on a thread of its own, started and followed by `prefs_page.updates_start` and
 `updates_follow`: the installed copy checks the manifest of the latest release 20 seconds after its start and then once
@@ -83,17 +83,17 @@ turn, and a task writes the new version into the install's record. Once the new 
 soon as its window is hidden, and the new one starts hidden (`--hidden`). Settings > Updates shows the state
 (`prefs_page`'s update line).
 
-## The settings (src/settings.odin, src/settings_view.odin)
+## The settings (src/settings.fm, src/settings_view.fm)
 
-One registry (`gt:config`) holds the toolkit's standard settings (`prefs_page.standard_register`) and papier's own.
+One registry (`trame:config`) holds the toolkit's standard settings (`prefs_page.standard_register`) and papier's own.
 `prefs_page.standard_watch` applies each standard one to the toolkit when it changes (the zoom, the scrolling, the
 delays, the text's rendering); papier shows the theme itself (`prefs_page.appearance_read`, `ui.theme_show`) and reads
 its own settings again after each change. The user's themes file (`prefs_page.Themes_File`, `themes.txt` beside the
 preferences) is looked at and read by tasks.
 
-## The licence (src/licence.odin, src/licence)
+## The licence (src/licence.fm, src/licence)
 
-A licence is a key signed with papier's Ed25519 key (`gt:licence`), checked on the computer with no network. Its store
+A licence is a key signed with papier's Ed25519 key (`trame:licence`), checked on the computer with no network. Its store
 keeps it in papier's configuration folder; every read and write of it is a task (`ui.task`), and the settings' General
 page shows the last status read. `papiertool licence` makes the key pair and issues licences; the toolkit's licence Worker
 sells them, and the site's shop pages come from the toolkit's templates at each `papiertool site build`.

@@ -1,0 +1,175 @@
+#+build !windows
+#module papier
+
+// The list beside the preview is the toolkit's foldable side panel (src/md/features/window.md), in papier's real page,
+// offscreen, on a reader of a temporary store: a narrow window folds the list to its rail, a wide one opens it; an
+// opening by hand while narrow holds until the next crossing; the fold button stays at its pixel; Up and Down move the
+// rail's selection; the state written says the fold.
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "trame:fsx"
+#import "trame:testkit/session"
+#import "trame:ui"
+#import "history"
+
+@(private = "file") RAIL_WIDE   :: [2]int{1000, 640}
+@(private = "file") RAIL_NARROW :: [2]int{600, 640}
+
+@(private = "file")
+Rail_Test :: struct {
+	app:   ^App,
+	store: history.Store,
+	dir:   string,
+	em:    f32,
+}
+
+@(private = "file")
+rail_build :: proc(s: ^session.Session) {
+	r := (^Rail_Test)(s.user)
+	app := r.app
+	r.em = ui.font_size()
+	app.icons = ui.lucide_icons()
+	app.room = f32(s.win.size.x) / max(ui.scale(), 0.01)
+	move_keys(app)
+	ui.next({width = ui.fill(), height = ui.fill(), axis = .Y})
+	if ui.column(id = "###page") { build_page(app, r.em) }
+}
+
+@(private = "file")
+rail_start :: proc(t: ^testing.T, r: ^Rail_Test) -> ^session.Session {
+	r.dir = fmt.printf_alloc(context.allocator, "%s/papier_test_rail_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(os.get_pid()))
+	fsx.remove_tree(r.dir)
+	ok, why := history.open(&r.store, r.dir)
+	testing.expectf(t, ok, "the store opens: %s", fmt.value(why))
+	r.app = memory.allocator_new(context.allocator, App)
+	app := r.app
+	app.list.entries = collections.array_alloc_make(context.allocator, history.Entry, 0)
+	app.list.at = collections.map_alloc_make(context.allocator, u64, int, 0)
+	app.shown = collections.array_alloc_make(context.allocator, int, 0)
+	app.ids = collections.array_alloc_make(context.allocator, u64, 0)
+	reader_start(&app.reader, nil, r.dir)
+	texts := [4]string{"alpha: the first line", "beta", "gamma", "delta"}
+	for text, i in texts {
+		id := u64(101 + i)
+		collections.array_alloc_append(&app.list.entries, history.Entry{id = id, kind = i == 1 ? .Html : .Text, preview = text, pinned = i == 2})
+		collections.map_alloc_set(&app.list.at, id, i)
+		collections.array_alloc_append(&app.shown, i)
+		collections.array_alloc_append(&app.ids, id)
+	}
+	app.ids_version = 1
+	select_row(app, 0)
+	// (no renderer: these tests read the layout only, and the release machine has no offscreen device)
+	s := session.start(t, {size = RAIL_WIDE, user = r, build = rail_build, no_renderer = true})
+	session.frames(s, 3)
+	return s
+}
+
+@(private = "file")
+rail_end :: proc(r: ^Rail_Test) {
+	app := r.app
+	reader_stop(&app.reader)
+	loaded_free(&app.loaded)
+	view_clear(app)
+	collections.array_alloc_destroy(&app.list.entries)
+	collections.map_alloc_destroy(&app.list.at)
+	collections.array_alloc_destroy(&app.shown)
+	collections.array_alloc_destroy(&app.ids)
+	memory.allocator_free_string(context.allocator, app.query)
+	collections.array_alloc_destroy(&app.thumbs.asks)
+	collections.array_alloc_destroy(&app.thumbs.file_asks)
+	collections.map_alloc_destroy(&app.thumbs.kept)
+	collections.map_alloc_destroy(&app.thumbs.failed)
+	ui.vlist_destroy(&app.vl)
+	ui.line_edit_destroy(&app.search)
+	memory.allocator_free_ptr(context.allocator, app)
+	history.close(&r.store)
+	fsx.remove_tree(r.dir)
+	memory.allocator_free_string(context.allocator, r.dir)
+}
+
+// Whether the list shows as its rail: its box as wide as the rail.
+@(private = "file")
+railed :: proc(s: ^session.Session, r: ^Rail_Test) -> bool {
+	list := session.get(s, "list")
+	return abs((list.rect.max.x - list.rect.min.x) - math.round(r.em * RAIL_EM)) <= 1
+}
+
+@(private = "file")
+fold_button_at :: proc(s: ^session.Session) -> [2]f32 { return session.get(s, "fold").rect.min }
+
+@(test)
+the_list_folds_to_its_rail_in_a_narrow_window :: proc(t: ^testing.T) {
+	r: Rail_Test
+	s := rail_start(t, &r)
+	defer rail_end(&r)
+	app := r.app
+	testing.expect(t, !railed(s, &r), "wide: the list open")
+	open_at := fold_button_at(s)
+
+	app.state_due = false
+	session.resize(s, RAIL_NARROW)
+	session.frames(s, 2)
+	testing.expect(t, railed(s, &r), "narrow: the rail")
+	testing.expect(t, app.remembered.side.fold == {folded = true, narrow = true}, "the automatic state")
+	testing.expect(t, app.state_due, "a crossing asks a write")
+	testing.expect(t, fold_button_at(s) == open_at, "the fold button at its pixel")
+
+	session.resize(s, RAIL_WIDE)
+	session.frames(s, 2)
+	testing.expect(t, !railed(s, &r), "wide again: open")
+	testing.expect(t, app.remembered.side.fold == {}, "the automatic state")
+}
+
+@(test)
+an_opening_while_narrow_holds_until_the_next_crossing :: proc(t: ^testing.T) {
+	r: Rail_Test
+	s := rail_start(t, &r)
+	defer rail_end(&r)
+	app := r.app
+	session.resize(s, RAIL_NARROW)
+	session.frames(s, 2)
+	if !testing.expect(t, railed(s, &r), "narrow: the rail") { return }
+
+	app.state_due = false
+	session.click(s, "fold")
+	session.frames(s, 2)
+	testing.expect(t, !railed(s, &r), "opened by hand while narrow")
+	testing.expect(t, app.state_due, "a manual fold asks a write")
+	// (narrower still: the same side of the threshold, no crossing: the choice holds, and it is what a restart reads)
+	session.resize(s, RAIL_NARROW - {40, 0})
+	session.frames(s, 2)
+	testing.expect(t, !railed(s, &r), "still open: no crossing")
+	testing.expect(t, state_parse(state_format(app.remembered)).side.fold == {narrow = true}, "the opening by hand is remembered")
+
+	// a crossing, wide, then narrow again: the automatic state, the manual choice gone
+	session.resize(s, RAIL_WIDE)
+	session.frames(s, 2)
+	session.resize(s, RAIL_NARROW)
+	session.frames(s, 2)
+	testing.expect(t, railed(s, &r), "narrow after a crossing: the rail again")
+}
+
+@(test)
+the_rails_selection_moves_with_up_and_down :: proc(t: ^testing.T) {
+	r: Rail_Test
+	s := rail_start(t, &r)
+	defer rail_end(&r)
+	app := r.app
+	session.resize(s, RAIL_NARROW)
+	session.frames(s, 2)
+	if !testing.expect(t, railed(s, &r), "narrow: the rail") { return }
+	testing.expect_value(t, selected_id(app), u64(101))
+	session.key(s, .Down)
+	session.key(s, .Down)
+	session.frames(s, 2)
+	testing.expect_value(t, selected_id(app), u64(103))
+	session.key(s, .Up)
+	session.frames(s, 2)
+	testing.expect_value(t, selected_id(app), u64(102))
+	testing.expect(t, railed(s, &r), "still the rail")
+}

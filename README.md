@@ -11,7 +11,7 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-555" alt="MIT"></a>
 </p>
 
-One small native program, written in [Odin](https://odin-lang.org) on [gui_toolkit](https://github.com/sachahjkl/gui_toolkit).
+One small native program, written in [Formula](https://github.com/sachahjkl/formula) on [Trame](https://github.com/sachahjkl/gui_toolkit).
 
 ![papier's window](docs/screenshots/main.png)
 

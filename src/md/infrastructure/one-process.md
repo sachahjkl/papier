@@ -23,7 +23,7 @@ never closed. The toolkit marks the window closed when the request comes; `host_
 
 ## The second start
 
-A second `papier` takes the instance name (`gt:instance`: a lock file and a Unix socket in `$XDG_RUNTIME_DIR`), finds it
+A second `papier` takes the instance name (`trame:instance`: a lock file and a Unix socket in `$XDG_RUNTIME_DIR`), finds it
 taken, sends its command (`show`, `toggle`, `copy 42`…) and ends. The compositor binds `papier toggle`; papier binds no
 global key of its own.
 

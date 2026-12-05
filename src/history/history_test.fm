@@ -1,0 +1,257 @@
+#+build !windows
+#module history
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+thread :: #import "std:threads"
+#import "trame:fsx"
+
+@(private = "file")
+temp_store :: proc(t: ^testing.T, name: string) -> (s: Store, dir: string) {
+	dir = fmt.printf_alloc(context.allocator, "%s/papier_test_%s_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(name), fmt.value(os.get_pid()))
+	fsx.remove_tree(dir)
+	ok, why := open(&s, dir)
+	testing.expectf(t, ok, "the store opens: %s", fmt.value(why))
+	return
+}
+
+@(private = "file")
+text :: proc(s: string) -> []Rep_Data {
+	r := memory.allocator_make_slice(context.temp_allocator, Rep_Data, 1)
+	r[0] = {"text/plain;charset=utf-8", transmute([]u8)s}
+	return r
+}
+
+// The same text copied twice is one entry, at the top, with the id it had; another text is a new entry.
+@(test)
+a_copy_already_there_moves_to_the_top :: proc(t: ^testing.T) {
+	s, dir := temp_store(t, "dedup")
+	defer { close(&s); fsx.remove_tree(dir); memory.allocator_free_string(context.allocator, dir) }
+	a, _ := add(&s, text("alpha"), 0, .Text, "alpha", 1)
+	b, _ := add(&s, text("beta"), 0, .Text, "beta", 2)
+	testing.expect(t, a != b)
+	again, ok := add(&s, text("alpha"), 0, .Text, "alpha", 3)
+	testing.expect(t, ok)
+	testing.expect_value(t, again, a)
+	testing.expect_value(t, s.entries.count, 2)
+	testing.expect_value(t, s.entries.data[0].id, a)
+	testing.expect_value(t, s.entries.data[0].time_ms, i64(3))
+}
+
+// The database read back gives the same entries, previews with tabs and new lines included.
+@(test)
+the_database_reads_back :: proc(t: ^testing.T) {
+	s, dir := temp_store(t, "index")
+	defer { fsx.remove_tree(dir); memory.allocator_free_string(context.allocator, dir) }
+	_, _ = add(&s, text("line one\n\tline two \\ end"), 0, .Text, "line one\n\tline two \\ end", 10)
+	reps := []Rep_Data{{"text/html", transmute([]u8)string("<b>x</b>")}, {"text/plain;charset=utf-8", transmute([]u8)string("x")}}
+	id, _ := add(&s, reps, 1, .Html, "x", 11)
+	set_pinned(&s, id, true)
+	close(&s)
+
+	r: Store
+	_, _ = open(&r, dir)
+	defer close(&r)
+	testing.expect_value(t, r.entries.count, 2)
+	testing.expect_value(t, r.entries.data[0].id, id)
+	testing.expect(t, r.entries.data[0].pinned)
+	testing.expect_value(t, r.entries.data[0].kind, Kind.Html)
+	testing.expect_value(t, len(r.entries.data[0].reps), 2)
+	testing.expect_value(t, r.entries.data[0].reps[0].mime, "text/html")
+	testing.expect_value(t, r.entries.data[1].preview, "line one\n\tline two \\ end")
+	data := blob_read(&r, r.entries.data[0].reps[0].hash, context.temp_allocator)
+	testing.expect_value(t, string(data), "<b>x</b>")
+	// a new entry after a reload takes an id that was never given
+	next, _ := add(&r, text("new"), 0, .Text, "new", 12)
+	testing.expect(t, next > id)
+}
+
+// trim keeps the pinned entries whatever the limits, and collect deletes the blobs nothing names any more.
+@(test)
+trim_keeps_pinned_entries_and_collect_frees_blobs :: proc(t: ^testing.T) {
+	s, dir := temp_store(t, "trim")
+	defer { close(&s); fsx.remove_tree(dir); memory.allocator_free_string(context.allocator, dir) }
+	old, _ := add(&s, text("old pinned"), 0, .Text, "old pinned", 0)
+	set_pinned(&s, old, true)
+	for i in 1 ..= 5 { _, ok := add(&s, text(fmt.printf_alloc(context.temp_allocator, "item %d", fmt.value(i))), 0, .Text, "", i64(i)); testing.expect(t, ok, "an entry with no preview is added") }
+	testing.expect_value(t, trim(&s, 2, 0, 10), 3)
+	testing.expect_value(t, s.entries.count, 3)
+	testing.expect(t, find(&s, old) >= 0, "the pinned entry stays")
+	testing.expect_value(t, collect(&s), 3)
+	testing.expect_value(t, blob_count(&s), 3)
+	// by age: everything older than 3 ms at time 10, but the pinned one
+	testing.expect_value(t, trim(&s, 0, 3, 10), 2)
+	testing.expect_value(t, s.entries.count, 1)
+}
+
+// A preview is cut at a character boundary.
+@(test)
+a_preview_is_cut_between_characters :: proc(t: ^testing.T) {
+	long: [PREVIEW_MAX_BYTES + 8]u8
+	for &c in long { c = 'a' }
+	long[PREVIEW_MAX_BYTES - 1], long[PREVIEW_MAX_BYTES] = 0xC3, 0xA9   // "é" across the limit
+	p := clip_preview(string(long[:]))
+	testing.expect_value(t, len(p), PREVIEW_MAX_BYTES - 1)
+}
+
+// An edit keeps the entry's id, place and pin; an entry that already held the new text goes, as a copy would merge them.
+@(test)
+an_edit_keeps_the_entry :: proc(t: ^testing.T) {
+	s, dir := temp_store(t, "replace")
+	defer { close(&s); fsx.remove_tree(dir); memory.allocator_free_string(context.allocator, dir) }
+	a, _ := add(&s, text("alpha"), 0, .Text, "alpha", 1)
+	b, _ := add(&s, text("beta"), 0, .Text, "beta", 2)
+	c, _ := add(&s, text("gamma"), 0, .Text, "gamma", 3)
+	set_pinned(&s, b, true)
+	testing.expect(t, replace(&s, b, text("beta, edited"), 0, .Text, "beta, edited"))
+	testing.expect_value(t, s.entries.count, 3)
+	testing.expect_value(t, s.entries.data[1].id, b)
+	testing.expect(t, s.entries.data[1].pinned)
+	testing.expect_value(t, s.entries.data[1].preview, "beta, edited")
+	testing.expect_value(t, string(blob_read(&s, s.entries.data[1].reps[0].hash, context.temp_allocator)), "beta, edited")
+	// the text of another entry: that one goes
+	testing.expect(t, replace(&s, b, text("alpha"), 0, .Text, "alpha"))
+	testing.expect_value(t, s.entries.count, 2)
+	testing.expect(t, find(&s, a) < 0, "the other entry with the same text went")
+	testing.expect_value(t, s.entries.data[0].id, c)
+	testing.expect(t, !replace(&s, 999, text("x"), 0, .Text, "x"), "an entry that is not there")
+}
+
+// The search reads the whole text, past what the list keeps, case ignored; a word too short for the index says nothing.
+@(test)
+the_search_reads_the_whole_text :: proc(t: ^testing.T) {
+	s, dir := temp_store(t, "search")
+	defer { close(&s); fsx.remove_tree(dir); memory.allocator_free_string(context.allocator, dir) }
+	long := memory.allocator_make_slice(context.temp_allocator, u8, PREVIEW_MAX_BYTES * 2)
+	for &c in long { c = 'x' }
+	body := fmt.printf_alloc(context.temp_allocator, "%s Needle at the end", fmt.value(string(long)))
+	a, _ := add(&s, text(body), 0, .Text, body, 1)
+	_, _ = add(&s, text("other words"), 0, .Text, "other words", 2)
+	ids, used := search(&s, {"needle", "end"})
+	testing.expect(t, used)
+	testing.expect_value(t, ids.count, 1)
+	testing.expect(t, collections.map_alloc_has(&ids, a), "found past the preview")
+	none, _ := search(&s, {"needle", "words"})
+	testing.expect_value(t, none.count, 0)
+	_, short := search(&s, {"at"})
+	testing.expect(t, !short, "two letters: the index is not used")
+	// a removed entry is no more found
+	remove(&s, a)
+	gone, _ := search(&s, {"needle"})
+	testing.expect_value(t, gone.count, 0)
+}
+
+// Another connection (the window) sees each change once it reloads: every change is written at once.
+@(test)
+another_connection_sees_the_changes :: proc(t: ^testing.T) {
+	w, dir := temp_store(t, "two")
+	defer { close(&w); fsx.remove_tree(dir); memory.allocator_free_string(context.allocator, dir) }
+	r: Store
+	ok, _ := open(&r, dir)
+	testing.expect(t, ok)
+	defer close(&r)
+	id, _ := add(&w, text("shared"), 0, .Text, "shared", 1)
+	reload(&r)
+	testing.expect_value(t, r.entries.count, 1)
+	testing.expect_value(t, r.entries.data[0].id, id)
+	testing.expect_value(t, string(blob_read_in(dir, r.entries.data[0].reps[0].hash, context.temp_allocator)), "shared")
+	set_pinned(&w, id, true)
+	reload(&r)
+	testing.expect(t, r.entries.data[0].pinned)
+}
+
+// The history of papier 0.4 (its index and its blobs) is imported at open, ids, times, pins and types kept, the whole
+// text searchable; a representation whose blob is gone is left out; the old files go.
+@(test)
+the_old_history_is_imported :: proc(t: ^testing.T) {
+	dir := fmt.printf_alloc(context.allocator, "%s/papier_test_import_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(os.get_pid()))
+	defer { fsx.remove_tree(dir); memory.allocator_free_string(context.allocator, dir) }
+	fsx.remove_tree(dir)
+	fsx.make_dirs(fmt.printf_alloc(context.temp_allocator, "%s/blobs", fmt.value(dir)))
+	long := memory.allocator_make_slice(context.temp_allocator, u8, PREVIEW_MAX_BYTES + 100)
+	for &c in long { c = 'y' }
+	body := fmt.printf_alloc(context.temp_allocator, "%s\tfar word", fmt.value(string(long)))
+	html, plain := "<b>x</b>", "x"
+	blob :: proc(dir, data: string) -> u64 {
+		h := hash_bytes(transmute([]u8)data)
+		fsx.write_atomic(fmt.printf_alloc(context.temp_allocator, "%s/blobs/%016x", fmt.value(dir), fmt.value(h)), transmute([]u8)data)
+		return h
+	}
+	hb, hh, hp := blob(dir, body), blob(dir, html), blob(dir, plain)
+	index := fmt.printf_alloc(
+		context.temp_allocator,
+		"papier-index 1\nE\t9\t300\t1\thtml\t%016x\tx\nR\t%016x\t8\ttext/html\nR\t%016x\t1\ttext/plain;charset=utf-8\n" +
+		"E\t4\t200\t0\ttext\t%016x\t%s\\tfar\nR\t%016x\t%d\ttext/plain;charset=utf-8\n" +
+		"E\t2\t100\t0\timage\t00000000000000aa\timage/png 1 × 1\nR\t00000000000000aa\t5\timage/png\n",
+		fmt.value(hp), fmt.value(hh), fmt.value(hp), fmt.value(hb), fmt.value(string(long[:PREVIEW_MAX_BYTES])), fmt.value(hb), fmt.value(len(body)))
+	fsx.write_atomic(fmt.printf_alloc(context.temp_allocator, "%s/index", fmt.value(dir)), transmute([]u8)index)
+
+	s, _ := temp_store_at(t, dir)
+	defer close(&s)
+	testing.expect_value(t, s.entries.count, 2)   // (the image's blob is gone)
+	testing.expect_value(t, s.entries.data[0].id, u64(9))
+	testing.expect(t, s.entries.data[0].pinned)
+	testing.expect_value(t, s.entries.data[0].kind, Kind.Html)
+	testing.expect_value(t, len(s.entries.data[0].reps), 2)
+	testing.expect_value(t, string(blob_read(&s, s.entries.data[0].reps[0].hash, context.temp_allocator)), html)
+	testing.expect_value(t, s.entries.data[1].id, u64(4))
+	testing.expect_value(t, s.entries.data[1].time_ms, i64(200))
+	ids, _ := search(&s, {"word"})
+	testing.expect(t, collections.map_alloc_has(&ids, u64(4)), "the whole text is searchable")
+	_, _, index_there := fsx.stat(fmt.printf_alloc(context.temp_allocator, "%s/index", fmt.value(dir)))
+	testing.expect(t, !index_there, "the old index went")
+	testing.expect_value(t, len(fsx.list_files(fmt.printf_alloc(context.temp_allocator, "%s/blobs", fmt.value(dir)))), 0)
+	next, _ := add(&s, text("new"), 0, .Text, "new", 400)
+	testing.expect(t, next > 9, "a new entry takes an id that was never given")
+}
+
+@(private = "file")
+temp_store_at :: proc(t: ^testing.T, dir: string) -> (s: Store, ok: bool) {
+	why: string
+	ok, why = open(&s, dir)
+	testing.expectf(t, ok, "the store opens: %s", fmt.value(why))
+	return
+}
+
+// Two connections open a history that does not exist yet at the same moment, as papier's watcher and its window's
+// reader do at the first start: both open it, neither gets "database is locked".
+@(test)
+two_opens_of_a_new_history_both_succeed :: proc(t: ^testing.T) {
+	Opener :: struct {
+		dir:   string,
+		start: ^sync.Wait_Group,
+		ok:    bool,
+		why:   string,
+	}
+	open_one :: proc(o: ^Opener) {
+		sync.wait_group_done(o.start)
+		sync.wait_group_wait(o.start)
+		s: Store
+		why: string
+		o.ok, why = open(&s, o.dir)
+		if o.ok { close(&s) } else { o.why = fmt.printf_alloc(context.allocator, "%s", fmt.value(why)) }
+	}
+	for round in 0 ..< 20 {
+		dir := fmt.printf_alloc(context.allocator, "%s/papier_test_race_%d_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(os.get_pid()), fmt.value(round))
+		defer { fsx.remove_tree(dir); memory.allocator_free_string(context.allocator, dir) }
+		fsx.remove_tree(dir)
+		start: sync.Wait_Group
+		sync.wait_group_add(&start, 2)
+		a, b := Opener{dir = dir, start = &start}, Opener{dir = dir, start = &start}
+		ta := thread.create_and_start_with_poly_data(&a, open_one, context)
+		tb := thread.create_and_start_with_poly_data(&b, open_one, context)
+		thread.join(ta)
+		thread.join(tb)
+		thread.destroy(ta)
+		thread.destroy(tb)
+		testing.expectf(t, a.ok, "round %d: the first open: %s", fmt.value(round), fmt.value(a.why))
+		testing.expectf(t, b.ok, "round %d: the second open: %s", fmt.value(round), fmt.value(b.why))
+		memory.allocator_free_string(context.allocator, a.why)
+		memory.allocator_free_string(context.allocator, b.why)
+		if !a.ok || !b.ok { return }
+	}
+}

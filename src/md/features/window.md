@@ -22,7 +22,7 @@ date. These rules keep what the window shows consistent.
 ## The list beside the preview
 
 The list is the toolkit's foldable side panel (`ui.Side_Panel`, gui_toolkit's `src/md/features/side-panels.md`), at
-the left of the preview. `build_body` in `view.odin` builds it.
+the left of the preview. `build_body` in `view.fm` builds it.
 
 - **The rule is the toolkit's.** Open, the list is its remembered width (48 % of the window at first, 220 px at
   least). It folds to its rail when the preview would get less than 200 px. It opens again when the preview gets 1 em
@@ -40,7 +40,7 @@ the left of the preview. `build_body` in `view.odin` builds it.
   list. Its tooltip is its first line. Up and Down move the selection there too: they are the search's keys
   (`move_keys`), and the search keeps the keyboard. Refused: a second list for the rail (a second scroll and selection
   that must follow the first), and a rail of the filters (they are in the title bar already).
-- **The width and the fold are remembered** in the window's state (`state.odin`): `split <width>` and
+- **The width and the fold are remembered** in the window's state (`state.fm`): `split <width>` and
   `fold <words>` (`ui.side_fold_format`). The build asks a write (`state_due`) when the room crosses the threshold, at
   the end of a pull and at a manual fold; the loop writes it after the frame, through the reader. A restart in a window
   of the same size keeps a manual choice; on the other side of the threshold the first build is a crossing.
@@ -72,7 +72,7 @@ the left of the preview. `build_body` in `view.odin` builds it.
 ## Several entries
 
 The list's selection is the toolkit's `Item_Selection` (gui_toolkit's `src/md/features/selection.md`): clicks with
-Ctrl, Shift and Ctrl+Shift, and the keys the search leaves to the list (`move_keys` in `view.odin`). Each key gives the
+Ctrl, Shift and Ctrl+Shift, and the keys the search leaves to the list (`move_keys` in `view.fm`). Each key gives the
 row it goes to; `item_selection_move` gives its modifiers their meaning.
 
 - **The preview is the cursor's entry**, and so are Edit, Open, Save as, the QR code and the text of an image: they show

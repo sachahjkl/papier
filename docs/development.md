@@ -5,11 +5,11 @@
 ```sh
 git clone --recurse-submodules https://github.com/sachahjkl/papier
 cd papier
-nix develop        # the pinned Odin, prebuilt gt_native, sway and wl-clipboard for the live test, the git hooks
+nix develop        # the pinned Formula compiler, prebuilt trame_native, sway and wl-clipboard for the live test, the git hooks
 ```
 
-Without Nix: Odin `dev-2026-11a` (`odin.version`), clang and lld, fontconfig (`tk build_native` fetches the toolkit's
-prebuilt native library; cargo is needed only to rebuild it locally with `GT_NATIVE_BUILD_LOCAL=1`); sway and wl-clipboard
+Without Nix: Formula (`flake.nix`), clang and lld, fontconfig (`trame build_native` fetches the toolkit's
+prebuilt native library; cargo is needed only to rebuild it locally with `TRAME_NATIVE_BUILD_LOCAL=1`); sway and wl-clipboard
 for `papiertool live`.
 
 ## papiertool
@@ -17,14 +17,16 @@ for `papiertool live`.
 Every step is a command of `tools/papiertool`. `./build.sh` is its shortcut for `build`.
 
 ```sh
-odin run tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool -keep-executable -- help
+formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/papiertool -o build/papiertool.o
+cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f build/papiertool.o
+./build/papiertool help
 ```
 
 | Command | What it does |
 |---|---|
-| `build [release]` | the toolkit's text library and SQLite (when their sources changed), then `build/papier` (debug, unoptimised; `release`: optimised, what ships) |
-| `test [names]` | the unit tests of `src` and `src/history`; `names` (`papier.test_a,papier.test_b`): those tests of `src` alone |
-| `check` | the changelog's fragments and the roadmap, the scopes, the catalogues of `i18n/`, `odin check` of the program for this system, Windows and macOS and of the tool (`-vet`), the tests, a release build (on Windows, its launcher) |
+| `build [release]` | the toolkit's native library and SQLite (when their sources changed), then `build/papier` (debug, unoptimised; `release`: optimised, what ships) |
+| `test` | the unit tests of `src` and `src/history` |
+| `check` | the changelog fragments and the roadmap, the scopes, the catalogues of `i18n/`, the flake pin, `formula check` of the program for Linux and Windows and of the tool, the tests, a release build (on Windows, its launcher) |
 | `changelog new <type> <text>`, `check`, `preview` | a fragment of `changelog.d/`, their check, what the next version brings |
 | `live [--keep]` | the real program in a headless sway, driven through wl-clipboard and the DevTools protocol |
 | `shots [--out folder]` | the pictures of the README and the site, the program's own frames |
@@ -35,26 +37,26 @@ odin run tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papierto
 | `ship <patch\|minor\|major\|x.y.z> [--dry-run]` | a release: see below |
 | `site build <site> <out>`, `site check`, `site card` | the site's pages, their check in a real browser, the card a shared link shows |
 
-`build`, `test` and `check` are gui_toolkit's (`toolbox.build_commands`, `tools/papiertool/build.odin`): papier adds
-SQLite to what they build first. `live` and `shots` run papier in the toolkit's program session
-(`toolbox.Program_Session`, `tools/papiertool/session.odin`).
+`build`, `test` and `check` live in `tools/papiertool/build.fm` on Trame's `toolbox.formula_build_exe` and
+`toolbox.formula_check`, adding SQLite to what they build and link on Linux. `live` and `shots` run papier in the
+toolkit's program session (`toolbox.Program_Session`, `tools/papiertool/session.fm`).
 
-`GT=<folder>` builds against another checkout of gui_toolkit.
+`TRAME=<folder>` builds against another checkout of gui_toolkit.
 
 ## Drive the window
 
-A papier started with `TOOLKIT_DEVTOOLS=<port>` serves the Chrome DevTools Protocol: the toolkit's `tk cdp` reads its box
+A papier started with `TRAME_DEVTOOLS=<port>` serves the Chrome DevTools Protocol: the toolkit's `trame cdp` reads its box
 tree, clicks, types and takes pictures, and Chrome's DevTools inspect it.
 
 ```sh
-TOOLKIT_DEVTOOLS=9222 build/papier
-odin run ext/gui_toolkit/tools/tk -- cdp --port 9222 tree , shot window.png
+TRAME_DEVTOOLS=9222 build/papier
+./ext/gui_toolkit/build/trame cdp --port 9222 tree , shot window.png
 ```
 
 ## A change
 
 - Comments and commit messages are in English. Comments say why.
-- A setting is a `config.Def` in `src/settings.odin`, with its line in [configuration.md](configuration.md) (a test checks
+- A setting is a `config.Def` in `src/settings.fm`, with its line in [configuration.md](configuration.md) (a test checks
   it).
 - What another program could use goes in gui_toolkit, generic, with its documentation, its test and its changelog
   fragment; papier then points to the toolkit's new tag.
@@ -64,7 +66,7 @@ odin run ext/gui_toolkit/tools/tk -- cdp --port 9222 tree , shot window.png
 ## A release
 
 ```sh
-odin run tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool -keep-executable -- ship minor
+./build/papiertool ship minor
 ```
 
 From a clean checkout (`patch`, `minor`, `major` or a version; the number follows the last tag on origin, `minor` after
@@ -75,6 +77,6 @@ site (`.github/workflows/pages.yml`) follows: its download link names the new ar
 
 Each job also publishes its program alone (`papier-<version>-<platform>`, `.exe` on Windows) and its update manifest
 (`update-<platform>.json` and `.sig`), signed with the repository's secret `UPDATE_SIGNING_KEY`. The installed copies
-read the manifests of the latest release (src/updates.odin). The key's private half is also in `secrets/production.yaml`
-(SOPS: `sops -d secrets/production.yaml`); its public half is `PRODUCT.public_key` in `src/update/product.odin`. A
+read the manifests of the latest release (src/updates.fm). The key's private half is also in `secrets/production.yaml`
+(SOPS: `sops -d secrets/production.yaml`); its public half is `PRODUCT.public_key` in `src/update/product.fm`. A
 release without the key fails: `papiertool package <version>` refuses to publish unsigned.

@@ -29,4 +29,4 @@ One SQLite database, `history.db`, in WAL mode. SQLite is linked into papier: it
 - **Limits.** `trim` drops the entries past the count or the age, pinned ones aside. `collect` deletes the bytes that no
   entry names; a blob is shared, so it cannot go with its entry.
 - **Import.** At open, the history of papier 0.4 (a text index and a directory of blobs) goes into the database in one
-  transaction, then its files are deleted (`src/history/import.odin`).
+  transaction, then its files are deleted (`src/history/import.fm`).

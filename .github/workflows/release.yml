@@ -16,7 +16,7 @@ permissions:
 jobs:
   # Linux: built in Debian 12 (glibc 2.36): the archive starts on Debian 12, Ubuntu 22.04 and later, and the distributions of
   # their age; its packages come from deb.debian.org, not from one distribution's mirror on the runner.
-  # tk build_native auto-fetches gui_toolkit's prebuilt glibc 2.36 gt-native-linux-x64.tar.gz (no Rust/Cargo install).
+  # trame build_native auto-fetches gui_toolkit's prebuilt glibc 2.36 trame-native-linux-x64.tar.gz (no Rust/Cargo install).
   release:
     name: Linux x64
     runs-on: ubuntu-24.04
@@ -33,7 +33,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./.github/actions/setup-odin-linux
+      - uses: ./.github/actions/setup-formula-linux
 
       - name: Restore SQLite cache
         id: cache-sqlite
@@ -42,15 +42,17 @@ jobs:
           path: |
             build/sqlite/libsqlite3.a
             build/sqlite/STAMP
-          key: sqlite-linux-release-v1-${{ hashFiles('ext/sqlite/**', 'tools/papiertool/build.odin') }}
+          key: sqlite-linux-release-v1-${{ hashFiles('ext/sqlite/**', 'tools/papiertool/build.fm') }}
 
       - name: Build and test
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build
-          odin build tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool -vet
-          build/papiertool check
+          formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/papiertool -o build/papiertool.o
+          cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool
+          rm -f build/papiertool.o
+          ./build/papiertool check
 
       - name: Save SQLite cache
         if: always() && steps.cache-sqlite.outputs.cache-hit != 'true'
@@ -60,19 +62,19 @@ jobs:
           path: |
             build/sqlite/libsqlite3.a
             build/sqlite/STAMP
-          key: sqlite-linux-release-v1-${{ hashFiles('ext/sqlite/**', 'tools/papiertool/build.odin') }}
+          key: sqlite-linux-release-v1-${{ hashFiles('ext/sqlite/**', 'tools/papiertool/build.fm') }}
 
       - name: Package
         if: startsWith(github.ref, 'refs/tags/')
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
-          build/papiertool package ${{ github.ref_name }}
-          build/papiertool notes ${{ github.ref_name }} > build/notes.md
+          ./build/papiertool package ${{ github.ref_name }}
+          ./build/papiertool notes ${{ github.ref_name }} > build/notes.md
 
       - name: Package (a try, unsigned)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: build/papiertool package
+        run: ./build/papiertool package
 
       - uses: actions/upload-artifact@v4
         with:
@@ -94,7 +96,7 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./ext/gui_toolkit/.github/actions/setup-odin
+      - uses: ./ext/gui_toolkit/.github/actions/setup-formula
 
       - name: Restore D3D12 runtime cache
         id: cache-d3d12
@@ -104,7 +106,7 @@ jobs:
             ext/gui_toolkit/build/D3D12
             ext/gui_toolkit/build/d3d10warp.dll
             ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
       - name: The clipboard history on
         shell: pwsh
@@ -119,14 +121,17 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          odin build tools/papiertool -collection:gt=ext/gui_toolkit/src -out:build/papiertool.exe -vet
+          formula build --emit-obj --target windows --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/papiertool -o build/papiertool.obj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          build/papiertool.exe check
+          lld-link build/papiertool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/papiertool.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Remove-Item -Force -ErrorAction SilentlyContinue build/papiertool.obj
+          ./build/papiertool.exe check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ("${{ github.ref }}".StartsWith("refs/tags/")) {
-            build/papiertool.exe package ${{ github.ref_name }}
+            ./build/papiertool.exe package ${{ github.ref_name }}
           } else {
-            build/papiertool.exe package
+            ./build/papiertool.exe package
           }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
@@ -139,7 +144,7 @@ jobs:
             ext/gui_toolkit/build/D3D12
             ext/gui_toolkit/build/d3d10warp.dll
             ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/tk/d3d12_runtime.odin') }}
+          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
 
       - uses: actions/upload-artifact@v4
         with:

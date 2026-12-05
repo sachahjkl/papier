@@ -12,11 +12,11 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
 - The watcher thread holds the clipboard (`src/wlclip`, Wayland data-control) and is the only writer of the history (one
   SQLite database, `src/history`).
 - The window's thread draws the window and the tray. It reads nothing itself: three workers answer it.
-  - The reader (`src/reader.odin`) owns the window's connection to the history: the list, the search, the selected
+  - The reader (`src/reader.fm`) owns the window's connection to the history: the list, the search, the selected
     entry's text, the window's file jobs.
-  - The decoder (`src/decoder.odin`) decodes the selected image, its QR code and the thumbnails.
-  - The slow worker (`src/slow.odin`) does what takes seconds: OCR, the system's thumbnails of copied files.
-- Each worker is a `tasks.Job` on a pool of one thread of its own (gt:tasks): an ask while a run waits adds nothing, an
+  - The decoder (`src/decoder.fm`) decodes the selected image, its QR code and the thumbnails.
+  - The slow worker (`src/slow.fm`) does what takes seconds: OCR, the system's thumbnails of copied files.
+- Each worker is a `tasks.Job` on a pool of one thread of its own (`trame:tasks`): an ask while a run waits adds nothing, an
   ask during a run makes one more run.
 
 ## State machines
@@ -26,7 +26,7 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
 - The history's version: the watcher bumps it after each transaction; the window asks for the list when it moves.
 - A search: each query has a number; only the newest query's view is applied.
 - The selected entry: loading, then loaded; an edit asked while loading starts when the text comes.
-- The update: gt:update's `Updater`, through `prefs_page.Updates` (it updates by itself only once the install's reading
+- The update: `trame:update`'s `Updater`, through `prefs_page.Updates` (it updates by itself only once the install's reading
   says this is the installed copy); once a new program is in place, papier ends at the next hide.
 
 ## Subtleties
@@ -45,7 +45,6 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
 - [infrastructure/one-process.md](infrastructure/one-process.md): why one resident process that hides its window, the
   second start, what the shortcut does (hide, show or bring to the front), the order of show and hide, the switch to an
   update
-  history with BLAKE3 dedup, cached fuzzy+Frecency ranking, non-blocking `gt:tasks` persistence, and headless mode
 - [features/clipboard.md](features/clipboard.md): data-control instead of a focused window, papier's own copies, an
   empty selection, what a copy becomes (`plan_capture`, `classify`)
 - [data/history.md](data/history.md): the SQLite model (entries, reps, blobs by hash, full-text texts), one writer, one

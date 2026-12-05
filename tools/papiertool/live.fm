@@ -329,7 +329,7 @@ live_preview :: proc(l: ^Live) {
 	at, shown := wait_preview(&c, TOP, left)
 	check(l, shown, "its heading is in the preview, rendered")
 	if !shown { return }
-	_, wheeled := cdp.call(&c, "Input.dispatchMouseEvent", fmt.printf_alloc(context.temp_allocator, `{{"type":"mouseWheel","x":%v,"y":%v,"deltaX":0,"deltaY":100}}`, fmt.value(at.x + at.w * 0.5), fmt.value(at.y + at.h + 120)))
+	_, wheeled := cdp.call(&c, "Input.dispatchMouseEvent", fmt.printf_alloc(context.temp_allocator, `{"type":"mouseWheel","x":%v,"y":%v,"deltaX":0,"deltaY":100}`, fmt.value(at.x + at.w * 0.5), fmt.value(at.y + at.h + 120)))
 	check(l, wheeled, "a notch of the wheel over the preview")
 	check(l, wait_preview_up(&c, TOP, left, at.y), "the preview scrolls: its heading goes up")
 	now, _ := preview_of(&c, TOP, left)

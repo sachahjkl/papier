@@ -82,12 +82,12 @@ classify :: proc(reps: []history.Rep_Data, allocator: Allocator = context.temp_a
 	case files >= 0:
 		paths := platform.uri_list_to_paths(string(reps[files].data), allocator)
 		if len(paths) == 0 { break }
-		return .Files, files, strings.join(allocator, paths, "\n") or_else "", true
+		return .Files, files, strings.join(paths, "\n", allocator) or_else "", true
 	case text >= 0 && strings.trim_space(string(reps[text].data)) != "":
 		return html >= 0 ? .Html : .Text, text, string(reps[text].data), true
 	case image >= 0:
 		w, h := image_size(reps[image].data)
-		if w > 0 { return .Image, image, fmt.printf_alloc(allocator, "%s %d × %d", fmt.value(reps[image].mime), fmt.value(w), fmt.value(h)), true }
+		if w > 0 { return .Image, image, fmt.to_string("{} {} × {}", reps[image].mime, w, h, allocator = allocator), true }
 		return .Image, image, reps[image].mime, true
 	case html >= 0:
 		return .Html, html, strip_tags(string(reps[html].data), allocator), true
@@ -129,25 +129,25 @@ image_size :: proc(b: []u8) -> (w, h: int) {
 // The text of HTML without its tags, its blanks run together (for a preview: the entities stay as they are). A tag that
 // is not inline (a paragraph, a heading, a line break, a cell) parts the words on its two sides.
 strip_tags :: proc(html: string, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.allocator_builder_make(allocator)
+	b := strings.builder_make(0, allocator)
 	blank := false
 	for i := 0; i < len(html); i += 1 {
 		c := html[i]
 		if c == '<' {
 			end := strings.index_byte(html[i:], '>')
 			if end < 0 { break }
-			if !inline_tag(html[i + 1:i + end]) { blank = b.length > 0 }
+			if !inline_tag(html[i + 1:i + end]) { blank = strings.builder_len(&b) > 0 }
 			i += end
 			continue
 		}
 		if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
-			blank = b.length > 0
+			blank = strings.builder_len(&b) > 0
 			continue
 		}
-		if blank { strings.allocator_builder_append_byte(&b, ' '); blank = false }
-		strings.allocator_builder_append_byte(&b, c)
+		if blank { strings.builder_write_byte(&b, ' '); blank = false }
+		strings.builder_write_byte(&b, c)
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // Whether the tag whose text (between < and >) is `tag` keeps its words in the line: <b>, </em>, <a href=...>.
@@ -156,7 +156,7 @@ inline_tag :: proc(tag: string) -> bool {
 	t := strings.trim_prefix(tag, "/")
 	n := 0
 	for n < len(t) && t[n] != ' ' && t[n] != '/' && t[n] != '\t' && t[n] != '\n' { n += 1 }
-	switch strings.to_lower_alloc(context.temp_allocator, t[:n]) {
+	switch strings.to_lower(t[:n], context.temp_allocator) or_else "" {
 	case "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font", "i", "kbd", "mark", "q", "s", "samp",
 	     "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr":
 		return true

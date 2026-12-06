@@ -9,6 +9,7 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:slice"
+time :: #import "std:temporal"
 #import "std:testing"
 #import "std:threads"
 #import "trame:fsx"
@@ -34,7 +35,8 @@ the_list_comes_with_its_entries_and_pins :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.list.entries.count, 3)
 	testing.expect_value(t, s.list.pinned, 1)
 	testing.expect_value(t, s.ids.count, 3)
-	testing.expect_value(t, s.list.entries.data[collections.map_alloc_get_or_zero(&s.list.at, b)].id, b)
+	b_idx, _ := collections.get(&s.list.at, b)
+	testing.expect_value(t, s.list.entries.data[b_idx].id, b)
 
 	reader_reload(&r, 5)
 	testing.expect(t, shown_wait(&s, &r, proc(s: ^Shown) -> bool { return s.list.version == 5 }), "a reload brings its list")
@@ -55,7 +57,7 @@ the_newest_query_wins :: proc(t: ^testing.T) {
 	s := shown_make()
 	defer shown_free(&s)
 	testing.expect(t, shown_wait_view(&s, &r), "the first view comes")
-	collections.array_alloc_clear(&s.applied)
+	collections.clear(&s.applied)
 	s.seq += 1
 	reader_query(&r, s.seq, "alpha", .All, false)
 	s.seq += 1
@@ -63,7 +65,7 @@ the_newest_query_wins :: proc(t: ^testing.T) {
 	testing.expect(t, shown_wait_view(&s, &r), "the newest view comes")
 	testing.expect_value(t, s.ids.count, 1)
 	if s.ids.count == 1 { testing.expect_value(t, s.ids.data[0], b) }
-	for seq in collections.array_alloc_slice(&s.applied) { testing.expect_value(t, seq, s.seq) }
+	for seq in collections.to_slice(&s.applied) { testing.expect_value(t, seq, s.seq) }
 }
 
 // A query, then a reload that brings an entry it matches: the view applied is the new list's, the entry in it.
@@ -85,10 +87,10 @@ a_view_is_never_of_another_list :: proc(t: ^testing.T) {
 	reader_reload(&r, 1)
 	testing.expect(t, shown_wait(&s, &r, proc(s: ^Shown) -> bool { return s.list.version == 1 && s.applied_seq == s.seq }), "the new list comes with its view")
 	testing.expect_value(t, s.ids.count, 2)
-	testing.expect(t, slice.contains(collections.array_alloc_slice(&s.ids), added), "the new entry is in the view")
+	testing.expect(t, slice.contains(collections.to_slice(&s.ids), added), "the new entry is in the view")
 	testing.expect_value(t, s.view_serial, s.list.serial)
 	// (each row is the list's entry of the same id)
-	for id, row in collections.array_alloc_slice(&s.ids) { testing.expect_value(t, s.list.entries.data[s.shown.data[row]].id, id) }
+	for id, row in collections.to_slice(&s.ids) { testing.expect_value(t, s.list.entries.data[s.shown.data[row]].id, id) }
 }
 
 // An entry forgotten while a query waits: no view computed after the forget holds it.
@@ -112,8 +114,8 @@ a_forgotten_entry_stays_out :: proc(t: ^testing.T) {
 	reader_forget(&r, gone, s.seq)
 	testing.expect(t, shown_wait_view(&s, &r), "the view after the forget comes")
 	testing.expect(t, !s.watched_seen, "no view after the forget holds the entry")
-	testing.expect(t, !slice.contains(collections.array_alloc_slice(&s.ids), gone), "the entry is not shown")
-	in_list := collections.map_alloc_has(&s.list.at, gone)
+	testing.expect(t, !slice.contains(collections.to_slice(&s.ids), gone), "the entry is not shown")
+	in_list := collections.has(&s.list.at, gone)
 	testing.expect(t, !in_list, "nor in the list")
 	testing.expect_value(t, s.ids.count, 1)
 }
@@ -135,7 +137,8 @@ an_entry_is_loaded_beside_the_window :: proc(t: ^testing.T) {
 	defer shown_free(&s)
 	testing.expect(t, shown_wait_view(&s, &r), "the first view comes")
 
-	e := &s.list.entries.data[collections.map_alloc_get_or_zero(&s.list.at, text_id)]
+	e_idx, _ := collections.get(&s.list.at, text_id)
+	e := &s.list.entries.data[e_idx]
 	reader_load(&r, e.id, e.key)
 	testing.expect(t, shown_wait_loaded(&s, &r, e.id), "the text comes")
 	testing.expect(t, s.loaded.ok)
@@ -146,7 +149,8 @@ an_entry_is_loaded_beside_the_window :: proc(t: ^testing.T) {
 	testing.expect(t, s.loaded.has_code, "a language is found")
 	testing.expect_value(t, s.loaded.code.label, python.label)
 
-	h := &s.list.entries.data[collections.map_alloc_get_or_zero(&s.list.at, html_id)]
+	h_idx, _ := collections.get(&s.list.at, html_id)
+	h := &s.list.entries.data[h_idx]
 	reader_load(&r, h.id, h.key)
 	testing.expect(t, shown_wait_loaded(&s, &r, h.id), "the rich text comes")
 	testing.expect_value(t, s.loaded.view_text, "Hello world")
@@ -175,7 +179,8 @@ the_preview_knows_what_a_text_is :: proc(t: ^testing.T) {
 	defer shown_free(&s)
 	testing.expect(t, shown_wait_view(&s, &r), "the first view comes")
 	load :: proc(t: ^testing.T, s: ^Shown, r: ^Reader, id: u64) -> bool {
-		e := &s.list.entries.data[collections.map_alloc_get_or_zero(&s.list.at, id)]
+		idx, _ := collections.get(&s.list.at, id)
+		e := &s.list.entries.data[idx]
 		reader_load(r, e.id, e.key)
 		ok := shown_wait_loaded(s, r, e.id)
 		testing.expect(t, ok, "the text comes")
@@ -220,13 +225,15 @@ a_table_alone_is_markdown :: proc(t: ^testing.T) {
 	s := shown_make()
 	defer shown_free(&s)
 	testing.expect(t, shown_wait_view(&s, &r), "the first view comes")
-	e := &s.list.entries.data[collections.map_alloc_get_or_zero(&s.list.at, table)]
+	table_idx, _ := collections.get(&s.list.at, table)
+	e := &s.list.entries.data[table_idx]
 	reader_load(&r, e.id, e.key)
 	if testing.expect(t, shown_wait_loaded(&s, &r, table), "the table comes") {
 		testing.expect_value(t, s.loaded.form, Preview_Form.Markdown)
 		testing.expect(t, s.loaded.markdown != nil && s.loaded.markdown.blocks.count == 1 && s.loaded.markdown.blocks.data[0].kind == .Table, "its doc is one table")
 	}
-	e = &s.list.entries.data[collections.map_alloc_get_or_zero(&s.list.at, pipes)]
+	pipes_idx, _ := collections.get(&s.list.at, pipes)
+	e = &s.list.entries.data[pipes_idx]
 	reader_load(&r, e.id, e.key)
 	if testing.expect(t, shown_wait_loaded(&s, &r, pipes), "the text comes") {
 		testing.expect_value(t, s.loaded.form, Preview_Form.Plain)
@@ -248,7 +255,8 @@ a_mermaid_block_is_a_diagram :: proc(t: ^testing.T) {
 	s := shown_make()
 	defer shown_free(&s)
 	testing.expect(t, shown_wait_view(&s, &r), "the first view comes")
-	e := &s.list.entries.data[collections.map_alloc_get_or_zero(&s.list.at, id)]
+	id_idx, _ := collections.get(&s.list.at, id)
+	e := &s.list.entries.data[id_idx]
 	reader_load(&r, e.id, e.key)
 	if !testing.expect(t, shown_wait_loaded(&s, &r, id), "the text comes") { return }
 	testing.expect_value(t, s.loaded.form, Preview_Form.Markdown)
@@ -261,7 +269,7 @@ a_mermaid_block_is_a_diagram :: proc(t: ^testing.T) {
 	// (the view gives each fenced block its number, markdown.Code.fence: the diagram is found by it)
 	d := s.loaded.markdown
 	fence := 0
-	for bl in collections.array_alloc_slice(&d.blocks) {
+	for bl in collections.to_slice(&d.blocks) {
 		if bl.kind != .Code { continue }
 		found := diagram_find(s.loaded.diagrams, fence)
 		if is_mermaid(bl.lang) { testing.expect(t, found != nil, "each mermaid block has its diagram") } else { testing.expect(t, found == nil, "code is no diagram") }
@@ -293,7 +301,7 @@ Shown :: struct {
 
 @(private = "file")
 shown_make :: proc() -> (s: Shown) {
-	s.applied = collections.array_alloc_make(context.allocator, u64, 0)
+	s.applied = collections.array_make(u64, 0, context.allocator)
 	return
 }
 
@@ -301,9 +309,9 @@ shown_make :: proc() -> (s: Shown) {
 shown_free :: proc(s: ^Shown) {
 	history_list_free(&s.list)
 	if s.has_next { history_list_free(&s.next) }
-	collections.array_alloc_destroy(&s.shown)
-	collections.array_alloc_destroy(&s.ids)
-	collections.array_alloc_destroy(&s.applied)
+	collections.destroy(&s.shown)
+	collections.destroy(&s.ids)
+	collections.destroy(&s.applied)
 	loaded_free(&s.loaded)
 }
 
@@ -320,18 +328,18 @@ shown_take :: proc(s: ^Shown, r: ^Reader) -> bool {
 	}
 	if res.has_view {
 		v := &res.view
-		if s.watch_from != 0 && v.seq >= s.watch_from && slice.contains(collections.array_alloc_slice(&v.ids), s.watch_id) { s.watched_seen = true }
+		if s.watch_from != 0 && v.seq >= s.watch_from && slice.contains(collections.to_slice(&v.ids), s.watch_id) { s.watched_seen = true }
 		if fits, on_next := view_fits(v^, s.seq, s.list.serial, s.next.serial, s.has_next); fits {
 			if on_next {
 				history_list_free(&s.list)
 				s.list, s.next, s.has_next = s.next, {}, false
 			}
-			collections.array_alloc_destroy(&s.shown)
-			collections.array_alloc_destroy(&s.ids)
+			collections.destroy(&s.shown)
+			collections.destroy(&s.ids)
 			s.shown, s.ids = v.shown, v.ids
 			v.shown, v.ids = {}, {}
 			s.view_serial, s.applied_seq, s.has_view = v.serial, v.seq, true
-			collections.array_alloc_append(&s.applied, v.seq)
+			collections.append(&s.applied, v.seq)
 		}
 	}
 	if res.has_loaded {
@@ -347,7 +355,7 @@ shown_wait :: proc(s: ^Shown, r: ^Reader, done: proc(s: ^Shown) -> bool) -> bool
 	for _ in 0 ..< 1000 {
 		shown_take(s, r)
 		if done(s) { return true }
-		threads.sleep_milliseconds(2)
+		threads.sleep(2 * time.Millisecond)
 	}
 	return false
 }
@@ -365,17 +373,17 @@ shown_wait_loaded :: proc(s: ^Shown, r: ^Reader, id: u64) -> bool {
 	for _ in 0 ..< 1000 {
 		shown_take(s, r)
 		if s.loaded.id == id { return true }
-		threads.sleep_milliseconds(2)
+		threads.sleep(2 * time.Millisecond)
 	}
 	return false
 }
 
 @(private = "file")
 reader_test_store :: proc(t: ^testing.T, name: string) -> (s: history.Store, dir: string) {
-	dir = fmt.printf_alloc(context.allocator, "%s/papier_test_reader_%s_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(name), fmt.value(os.get_pid()))
+	dir = fmt.to_string("{}/papier_test_reader_{}_{}", fsx.temp_dir(context.temp_allocator), name, os.pid())
 	fsx.remove_tree(dir)
 	ok, why := history.open(&s, dir)
-	testing.expectf(t, ok, "the store opens: %s", fmt.value(why))
+	testing.expectf(t, ok, "the store opens: {}", why)
 	return
 }
 
@@ -383,12 +391,12 @@ reader_test_store :: proc(t: ^testing.T, name: string) -> (s: history.Store, dir
 reader_test_store_free :: proc(s: ^history.Store, dir: string) {
 	history.close(s)
 	fsx.remove_tree(dir)
-	memory.allocator_free_string(context.allocator, dir)
+	memory.free(dir, context.allocator)
 }
 
 @(private = "file")
 reader_test_text :: proc(text: string) -> []history.Rep_Data {
-	r := memory.allocator_make_slice(context.temp_allocator, history.Rep_Data, 1)
+	r, _ := memory.make_slice(history.Rep_Data, 1, context.temp_allocator)
 	r[0] = {TEXT_MIME, transmute([]u8)text}
 	return r
 }

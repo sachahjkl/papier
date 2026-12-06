@@ -36,13 +36,13 @@ Command :: struct {
 VERBS_WITH_TOKEN :: bit_set[Verb]{.Show, .Toggle, .Setup}
 
 command_format :: proc(c: Command, allocator: Allocator = context.temp_allocator) -> string {
-	if c.verb in VERBS_WITH_ID { return fmt.printf_alloc(allocator, "%s %d", fmt.value(COMMAND_NAMES[c.verb]), fmt.value(c.id)) }
-	if c.verb in VERBS_WITH_TOKEN && c.token != "" { return fmt.printf_alloc(allocator, "%s %s", fmt.value(COMMAND_NAMES[c.verb]), fmt.value(c.token)) }
-	return strings.clone_or_empty(allocator, COMMAND_NAMES[c.verb])
+	if c.verb in VERBS_WITH_ID { return fmt.to_string("{} {}", COMMAND_NAMES[c.verb], c.id, allocator = allocator) }
+	if c.verb in VERBS_WITH_TOKEN && c.token != "" { return fmt.to_string("{} {}", COMMAND_NAMES[c.verb], c.token, allocator = allocator) }
+	return strings.clone(COMMAND_NAMES[c.verb], allocator) or_else ""
 }
 
 command_parse :: proc(text: string) -> (c: Command, ok: bool) {
-	f := strings.fields_alloc(context.temp_allocator, text)
+	f, _ := strings.fields(text, context.temp_allocator)
 	if len(f) == 0 { return }
 	for name, v in COMMAND_NAMES {
 		if name != f[0] || v in WINDOW_VERBS { continue }

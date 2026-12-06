@@ -63,9 +63,9 @@ BUSY_WAIT_MS :: 5000
 
 // Opens (makes) the database at `path`. db = nil, with why, when the file cannot be opened.
 open :: proc(path: string) -> (db: DB, why: string) {
-	cpath := strings.clone_to_cstring(context.temp_allocator, path)
+	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
 	if open_v2(cpath, &db, OPEN_READWRITE | OPEN_CREATE | OPEN_NOMUTEX, nil) != OK {
-		why = strings.clone_or_empty(context.temp_allocator, string(errmsg_c(db)))
+		why = strings.clone(string(errmsg_c(db)), context.temp_allocator) or_else ""
 		if db != nil { close_v2(db) }
 		return nil, why
 	}
@@ -87,8 +87,9 @@ close :: proc(db: DB) { if db != nil { close_v2(db) } }
 // Runs statements that return no rows. False, with the error, when one fails.
 exec :: proc(db: DB, sql: string) -> (ok: bool, why: string) {
 	err: cstring
-	if exec_c(db, strings.clone_to_cstring(context.temp_allocator, sql), nil, nil, &err) != OK {
-		why = strings.clone_or_empty(context.temp_allocator, string(err))
+	csql, _ := strings.clone_to_cstring(sql, context.temp_allocator)
+	if exec_c(db, csql, nil, nil, &err) != OK {
+		why = strings.clone(string(err), context.temp_allocator) or_else ""
 		free(rawptr(err))
 		return false, why
 	}
@@ -99,7 +100,8 @@ errmsg :: proc(db: DB) -> string { return string(errmsg_c(db)) }
 
 // A statement, its values bound in order (i64, int, u64, bool, string, []u8).
 prepare :: proc(db: DB, sql: string, args: ..Arg) -> (s: Stmt, ok: bool) {
-	if prepare_v2(db, strings.clone_to_cstring(context.temp_allocator, sql), -1, &s, nil) != OK { return nil, false }
+	csql, _ := strings.clone_to_cstring(sql, context.temp_allocator)
+	if prepare_v2(db, csql, -1, &s, nil) != OK { return nil, false }
 	for a, i in args {
 		n := c.int(i + 1)
 		switch v in a {

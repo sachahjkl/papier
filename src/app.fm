@@ -131,7 +131,7 @@ App :: struct {
 	shortcut_problem: string,                    // why it is not (owned; "": it is)
 	status:           string,                    // a message for the status bar (owned), until status_until (ui clock, ms)
 	paste_due:        bool,                      // the paste keys wait for the focus to be back in another window (app_paste_follow)
-	paste_asked:      time.Tick,                 // when they were asked
+	paste_asked:      time.Monotonic_Instant,    // when they were asked
 	status_until:     f64,
 }
 
@@ -143,8 +143,8 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	ctx.logger = p.logger
 	context = ctx
 	defer host.program_end(&p)   // (each return of this procedure is a clean end)
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free_ptr(context.allocator, app)
+	app, _ := memory.new(App, context.allocator)
+	defer memory.free(app, context.allocator)
 	crash_bar.init(&app.crash_bar, p.last_crash)
 	app.prefs = prefs^
 	prefs^ = {}
@@ -288,8 +288,8 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	exit := app.exit
 	app_free(app)
 	if launch != "" {
-		if !setup.launch(launch, launch_hidden ? []string{"--hidden"} : nil) { log.error(fmt.printf_alloc(context.temp_allocator, "papier: %s does not start", fmt.value(launch))) }
-		memory.allocator_free_string(context.allocator, launch)
+		if !setup.launch(launch, launch_hidden ? []string{"--hidden"} : nil) { log.errorf("papier: {} does not start", launch) }
+		memory.free(launch, context.allocator)
 	}
 	return exit
 }
@@ -318,11 +318,11 @@ app_free :: proc(app: ^App) {
 	if app.has_list_next { history_list_free(&app.list_next) }
 	loaded_free(&app.loaded)
 	drag_reset(app)
-	collections.array_alloc_destroy(&app.shown)
-	collections.array_alloc_destroy(&app.ids)
-	memory.allocator_free_string(context.allocator, app.query)
-	memory.allocator_free_string(context.allocator, app.status)
-	memory.allocator_free_string(context.allocator, app.prefs_path)
+	collections.destroy(&app.shown)
+	collections.destroy(&app.ids)
+	memory.free(app.query, context.allocator)
+	memory.free(app.status, context.allocator)
+	memory.free(app.prefs_path, context.allocator)
 	// (the chores have stopped: no task of theirs is on its way)
 	prefs_page.themes_file_destroy(&app.themes_file)
 	licence_destroy(app)
@@ -334,8 +334,8 @@ app_free :: proc(app: ^App) {
 	entry_menu_free(&app.menu)
 	ui.text_edit_destroy(&app.edit.area)
 	prefs_page.destroy(&app.settings_page)
-	memory.allocator_free_string(context.allocator, app.launch_after)
-	memory.allocator_free_string(context.allocator, app.shortcut_problem)
+	memory.free(app.launch_after, context.allocator)
+	memory.free(app.shortcut_problem, context.allocator)
 	settings_free(&app.settings)
 	prefs_page.standard_unwatch(&app.standard)
 	ui.keymap_destroy(&app.keymap)   // (after standard_unwatch: its changes no longer reach the keymap)
@@ -380,7 +380,7 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	// (applied only when it changes, or the system goes light or dark: a palette applied starts a cross-fade)
 	// (the user's themes read again show at once: theme_show compares the theme's colours too)
 	choice := prefs_page.appearance_choice(app.settings.look)
-	if ui.theme_show(&app.shared.theme, collections.array_alloc_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
+	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !app.theme_shown.light)
 		app.view.runs_for = {}   // (the code's colours are the theme's)
 	}
@@ -391,12 +391,12 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 @(private = "file")
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
-	out := collections.array_alloc_make(context.temp_allocator, platform.Event, len(events))
+	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
 	for e in events {
 		if e.kind == .Hotkey { app_toggle(app); continue }
-		collections.array_alloc_append(&out, e)
+		collections.append(&out, e)
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // Shows the window as a new look at the history: the newest first, the search empty, the keyboard in it.
@@ -410,7 +410,7 @@ app_show :: proc(app: ^App) {
 		app.settings_open = false   // (a new look is at the history, not at what was open when it hid)
 		app.menu.close_due = true   // (closed at the next build: the interface is only touched from inside one)
 		ui.line_edit_clear(&app.search)
-		memory.allocator_free_string(context.allocator, app.query)
+		memory.free(app.query, context.allocator)
 		app.query = ""
 		app.filter = .All
 		// (the rows shown until the new view comes start at the top too)
@@ -423,7 +423,7 @@ app_show :: proc(app: ^App) {
 	platform.move_to_active_monitor(app.main.win, app.settings.follow)
 	if app.visible {
 		token := watcher_take_token(&app.watcher)
-		defer memory.allocator_free_string(context.allocator, token)
+		defer memory.free(token, context.allocator)
 		platform.raise_window_token(app.main.win, token)
 		app.main.settle = max(app.main.settle, FRAMES_AT_SHOW)
 		return
@@ -432,7 +432,7 @@ app_show :: proc(app: ^App) {
 	// the keyboard: a compositor may not focus a new window by itself (ShojiWM's Windows 7 configuration); with the
 	// token a second start handed, a strict one does too
 	token := watcher_take_token(&app.watcher)
-	defer memory.allocator_free_string(context.allocator, token)
+	defer memory.free(token, context.allocator)
 	platform.raise_window_token(app.main.win, token)
 	app.visible = true
 	app.main.settle = max(app.main.settle, FRAMES_AT_SHOW)
@@ -444,7 +444,7 @@ app_show :: proc(app: ^App) {
 @(private = "file")
 app_paste :: proc(app: ^App) {
 	if app.visible { app_hide_now(app) }
-	app.paste_due, app.paste_asked = true, os.tick_now()
+	app.paste_due, app.paste_asked = true, time.monotonic_now()
 	app_paste_follow(app)
 }
 
@@ -460,14 +460,14 @@ PASTE_LOOK_MS       :: 20
 @(private = "file")
 app_paste_follow :: proc(app: ^App) {
 	if !app.paste_due { return }
-	waited := time.duration_milliseconds(os.tick_since(app.paste_asked))
+	waited := time.duration_milliseconds(time.monotonic_since(app.paste_asked))
 	windows := platform.toplevels(app.main.win, context.temp_allocator)
 	back := len(windows) == 0   // (no list: nothing to wait for)
 	for t in windows { if t.active && t.app_id != APP_NAME { back = true; break } }
 	if !back && waited < PASTE_FOCUS_WAIT_MS { return }
 	app.paste_due = false
 	hk, ok := platform.hotkey_parse(app.settings.paste_keys)
-	if !ok { log.error(fmt.printf_alloc(context.temp_allocator, "papier: paste.keys: %q is not a key combination (Ctrl+V, Ctrl+Shift+V, Shift+Insert...)", fmt.value(app.settings.paste_keys))); return }
+	if !ok { log.errorf("papier: paste.keys: {:q} is not a key combination (Ctrl+V, Ctrl+Shift+V, Shift+Insert...)", app.settings.paste_keys); return }
 	if !platform.send_hotkey(app.main.win, hk) {
 		log.error("papier: the entry is on the clipboard, but this desktop lets no program press keys for another (Wayland: zwp_virtual_keyboard_v1): paste it yourself")
 	}
@@ -508,20 +508,20 @@ app_shortcut :: proc(app: ^App) {
 		win := app.main.win
 		platform.hotkey_unregister(win, HOTKEY_ID)
 		app.hotkey_held = false
-		memory.allocator_free_string(context.allocator, app.shortcut_problem)
+		memory.free(app.shortcut_problem, context.allocator)
 		app.shortcut_problem = ""
 		hk, ok := platform.hotkey_parse(app.settings.shortcut)
 		switch {
 		case !ok:
-			app.shortcut_problem = fmt.printf_alloc(context.allocator, i18n.tr("%q is not a shortcut: click the field and press the keys."), fmt.value(app.settings.shortcut))
+			app.shortcut_problem = fmt.to_string(i18n.tr("{:q} is not a shortcut: click the field and press the keys."), app.settings.shortcut)
 		case !platform.hotkey_register(win, HOTKEY_ID, hk):
-			app.shortcut_problem = fmt.printf_alloc(context.allocator, i18n.tr("%s cannot be used: Windows or another program holds it, or this keyboard has no such key. Choose other keys."), fmt.value(platform.key_text(hk)))
+			app.shortcut_problem = fmt.to_string(i18n.tr("{} cannot be used: Windows or another program holds it, or this keyboard has no such key. Choose other keys."), platform.key_text(hk))
 		case:
 			app.hotkey_held = true
 		}
 		if app.shortcut_problem != "" {
-			log.error(fmt.printf_alloc(context.temp_allocator, "papier: window.shortcut: %s", fmt.value(app.shortcut_problem)))
-			say(app, i18n.tr("The shortcut does not work: %s"), fmt.value(app.shortcut_problem))
+			log.errorf("papier: window.shortcut: {}", app.shortcut_problem)
+			say(app, i18n.tr("The shortcut does not work: {}"), app.shortcut_problem)
 		}
 	}
 }
@@ -582,7 +582,7 @@ app_follow_reader :: proc(app: ^App) -> bool {
 	defer reader_results_free(&res)
 	changed := false
 	if res.failed {
-		log.error(fmt.printf_alloc(context.temp_allocator, "papier: the history cannot be opened: %s", fmt.value(res.failure)))
+		log.errorf("papier: the history cannot be opened: {}", res.failure)
 		app.exit = .Failed
 		app.quit = true
 	}
@@ -619,9 +619,9 @@ app_ocr_follow :: proc(app: ^App) -> bool {
 	app.ocr_reading = 0
 	switch {
 	case d.unreadable:   say(app, i18n.tr("The image cannot be read"))
-	case d.err != .None: say(app, "%s", fmt.value(ocr.error_text(d.err)))
+	case d.err != .None: say(app, "{}", ocr.error_text(d.err))
 	case d.lines == 0:   say(app, i18n.tr("No text in the image"))
-	case:                copy_new_text(app, d.text, fmt.printf_alloc(context.temp_allocator, i18n.tr(d.lines, "Copied the text of the image (%d line)", "Copied the text of the image (%d lines)"), fmt.value(d.lines)), chosen = false)
+	case:                copy_new_text(app, d.text, fmt.temp(i18n.tr(d.lines, "Copied the text of the image ({} line)", "Copied the text of the image ({} lines)"), d.lines), chosen = false)
 	}
 	return true
 }
@@ -668,7 +668,7 @@ app_job_done :: proc(app: ^App, d: ^Job_Done) {
 	}
 	// (a job done says what it did; one that failed says why, in the status bar)
 	if d.message != "" {
-		if d.ok { announce(app, "%s", fmt.value(d.message)) } else { say(app, "%s", fmt.value(d.message)) }
+		if d.ok { announce(app, "{}", d.message) } else { say(app, "{}", d.message) }
 	}
 }
 
@@ -729,9 +729,9 @@ app_tray :: proc(app: ^App) {
 }
 
 // Shows a message in the status bar for a few seconds.
-say :: proc(app: ^App, format: string, args: ..fmt.Value) {
-	memory.allocator_free_string(context.allocator, app.status)
-	app.status = fmt.printf_alloc(context.allocator, format, ..args)
+say :: proc(app: ^App, format: string, args: ..any) {
+	memory.free(app.status, context.allocator)
+	app.status = fmt.to_string(format, ..args)
 	app.status_until = ui.now_ms() + STATUS_SHOWN_MS
 	ui.wake_within(&app.main.state, STATUS_SHOWN_MS + 1)
 }
@@ -740,8 +740,8 @@ STATUS_SHOWN_MS :: 3000
 
 // Says what papier just did (Copied, Saved, Removed): a notification of the system, or a toast of the window, as
 // general.messages says. What is only a state of the window (a reading under way, a failure to look at) is said by say.
-announce :: proc(app: ^App, format: string, args: ..fmt.Value) {
-	ui.announce(&app.announcer, .Good, fmt.printf_alloc(context.temp_allocator, format, ..args))
+announce :: proc(app: ^App, format: string, args: ..any) {
+	ui.announce(&app.announcer, .Good, fmt.temp(format, ..args))
 }
 
 // papier's own theme, first of the list: ink and paper, a soft sand accent (the colours of the logo).
@@ -757,7 +757,7 @@ THEME_PAPIER :: ui.Theme_Def{"Papier",
 
 themes :: proc() -> []ui.Theme_Def {
 	if len(themes_cache) == 0 {
-		themes_cache = memory.allocator_make_slice(os.heap_allocator(), ui.Theme_Def, len(ui.THEMES) + 1)
+		themes_cache, _ = memory.make_slice(ui.Theme_Def, len(ui.THEMES) + 1, os.heap_allocator())
 		themes_cache[0] = THEME_PAPIER
 		copy(themes_cache[1:], ui.THEMES[:])
 	}

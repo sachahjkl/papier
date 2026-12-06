@@ -21,8 +21,8 @@ the_instance_messages :: proc(t: ^testing.T) {
 		win: platform.Window   // (no system window: a wake of it does nothing)
 		app: App
 		app.watcher.window = &win
-		app.watcher.asked = collections.array_alloc_make(context.allocator, Request, 0)
-		defer collections.array_alloc_destroy(&app.watcher.asked)
+		app.watcher.asked = collections.array_make(Request, 0, context.allocator)
+		defer collections.destroy(&app.watcher.asked)
 
 		watcher_message(&app.watcher, transmute([]u8)string(instance.MESSAGE_PING))
 		testing.expect_value(t, app.watcher.asked.count, 0)

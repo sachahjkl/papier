@@ -10,9 +10,9 @@ fmt :: #import "std:format"
 every_preference_is_documented :: proc(t: ^testing.T) {
 	doc := string(#load("../docs/configuration.md"))
 	for d in PREF_DEFS {
-		testing.expectf(t, strings.contains(doc, strings.concatenate(context.temp_allocator, []string{"| `", d.name, "` |"}) or_else ""), "%s is in docs/configuration.md", fmt.value(d.name))
+		testing.expectf(t, strings.contains(doc, strings.concatenate([]string{"| `", d.name, "` |"}, context.temp_allocator) or_else ""), "{} is in docs/configuration.md", d.name)
 	}
 	for d in PREF_DEFS_SYSTEM {
-		testing.expectf(t, strings.contains(doc, strings.concatenate(context.temp_allocator, []string{"| `", d.name, "` |"}) or_else ""), "%s is in docs/configuration.md", fmt.value(d.name))
+		testing.expectf(t, strings.contains(doc, strings.concatenate([]string{"| `", d.name, "` |"}, context.temp_allocator) or_else ""), "{} is in docs/configuration.md", d.name)
 	}
 }

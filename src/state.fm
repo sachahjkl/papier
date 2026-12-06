@@ -20,8 +20,8 @@ Window_State :: struct {
 // them).
 state_parse :: proc(text: string) -> (s: Window_State) {
 	rest := text
-	for line in strings.split_lines_iterator(&rest) {
-		f := strings.fields_alloc(context.temp_allocator, line)
+	for line in strings.lines_iterator(&rest) {
+		f, _ := strings.fields(line, context.temp_allocator)
 		if len(f) == 0 { continue }
 		switch f[0] {
 		case "split":
@@ -29,18 +29,18 @@ state_parse :: proc(text: string) -> (s: Window_State) {
 				if v, ok := strconv.parse_f32(f[1]); ok && v > 0 { s.side.width = v }
 			}
 		case "fold":
-			if fold, ok := ui.side_fold_parse(strings.join(context.temp_allocator, f[1:], " ") or_else ""); ok { s.side.fold = fold }
+			if fold, ok := ui.side_fold_parse(strings.join(f[1:], " ", context.temp_allocator) or_else ""); ok { s.side.fold = fold }
 		}
 	}
 	return
 }
 
 state_format :: proc(s: Window_State, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.allocator_builder_make(allocator)
-	if s.side.width > 0 { fmt.printf_builder(&b, "split %.0f\n", fmt.value(s.side.width)) }
+	b := strings.builder_make(0, allocator)
+	if s.side.width > 0 { _, _ = fmt.write(&b, "split {:.0f}\n", s.side.width) }
 	// (the zero fold, wide and open, is no memory: no line)
-	if fold := ui.side_fold_format(s.side.fold); fold != "" { fmt.printf_builder(&b, "fold %s\n", fmt.value(fold)) }
-	return strings.allocator_builder_to_string(&b)
+	if fold := ui.side_fold_format(s.side.fold); fold != "" { _, _ = fmt.write(&b, "fold {}\n", fold) }
+	return strings.to_string(&b)
 }
 
 state_load :: proc() -> Window_State {

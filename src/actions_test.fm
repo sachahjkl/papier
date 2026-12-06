@@ -12,7 +12,7 @@ prefs_page :: #import "trame:prefs_page"
 @(test)
 no_action_key_types_text :: proc(t: ^testing.T) {
 	got := ui.command_typing_keys(slice.enumerated_array(&ACTIONS))
-	testing.expectf(t, len(got) == 0, "keys that type text: %d", fmt.value(len(got)))
+	testing.expectf(t, len(got) == 0, "keys that type text: {}", len(got))
 }
 
 // Each action's id is its name for good: the person's key and alias of it, and the palette's memory of it, are stored
@@ -20,7 +20,7 @@ no_action_key_types_text :: proc(t: ^testing.T) {
 @(test)
 every_action_has_an_id :: proc(t: ^testing.T) {
 	got := ui.command_ids_check(slice.enumerated_array(&ACTIONS))
-	testing.expectf(t, len(got) == 0, "ids: %d", fmt.value(len(got)))
+	testing.expectf(t, len(got) == 0, "ids: {}", len(got))
 }
 
 // The keys, the settings, hide and quit are the window's: their keys work in the settings, the edit view and over a
@@ -29,7 +29,7 @@ every_action_has_an_id :: proc(t: ^testing.T) {
 the_window_actions_are_marked :: proc(t: ^testing.T) {
 	win_actions := [4]Action{.Settings, .Shortcuts, .Hide, .Quit}
 	for a in win_actions {
-		testing.expectf(t, ACTIONS[a].scope == .Window, "%s is the window's", fmt.value(ACTIONS[a].id))
+		testing.expectf(t, ACTIONS[a].scope == .Window, "{} is the window's", ACTIONS[a].id)
 	}
 	testing.expect_value(t, ACTIONS[.Copy].scope, ui.Command_Scope.Page)
 	testing.expect_value(t, len(ui.command_window_typing_keys(slice.enumerated_array(&ACTIONS))), 0)
@@ -41,7 +41,7 @@ the_window_actions_are_marked :: proc(t: ^testing.T) {
 no_action_takes_the_palette_keys :: proc(t: ^testing.T) {
 	for chord in ui.palette_command().keys {
 		for a in Action {
-			for k in ACTIONS[a].keys { testing.expectf(t, k != chord, "%s takes the palette's key", fmt.value(ACTIONS[a].id)) }
+			for k in ACTIONS[a].keys { testing.expectf(t, k != chord, "{} takes the palette's key", ACTIONS[a].id) }
 		}
 	}
 }

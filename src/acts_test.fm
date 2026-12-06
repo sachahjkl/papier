@@ -13,8 +13,8 @@
 an_action_s_button_states_its_act_name :: proc(t: ^testing.T) {
 	// (on the heap: the state keeps them past each call)
 	Fixture :: struct { fonts: font.State, theme: ui.Theme, s: ui.State }
-	f := memory.allocator_new(context.allocator, Fixture)
-	defer memory.allocator_free_ptr(context.allocator, f)
+	f, _ := memory.new(Fixture, context.allocator)
+	defer memory.free(f, context.allocator)
 	font.init(&f.fonts)
 	defer font.destroy(&f.fonts)
 	base, ok := font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
@@ -23,8 +23,8 @@ an_action_s_button_states_its_act_name :: proc(t: ^testing.T) {
 	defer ui.theme_destroy(&f.theme)
 	ui.init(&f.s, &f.fonts, &f.theme)
 	defer ui.destroy(&f.s)
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free_ptr(context.allocator, app)
+	app, _ := memory.new(App, context.allocator)
+	defer memory.free(app, context.allocator)
 
 	for _ in 0 ..< 2 {
 		ui.begin_build(&f.s, {
@@ -37,7 +37,7 @@ an_action_s_button_states_its_act_name :: proc(t: ^testing.T) {
 			icon_action(app, "pin", "", "Pin", 15, action_if(false, .Pin))
 		}
 		ui.end_build()
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
 	testing.expect(t, ui.act_shown("command:settings"), "the settings button states the Settings action")
 	testing.expect(t, !ui.act_shown("command:pin"), "a button that is not the action states none")

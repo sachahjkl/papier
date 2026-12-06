@@ -11,10 +11,10 @@ fmt :: #import "std:format"
 the_open_folder_has_the_systems_separator :: proc(t: ^testing.T) {
 	dir := open_dir()
 	#if target.OS == .Windows {
-		testing.expectf(t, !strings.contains_rune(dir, '/'), "a \"/\" in %q", fmt.value(dir))
-		testing.expectf(t, strings.has_suffix(dir, `\papier\open`), "%q", fmt.value(dir))
+		testing.expectf(t, !strings.contains_rune(dir, '/'), "a \"/\" in {:q}", dir)
+		testing.expectf(t, strings.has_suffix(dir, `\papier\open`), "{:q}", dir)
 	} else {
-		testing.expectf(t, strings.has_suffix(dir, "/papier/open"), "%q", fmt.value(dir))
+		testing.expectf(t, strings.has_suffix(dir, "/papier/open"), "{:q}", dir)
 	}
 }
 
@@ -22,7 +22,7 @@ the_open_folder_has_the_systems_separator :: proc(t: ^testing.T) {
 @(test)
 the_history_off_the_disk_is_in_the_runtime_folder :: proc(t: ^testing.T) {
 	#if target.OS != .Windows {
-		testing.expectf(t, strings.has_suffix(history_dir(false), "/papier"), "%q", fmt.value(history_dir(false)))
+		testing.expectf(t, strings.has_suffix(history_dir(false), "/papier"), "{:q}", history_dir(false))
 		testing.expect(t, history_dir(false) != history_dir(true), "off the disk is not the data folder")
 	}
 }

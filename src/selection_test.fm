@@ -11,24 +11,24 @@
 
 @(test)
 the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
-	app := memory.allocator_new(context.allocator, App)
-	defer memory.allocator_free_ptr(context.allocator, app)
-	app.list.entries = collections.array_alloc_make(context.allocator, history.Entry, 0)
-	app.list.at = collections.map_alloc_make(context.allocator, u64, int, 0)
-	app.shown = collections.array_alloc_make(context.allocator, int, 0)
-	app.ids = collections.array_alloc_make(context.allocator, u64, 0)
-	defer collections.array_alloc_destroy(&app.list.entries)
-	defer collections.map_alloc_destroy(&app.list.at)
-	defer collections.array_alloc_destroy(&app.shown)
-	defer collections.array_alloc_destroy(&app.ids)
+	app, _ := memory.new(App, context.allocator)
+	defer memory.free(app, context.allocator)
+	app.list.entries = collections.array_make(history.Entry, 0, context.allocator)
+	app.list.at = collections.map_make(u64, int, 0, context.allocator)
+	app.shown = collections.array_make(int, 0, context.allocator)
+	app.ids = collections.array_make(u64, 0, context.allocator)
+	defer collections.destroy(&app.list.entries)
+	defer collections.destroy(&app.list.at)
+	defer collections.destroy(&app.shown)
+	defer collections.destroy(&app.ids)
 	defer ui.vlist_destroy(&app.vl)
 	app.vl.multi = true
 	for i in 0 ..< 4 {
 		id := u64(101 + i)
-		collections.array_alloc_append(&app.list.entries, history.Entry{id = id, kind = i == 3 ? history.Kind.Image : history.Kind.Text, preview = "x"})
-		collections.map_alloc_set(&app.list.at, id, i)
-		collections.array_alloc_append(&app.shown, i)
-		collections.array_alloc_append(&app.ids, id)
+		collections.append(&app.list.entries, history.Entry{id = id, kind = i == 3 ? history.Kind.Image : history.Kind.Text, preview = "x"})
+		collections.set(&app.list.at, id, i)
+		collections.append(&app.shown, i)
+		collections.append(&app.ids, id)
 	}
 	ids_of :: proc(on: []^history.Entry) -> (out: [4]u64, n: int) {
 		for e in on { if n < len(out) { out[n] = e.id; n += 1 } }

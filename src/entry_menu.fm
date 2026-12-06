@@ -74,10 +74,10 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 		if e == nil || e.id != m.id { ui.menu_close(); return }
 		// (several selected: what acts on all of them; else the entry's own items)
 		if n := app.vl.selected.count; n > 1 {
-			item(app, .Copy, fmt.printf_alloc(context.temp_allocator, i18n.tr(n, "Copy the %d text as one", "Copy the %d texts as one"), fmt.value(n)))
+			item(app, .Copy, fmt.temp(i18n.tr(n, "Copy the {} text as one", "Copy the {} texts as one"), n))
 			ui.menu_separator()
-			if PINS { item(app, .Pin, fmt.printf_alloc(context.temp_allocator, i18n.tr(n, "Pin or unpin the %d entry", "Pin or unpin the %d entries"), fmt.value(n))) }
-			item(app, .Remove, fmt.printf_alloc(context.temp_allocator, i18n.tr(n, "Remove the %d entry", "Remove the %d entries"), fmt.value(n)))
+			if PINS { item(app, .Pin, fmt.temp(i18n.tr(n, "Pin or unpin the {} entry", "Pin or unpin the {} entries"), n)) }
+			item(app, .Remove, fmt.temp(i18n.tr(n, "Remove the {} entry", "Remove the {} entries"), n))
 			item(app, .Select_One)
 			return
 		}
@@ -93,7 +93,7 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 		item(app, .Open)
 		if ui.menu_submenu(i18n.tr("Open with"), disabled = len(m.handlers) == 0) {
 			for h in m.handlers {
-				label := h.default ? fmt.printf_alloc(context.temp_allocator, i18n.tr("%s (default)"), fmt.value(h.name)) : h.name
+				label := h.default ? fmt.temp(i18n.tr("{} (default)"), h.name) : h.name
 				if ui.menu_item(label).clicked { entry_open_with(app, e, h.id) }
 			}
 		}
@@ -127,7 +127,7 @@ copy_new_text :: proc(app: ^App, text: string, message: string, chosen: bool = t
 	paste := chosen && app.settings.paste_on_select
 	watcher_send(&app.watcher, {verb = .Add_Text, text = text, paste = paste})
 	if chosen && (app.settings.close_on_copy || paste) { app_hide(app) }
-	announce(app, "%s", fmt.value(message))
+	announce(app, "{}", message)
 }
 
 // Puts the entry back on the clipboard (the watcher serves it) and hides the window. `plain`: its text only.
@@ -184,7 +184,7 @@ entry_file_name :: proc(e: ^history.Entry) -> string {
 		return first
 	}
 	at := entry_open_rep(e)
-	return fmt.printf_alloc(context.temp_allocator, "papier-%d.%s", fmt.value(e.id), fmt.value(at >= 0 ? extension_of(e.reps[at].mime) : "bin"))
+	return fmt.temp("papier-{}.{}", e.id, at >= 0 ? extension_of(e.reps[at].mime) : "bin")
 }
 
 // Where the entries opened as files are written: papier's runtime folder (the toolkit's: Linux the session's,
@@ -197,10 +197,10 @@ open_dir :: proc() -> string {
 	// (no runtime folder the system would give: a Windows without its known folders)
 	if run == "" {
 		base := strings.trim_right(fsx.temp_dir(context.temp_allocator), "/\\")
-		run = strings.concatenate(context.temp_allocator, []string{base, sep, APP_NAME}) or_else ""
+		run = strings.concatenate([]string{base, sep, APP_NAME}, context.temp_allocator) or_else ""
 	}
 	run = strings.trim_right(run, "/\\")
-	return strings.concatenate(context.temp_allocator, []string{run, sep, "open"}) or_else ""
+	return strings.concatenate([]string{run, sep, "open"}, context.temp_allocator) or_else ""
 }
 
 // The usual extension of a MIME type ("bin" when it has none here).

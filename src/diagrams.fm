@@ -33,9 +33,9 @@ DIAGRAM_FONT_PX :: 14
 
 // The reader's side: each closed ```mermaid block of `doc` laid out, in the reader's heap.
 diagrams_make :: proc(doc: ^markdown.Doc) -> []Diagram {
-	out := collections.array_alloc_make(context.allocator, Diagram, 0)
+	out := collections.array_make(Diagram, 0, context.allocator)
 	fence := -1
-	for bl, n in collections.array_alloc_slice(&doc.blocks) {
+	for bl, n in collections.to_slice(&doc.blocks) {
 		if bl.kind != .Code { continue }
 		fence += 1   // (every fenced block counts, as markdown.view counts them)
 		if !bl.closed || !is_mermaid(bl.lang) { continue }
@@ -47,20 +47,20 @@ diagrams_make :: proc(doc: ^markdown.Doc) -> []Diagram {
 		if why == "" { d.dark, why = mermaid.diagram(code, "dark") }
 		if why != "" {
 			svg.destroy(&d.light)
-			d.why = strings.clone_or_empty(context.allocator, first_line(why))
+			d.why = strings.clone(first_line(why), context.allocator) or_else ""
 		}
-		collections.array_alloc_append(&out, d)
+		collections.append(&out, d)
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 diagrams_free :: proc(ds: []Diagram) {
 	for &d in ds {
 		svg.destroy(&d.light)
 		svg.destroy(&d.dark)
-		memory.allocator_free_string(context.allocator, d.why)
+		memory.free(d.why, context.allocator)
 	}
-	memory.allocator_free_slice(context.allocator, ds)
+	memory.free(ds, context.allocator)
 }
 
 // "mermaid" after a fence, in any case, with or without words after it.
@@ -103,8 +103,8 @@ markdown_code :: proc(user: rawptr, id: string, c: markdown.Code) {
 	if d != nil {
 		if ui.tags("warn") {
 			ui.next({width = ui.fill(), text_pad = 0})
-			msg := fmt.printf_alloc(context.temp_allocator, i18n.tr("Not a diagram: %s"), fmt.value(d.why))
-			ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###%s_why", fmt.value(msg), fmt.value(id)))
+			msg := fmt.temp(i18n.tr("Not a diagram: {}"), d.why)
+			ui.paragraph(fmt.temp("{}###{}_why", msg, id))
 		}
 		ui.space(ui.LINE_GAP)
 	}
@@ -123,14 +123,14 @@ diagram_box :: proc(u: ^Markdown_User, d: ^Diagram, id: string) {
 	scale := min(em / DIAGRAM_FONT_PX, max(u.width, em * 8) / max(doc.view[2], 1))
 	sz := svg.size(doc, scale)
 	ui.next({width = ui.fill(), height = ui.px(math.ceiling(sz.y)), axis = .X})
-	if ui.row(id = fmt.printf_alloc(context.temp_allocator, "%s_diagram_row", fmt.value(id))) {
+	if ui.row(id = fmt.temp("{}_diagram_row", id)) {
 		ui.spacer(ui.fill())
 		dd := ui.frame_new(Diagram_Draw)
 		face := ui.text_face(.Interface)   // (the family the user chose, else papier's)
 		dd^ = {doc = doc, scale = scale, regular = face, bold = ui.styled_face(face, true, false)}
 		ui.a11y({role = .Image, name = i18n.tr("A diagram")})
 		ui.next({width = ui.px(math.ceiling(sz.x)), height = ui.px(math.ceiling(sz.y))})
-		ui.custom(fmt.printf_alloc(context.temp_allocator, "%s_diagram", fmt.value(id)), diagram_draw, dd)
+		ui.custom(fmt.temp("{}_diagram", id), diagram_draw, dd)
 		ui.spacer(ui.fill())
 	}
 }

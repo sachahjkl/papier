@@ -16,7 +16,7 @@ PREF_DEFS_SYSTEM := [2]config.Def{
 }
 
 prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator = context.allocator) {
-	s.shortcut = strings.clone_or_empty(allocator, config.string_of(p, "window.shortcut"))
+	s.shortcut = strings.clone(config.string_of(p, "window.shortcut"), allocator) or_else ""
 	s.follow, _ = platform.active_monitor_parse(config.string_of(p, "window.follow"))
 }
 

@@ -32,20 +32,20 @@ find_text :: proc(text: string) -> (id: u64, found: bool) {
 the_system_history_is_read_and_changed :: proc(t: ^testing.T) {
 	changes: Atomic(int)
 	err := system_start(classify_text, proc(user: rawptr) { _ = (^Atomic(int))(user).add(1, .Relaxed) }, &changes)
-	testing.expectf(t, err == .None, "the system's history: %s (0x%08x)", fmt.value(SYSTEM_ERROR_TEXT[err]), fmt.value(system_failure()))
+	testing.expectf(t, err == .None, "the system's history: {} (0x{:08x})", SYSTEM_ERROR_TEXT[err], system_failure())
 	if err != .None { return }
 	defer system_stop()
 	if !system_enabled() {
 		// (a runner's session may not have the history: the read goes through all the same, and says so)
 		_, rerr := system_refresh()
-		testing.expectf(t, rerr == .Disabled || rerr == .Access_Denied, "the read of a history that is off: %s (0x%08x)", fmt.value(SYSTEM_ERROR_TEXT[rerr]), fmt.value(system_failure()))
-		log.warn(fmt.printf_alloc(context.temp_allocator, "the clipboard history is off on this machine (the read said: %s): nothing more to test", fmt.value(SYSTEM_ERROR_TEXT[rerr])))
+		testing.expectf(t, rerr == .Disabled || rerr == .Access_Denied, "the read of a history that is off: {} (0x{:08x})", SYSTEM_ERROR_TEXT[rerr], system_failure())
+		log.warnf("the clipboard history is off on this machine (the read said: {}): nothing more to test", SYSTEM_ERROR_TEXT[rerr])
 		return
 	}
 
 	w := platform.open_window("papier history test", {200, 120})   // (never shown: it owns the clipboard's text)
 	defer platform.destroy_window(w)
-	text := fmt.printf_alloc(context.temp_allocator, "papier test %d %d", fmt.value(os.get_pid()), fmt.value(time.now()._nsec))
+	text := fmt.temp("papier test {} {}", os.pid(), time.instant_to_unix_nanoseconds(time.instant_now()))
 	testing.expect(t, platform.clipboard_set(w, {text = text}))
 
 	id: u64
@@ -53,12 +53,12 @@ the_system_history_is_read_and_changed :: proc(t: ^testing.T) {
 	for _ in 0 ..< 40 {   // (the system records the copy a moment later)
 		_, rerr := system_refresh()
 		if rerr == .Access_Denied {
-			log.warn(fmt.printf_alloc(context.temp_allocator, "the system refused the read: %s", fmt.value(SYSTEM_ERROR_TEXT[rerr])))
+			log.warnf("the system refused the read: {}", SYSTEM_ERROR_TEXT[rerr])
 			return
 		}
-		testing.expectf(t, rerr == .None, "read: %s (0x%08x)", fmt.value(SYSTEM_ERROR_TEXT[rerr]), fmt.value(system_failure()))
+		testing.expectf(t, rerr == .None, "read: {} (0x{:08x})", SYSTEM_ERROR_TEXT[rerr], system_failure())
 		if id, found = find_text(text); found { break }
-		threads.sleep_milliseconds(100)
+		threads.sleep(100 * time.Millisecond)
 	}
 	testing.expect(t, found, "the copy is in the history")
 	if !found { return }
@@ -76,7 +76,7 @@ the_system_history_is_read_and_changed :: proc(t: ^testing.T) {
 	for _ in 0 ..< 40 {
 		_, _ = system_refresh()
 		if _, still := find_text(text); !still { gone = true; break }
-		threads.sleep_milliseconds(100)
+		threads.sleep(100 * time.Millisecond)
 	}
 	testing.expect(t, gone, "it went from the history")
 }

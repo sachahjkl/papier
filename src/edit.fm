@@ -77,19 +77,19 @@ edit_build :: proc(app: ^App, e: ^history.Entry, em: f32) {
 		ui.space(ui.SPACE_2)
 		glyph(app, lucide.EDIT, em * 1.6, ui.color("accent"))
 		ui.next({width = ui.text_size(em * 0.3), height = ui.pct(1)})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###editing", fmt.value(i18n.tr("Editing"))))
+		ui.label(fmt.temp("{}###editing", i18n.tr("Editing")))
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Selectable}})   // (content: its counts)
 			if ui.style({font_size = em * 0.88}) {
 				text := ui.text_edit_string(&app.edit.area)
 				chars, lines := utf8.rune_count_in_string(text), ui.text_edit_line_count(&app.edit.area)
 				// (the English says "1 characters", "1 lines": its two forms are one; a language with its own forms has them)
-				c_str := fmt.printf_alloc(context.temp_allocator, i18n.tr(chars, "%d characters", "%d characters"), fmt.value(chars))
-				l_str := fmt.printf_alloc(context.temp_allocator, i18n.tr(lines, "%d lines", "%d lines"), fmt.value(lines))
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s · %s%s###editmeta",
-					fmt.value(c_str),
-					fmt.value(l_str),
-					fmt.value(e.kind == .Html ? i18n.tr(" · saved as text") : "")))
+				c_str := fmt.temp(i18n.tr(chars, "{} characters", "{} characters"), chars)
+				l_str := fmt.temp(i18n.tr(lines, "{} lines", "{} lines"), lines)
+				ui.label(fmt.temp("{} · {}{}###editmeta",
+					c_str,
+					l_str,
+					e.kind == .Html ? i18n.tr(" · saved as text") : ""))
 			}
 		}
 		if icon_action(app, "editcopy", lucide.COPY, ui.key_tip(i18n.tr("Copy"), {.Return, {.Ctrl}}), em) { edit_copy(app); return }

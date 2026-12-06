@@ -46,10 +46,10 @@ sqlite_libs :: proc() -> []string {
 
 @(private = "file")
 lucide_subset_abs :: proc() -> string {
-	if !os.path_exists(toolbox.LUCIDE_SUBSET_FILE) { return "" }
-	abs, err := os.get_absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator)
+	if !os.exists(toolbox.LUCIDE_SUBSET_FILE) { return "" }
+	abs, err := os.absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator)
 	if err != .None { return "" }
-	slashed, _ := strings.replace_all(context.temp_allocator, abs, "\\", "/")
+	slashed, _ := strings.replace_all(abs, "\\", "/", context.temp_allocator)
 	return slashed
 }
 
@@ -57,7 +57,7 @@ lucide_subset_abs :: proc() -> string {
 papier_prepare :: proc(p: toolbox.Project, release: bool = false) -> bool {
 	if !toolbox.build_native(p, release) { return false }
 	if !build_sqlite(p) { return false }
-	_ = os.make_directory_all_err(toolbox.BUILD_DIR)
+	_ = os.make_directory_all(toolbox.BUILD_DIR)
 	return true
 }
 
@@ -65,7 +65,7 @@ papier_build_commands :: proc() -> [3]toolbox.Command {
 	return {
 		{
 			name = "build",
-			usage = fmt.printf_alloc(context.allocator, "[release|debug]: what papier needs built first, then %s (release: optimised, what ships; debug: fastest build)", fmt.value(PROGRAM)),
+			usage = fmt.to_string("[release|debug]: what papier needs built first, then {} (release: optimised, what ships; debug: fastest build)", PROGRAM),
 			run = build_cmd, checked = true, positionals = -1,
 		},
 		{
@@ -85,7 +85,7 @@ papier_build_commands :: proc() -> [3]toolbox.Command {
 build_cmd :: proc(args: []string) -> cli.Exit {
 	word := len(args) > 0 ? args[0] : ""
 	if word != "" && word != "release" && word != "debug" {
-		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "build: %q is not release or debug\n", fmt.value(word)))
+		fmt.eprintln("build: {:q} is not release or debug", word)
 		return .Usage
 	}
 	return toolbox.ended(papier_build(release = word == "release", debug = word == "debug"))
@@ -105,8 +105,8 @@ check_cmd :: proc(_: []string) -> cli.Exit {
 windows_res_compile :: proc(p: toolbox.Project) -> string {
 	#if target.OS == .Windows {
 		rc := toolbox.windows_resource_path(p)
-		if !os.path_exists(rc) { return "" }
-		res := fmt.printf_alloc(context.temp_allocator, "%s/%s.res", fmt.value(toolbox.WINDOWS_RESOURCE_DIR), fmt.value(p.name))
+		if !os.exists(rc) { return "" }
+		res := fmt.temp("{}/{}.res", toolbox.WINDOWS_RESOURCE_DIR, p.name)
 		if toolbox.run({"rc", "/nologo", "/fo", res, rc}, {echo = true}) { return res }
 		if toolbox.run({"llvm-rc", "/fo", res, rc}, {echo = true}) { return res }
 	}
@@ -120,14 +120,14 @@ papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 	if !papier_prepare(p, mode == .Release) { return false }
 	lucide := lucide_subset_abs()
 	if .Lucide_Subset in p.features && lucide == "" {
-		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "build: the Lucide subset (%s) is not there\n", fmt.value(toolbox.LUCIDE_SUBSET_FILE)))
+		fmt.eprintln("build: the Lucide subset ({}) is not there", toolbox.LUCIDE_SUBSET_FILE)
 		return false
 	}
 	defs := toolbox.project_defines(p, target.OS, linked = true, lucide = lucide)
 	if mode == .Release {
 		for d in defs {
 			if strings.contains(d, "GT_ELEVATED_UNRESTRICTED") {
-				_ = os.write_standard_error("build: a release never carries GT_ELEVATED_UNRESTRICTED\n")
+				fmt.eprintln("build: a release never carries GT_ELEVATED_UNRESTRICTED")
 				return false
 			}
 		}
@@ -147,23 +147,23 @@ papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 		extra_libs       = sqlite_libs(),
 	}
 	if !toolbox.formula_build_exe(opts, {echo = true}) { return false }
-	mode_file := fmt.printf_alloc(context.temp_allocator, "%s%s", fmt.value(PROGRAM), fmt.value(toolbox.MODE_SUFFIX))
+	mode_file := fmt.temp("{}{}", PROGRAM, toolbox.MODE_SUFFIX)
 	if !toolbox.write_if_changed(mode_file, toolbox.build_mode_name(mode)) {
-		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "build: %s cannot be written\n", fmt.value(mode_file)))
+		fmt.eprintln("build: {} cannot be written", mode_file)
 		return false
 	}
-	_ = os.write_standard_output(fmt.printf_alloc(context.allocator, "built %s, %s\n", fmt.value(PROGRAM), fmt.value(toolbox.build_mode_name(mode))))
+	fmt.println("built {}, {}", PROGRAM, toolbox.build_mode_name(mode))
 	return true
 }
 
 @(private = "file")
 test_env :: proc() -> []string {
 	#if target.OS != .Linux { return nil }
-	given, _ := os.lookup_env(context.temp_allocator, "VK_DRIVER_FILES")
+	given, _ := os.lookup_env("VK_DRIVER_FILES", context.temp_allocator)
 	if strings.contains(given, "lvp_icd") { return nil }
 	lvp, found := base.software_vulkan_driver()
 	if !found { return nil }
-	return toolbox.env_with({"VK_ICD_FILENAMES"}, strings.concatenate(context.temp_allocator, []string{"VK_DRIVER_FILES=", lvp}) or_else "")
+	return toolbox.env_with({"VK_ICD_FILENAMES"}, strings.concatenate([]string{"VK_DRIVER_FILES=", lvp}, context.temp_allocator) or_else "")
 }
 
 papier_test :: proc() -> bool {
@@ -176,16 +176,16 @@ papier_test :: proc() -> bool {
 
 	// 1. src
 	{
-		exe := fmt.printf_alloc(context.temp_allocator, "%s/test_src%s", fmt.value(toolbox.BUILD_DIR), fmt.value(toolbox.EXE_SUFFIX))
-		defs := collections.array_alloc_make(context.temp_allocator, string, 12)
-		collections.array_alloc_append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
-		collections.array_alloc_append(&defs, "TOOLKIT_BLOCKING_CHECK=true")
+		exe := fmt.temp("{}/test_src{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
+		defs := collections.array_make(string, 12, context.temp_allocator)
+		collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
+		collections.append(&defs, "TOOLKIT_BLOCKING_CHECK=true")
 		opts := toolbox.Formula_Build_Options{
 			pkg             = "src",
 			out             = exe,
 			root            = gt,
 			collections     = cols,
-			defines         = collections.array_alloc_slice(&defs),
+			defines         = collections.to_slice(&defs),
 			test            = true,
 			link_native     = true,
 			link_fontconfig = target.OS == .Linux,
@@ -196,17 +196,17 @@ papier_test :: proc() -> bool {
 	}
 	// 2. src/history
 	{
-		exe := fmt.printf_alloc(context.temp_allocator, "%s/test_src_history%s", fmt.value(toolbox.BUILD_DIR), fmt.value(toolbox.EXE_SUFFIX))
-		defs := collections.array_alloc_make(context.temp_allocator, string, 4)
+		exe := fmt.temp("{}/test_src_history{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
+		defs := collections.array_make(string, 4, context.temp_allocator)
 		#if target.OS == .Linux {
-			collections.array_alloc_append(&defs, "THREADS_PTHREAD=true")
+			collections.append(&defs, "THREADS_PTHREAD=true")
 		}
 		opts := toolbox.Formula_Build_Options{
 			pkg         = "src/history",
 			out         = exe,
 			root        = gt,
 			collections = cols,
-			defines     = collections.array_alloc_slice(&defs),
+			defines     = collections.to_slice(&defs),
 			test        = true,
 			extra_libs  = sqlite_libs(),
 		}
@@ -218,24 +218,24 @@ papier_test :: proc() -> bool {
 
 @(private = "file")
 catalogues_check :: proc(c: toolbox.I18n_Catalogues) -> bool {
-	entries, err := os.read_directory_entries_err(context.temp_allocator, c.folder)
+	entries, err := os.read_directory(c.folder, context.temp_allocator)
 	if err != .None {
-		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "check: %s cannot be read\n", fmt.value(c.folder)))
+		fmt.eprintln("check: {} cannot be read", c.folder)
 		return false
 	}
-	files := collections.array_alloc_make(context.temp_allocator, string, 0)
+	files := collections.array_make(string, 0, context.temp_allocator)
 	for e in entries {
-		if e.type != .Directory && strings.has_suffix(e.name, ".txt") { collections.array_alloc_append(&files, e.name) }
+		if !e.is_dir && strings.has_suffix(e.name, ".txt") { collections.append(&files, e.name) }
 	}
 	if files.count == 0 {
-		_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "check: no catalogue in %s\n", fmt.value(c.folder)))
+		fmt.eprintln("check: no catalogue in {}", c.folder)
 		return false
 	}
-	slice.sort(collections.array_alloc_slice(&files))
-	for name in collections.array_alloc_slice(&files) {
-		path := fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(c.folder), fmt.value(name))
+	slice.sort(collections.to_slice(&files))
+	for name in collections.to_slice(&files) {
+		path := fmt.temp("{}/{}", c.folder, name)
 		if why := toolbox.i18n_catalogue(c.dirs, path, strings.trim_suffix(name, ".txt"), check = true); why != "" {
-			_ = os.write_standard_error(fmt.printf_alloc(context.allocator, "%s\n", fmt.value(why)))
+			fmt.eprintln("{}", why)
 			return false
 		}
 	}
@@ -252,7 +252,7 @@ papier_check :: proc() -> bool {
 		if cl.run({"check"}) != .Done { return false }
 	}
 	// 2. Scopes (against Trame's src)
-	gt_src := fmt.printf_alloc(context.temp_allocator, "%s/src", fmt.value(toolbox.toolkit_dir(p)))
+	gt_src := fmt.temp("{}/src", toolbox.toolkit_dir(p))
 	if !toolbox.check_scopes("src", gt_src) { return false }
 	// 3. Translations
 	if !catalogues_check(I18N) { return false }

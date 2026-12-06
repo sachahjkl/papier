@@ -185,12 +185,12 @@ Reader_Pin :: struct { id: u64, pinned: bool }
 reader_start :: proc(r: ^Reader, window: ^platform.Window, dir: string) {
 	heap := os.heap_allocator()
 	r.window = window
-	r.dir = strings.clone_or_empty(heap, dir)
-	r.forgets = collections.array_alloc_make(heap, Reader_Forget, 0)
-	r.pins = collections.array_alloc_make(heap, Reader_Pin, 0)
-	r.jobs = collections.array_alloc_make(heap, Job, 0)
-	r.done = collections.array_alloc_make(heap, Job_Done, 0)
-	r.lowered = collections.array_alloc_make(heap, string, 0)
+	r.dir = strings.clone(dir, heap) or_else ""
+	r.forgets = collections.array_make(Reader_Forget, 0, heap)
+	r.pins = collections.array_make(Reader_Pin, 0, heap)
+	r.jobs = collections.array_make(Job, 0, heap)
+	r.done = collections.array_make(Job_Done, 0, heap)
+	r.lowered = collections.array_make(string, 0, heap)
 	r.job = {work = reader_work, data = r}
 	tasks.start(&r.pool, {threads = 1})
 	r.up = true
@@ -204,34 +204,34 @@ reader_poke :: proc(r: ^Reader) { tasks.job_ask(&r.pool, &r.job) }
 // Stops the reader once the jobs asked are done (a state written at quit lands), and frees what nobody took.
 reader_stop :: proc(r: ^Reader) {
 	if !r.up { return }
-	sync.mutex_lock(&r.mutex)
+	sync.lock(&r.mutex)
 	r.stop = true
-	sync.mutex_unlock(&r.mutex)
+	sync.unlock(&r.mutex)
 	// (after the job's run that waits, if one does: the last run does the jobs still asked, then closes the store, on the
 	// pool's thread; a run of the job asked during a stop would not run)
 	tasks.add(&r.pool, reader_last, r)
 	tasks.stop(&r.pool)
 	r.up = false
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, r.dir)
-	if r.query_asked { memory.allocator_free_string(heap, r.query.text) }
-	collections.array_alloc_destroy(&r.forgets)
-	collections.array_alloc_destroy(&r.pins)
-	for &j in collections.array_alloc_slice(&r.jobs) { job_free(&j) }
-	collections.array_alloc_destroy(&r.jobs)
-	memory.allocator_free_string(heap, r.failure)
+	memory.free(r.dir, heap)
+	if r.query_asked { memory.free(r.query.text, heap) }
+	collections.destroy(&r.forgets)
+	collections.destroy(&r.pins)
+	for &j in collections.to_slice(&r.jobs) { job_free(&j) }
+	collections.destroy(&r.jobs)
+	memory.free(r.failure, heap)
 	if r.has_list { history_list_free(&r.list) }
 	if r.has_view { history_view_free(&r.view) }
 	if r.has_loaded { loaded_free(&r.loaded) }
-	for &d in collections.array_alloc_slice(&r.done) { job_done_free(&d) }
-	collections.array_alloc_destroy(&r.done)
+	for &d in collections.to_slice(&r.done) { job_done_free(&d) }
+	collections.destroy(&r.done)
 	r^ = {}
 }
 
 // Read the list again: the watcher's version moved to `version`.
 reader_reload :: proc(r: ^Reader, version: u64) {
-	sync.mutex_lock(&r.mutex)
-	defer sync.mutex_unlock(&r.mutex)
+	sync.lock(&r.mutex)
+	defer sync.unlock(&r.mutex)
 	r.reload_asked, r.reload_version = true, version
 	reader_poke(r)
 }
@@ -239,37 +239,37 @@ reader_reload :: proc(r: ^Reader, version: u64) {
 // The view of `query` and `filter` on the reader's list, in place of any query not yet computed.
 reader_query :: proc(r: ^Reader, seq: u64, query: string, filter: Filter, reset: bool) {
 	heap := os.heap_allocator()
-	sync.mutex_lock(&r.mutex)
-	defer sync.mutex_unlock(&r.mutex)
+	sync.lock(&r.mutex)
+	defer sync.unlock(&r.mutex)
 	// (a reset asked and not yet computed stays asked: the newer query is still a new look)
 	keep_reset := r.query_asked && r.query.reset
-	if r.query_asked { memory.allocator_free_string(heap, r.query.text) }
-	r.query = {seq, strings.clone_or_empty(heap, query), filter, reset || keep_reset}
+	if r.query_asked { memory.free(r.query.text, heap) }
+	r.query = {seq, strings.clone(query, heap) or_else "", filter, reset || keep_reset}
 	r.query_asked = true
 	reader_poke(r)
 }
 
 // The entry `id` is out of the list (the user removed it; the watcher deletes it): the view comes again as `seq`.
 reader_forget :: proc(r: ^Reader, id: u64, seq: u64) {
-	sync.mutex_lock(&r.mutex)
-	defer sync.mutex_unlock(&r.mutex)
-	collections.array_alloc_append(&r.forgets, Reader_Forget{id, seq})
+	sync.lock(&r.mutex)
+	defer sync.unlock(&r.mutex)
+	collections.append(&r.forgets, Reader_Forget{id, seq})
 	reader_poke(r)
 }
 
 // The entry `id` is pinned or unpinned in the reader's list too (a Pinned filter sees it before the watcher's reload).
 reader_pin :: proc(r: ^Reader, id: u64, pinned: bool) {
-	sync.mutex_lock(&r.mutex)
-	defer sync.mutex_unlock(&r.mutex)
-	collections.array_alloc_append(&r.pins, Reader_Pin{id, pinned})
+	sync.lock(&r.mutex)
+	defer sync.unlock(&r.mutex)
+	collections.append(&r.pins, Reader_Pin{id, pinned})
 	reader_poke(r)
 }
 
 // The content of entry `id` as it is with `key`, in place of any load not yet started. It is the selected entry: the
 // views keep its row.
 reader_load :: proc(r: ^Reader, id: u64, key: u64) {
-	sync.mutex_lock(&r.mutex)
-	defer sync.mutex_unlock(&r.mutex)
+	sync.lock(&r.mutex)
+	defer sync.unlock(&r.mutex)
 	r.load, r.load_asked, r.selected = {id, key}, true, id
 	reader_poke(r)
 }
@@ -278,21 +278,21 @@ reader_load :: proc(r: ^Reader, id: u64, key: u64) {
 reader_job :: proc(r: ^Reader, j: Job) {
 	heap := os.heap_allocator()
 	own := Job{kind = j.kind, id = j.id}
-	if j.ids != nil { own.ids = memory.allocator_make_slice(heap, u64, len(j.ids)); copy(own.ids, j.ids) }
-	own.path = strings.clone_or_empty(heap, j.path)
-	own.handler = strings.clone_or_empty(heap, j.handler)
-	own.text = strings.clone_or_empty(heap, j.text)
-	if j.data != nil { own.data = memory.allocator_make_slice(heap, u8, len(j.data)); copy(own.data, j.data) }
-	sync.mutex_lock(&r.mutex)
-	defer sync.mutex_unlock(&r.mutex)
-	collections.array_alloc_append(&r.jobs, own)
+	if j.ids != nil { own.ids, _ = memory.make_slice(u64, len(j.ids), heap); copy(own.ids, j.ids) }
+	own.path = strings.clone(j.path, heap) or_else ""
+	own.handler = strings.clone(j.handler, heap) or_else ""
+	own.text = strings.clone(j.text, heap) or_else ""
+	if j.data != nil { own.data, _ = memory.make_slice(u8, len(j.data), heap); copy(own.data, j.data) }
+	sync.lock(&r.mutex)
+	defer sync.unlock(&r.mutex)
+	collections.append(&r.jobs, own)
 	reader_poke(r)
 }
 
 // What the mailbox holds, emptied. Never waits.
 reader_take :: proc(r: ^Reader) -> (out: Reader_Results) {
-	sync.mutex_lock(&r.mutex)
-	defer sync.mutex_unlock(&r.mutex)
+	sync.lock(&r.mutex)
+	defer sync.unlock(&r.mutex)
 	out.failure, out.failed = r.failure, r.failed
 	r.failure, r.failed = "", false
 	out.list, out.has_list = r.list, r.has_list
@@ -302,16 +302,16 @@ reader_take :: proc(r: ^Reader) -> (out: Reader_Results) {
 	out.loaded, out.has_loaded = r.loaded, r.has_loaded
 	r.loaded, r.has_loaded = {}, false
 	if r.done.count > 0 {
-		out.done = memory.allocator_make_slice(context.temp_allocator, Job_Done, r.done.count)
-		copy(out.done, collections.array_alloc_slice(&r.done))
-		collections.array_alloc_clear(&r.done)
+		out.done, _ = memory.make_slice(Job_Done, r.done.count, context.temp_allocator)
+		copy(out.done, collections.to_slice(&r.done))
+		collections.clear(&r.done)
 	}
 	return
 }
 
 // What the caller did not keep of a take.
 reader_results_free :: proc(res: ^Reader_Results) {
-	memory.allocator_free_string(os.heap_allocator(), res.failure)
+	memory.free(res.failure, os.heap_allocator())
 	if res.has_list { history_list_free(&res.list) }
 	if res.has_view { history_view_free(&res.view) }
 	if res.has_loaded { loaded_free(&res.loaded) }
@@ -321,24 +321,24 @@ reader_results_free :: proc(res: ^Reader_Results) {
 
 history_list_free :: proc(l: ^History_List) {
 	heap := os.heap_allocator()
-	for &e in collections.array_alloc_slice(&l.entries) { history.entry_free(&e, heap) }
-	collections.array_alloc_destroy(&l.entries)
-	collections.map_alloc_destroy(&l.at)
-	memory.allocator_free_string(heap, l.dir)
+	for &e in collections.to_slice(&l.entries) { history.entry_free(&e, heap) }
+	collections.destroy(&l.entries)
+	collections.destroy(&l.at)
+	memory.free(l.dir, heap)
 	l^ = {}
 }
 
 history_view_free :: proc(v: ^History_View) {
-	collections.array_alloc_destroy(&v.shown)
-	collections.array_alloc_destroy(&v.ids)
+	collections.destroy(&v.shown)
+	collections.destroy(&v.ids)
 	v^ = {}
 }
 
 loaded_free :: proc(l: ^Loaded_Entry) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, l.view_text)
-	memory.allocator_free_string(heap, l.text)
-	memory.allocator_free_string(heap, l.qr)
+	memory.free(l.view_text, heap)
+	memory.free(l.text, heap)
+	memory.free(l.qr, heap)
 	if l.diagrams != nil {
 		ctx := context
 		ctx.allocator = heap   // (made on the reader's heap)
@@ -346,15 +346,15 @@ loaded_free :: proc(l: ^Loaded_Entry) {
 	}
 	if l.markdown != nil {
 		markdown.doc_destroy(l.markdown)   // (its memory is its `alloc`: the heap)
-		memory.allocator_free_ptr(heap, l.markdown)
+		memory.free(l.markdown, heap)
 	}
-	memory.allocator_free_string(heap, l.source)   // (after the doc: it read this text)
+	memory.free(l.source, heap)   // (after the doc: it read this text)
 	if l.diff != nil {
 		ctx := context
 		ctx.allocator = heap   // (diff.Doc frees with the context's allocator; it was made on the reader's heap)
 		push_context ctx {
 			diff.doc_destroy(l.diff)
-			memory.allocator_free_ptr(heap, l.diff)
+			memory.free(l.diff, heap)
 		}
 	}
 	l^ = {}
@@ -362,8 +362,8 @@ loaded_free :: proc(l: ^Loaded_Entry) {
 
 job_done_free :: proc(d: ^Job_Done) {
 	heap := os.heap_allocator()
-	memory.allocator_free_string(heap, d.message)
-	memory.allocator_free_string(heap, d.text)
+	memory.free(d.message, heap)
+	memory.free(d.text, heap)
 	drag_data_free(&d.drag)
 	if d.handlers != nil { desktop.handlers_destroy(d.handlers, heap) }
 	if d.ok && d.kind == .Read_Prefs { config.prefs_destroy(&d.prefs) }
@@ -380,11 +380,11 @@ drag_data_free :: proc(d: ^platform.Drag_Data) {
 @(private = "file")
 job_free :: proc(j: ^Job) {
 	heap := os.heap_allocator()
-	memory.allocator_free_slice(heap, j.ids)
-	memory.allocator_free_string(heap, j.path)
-	memory.allocator_free_string(heap, j.handler)
-	memory.allocator_free_string(heap, j.text)
-	memory.allocator_free_slice(heap, j.data)
+	memory.free(j.ids, heap)
+	memory.free(j.path, heap)
+	memory.free(j.handler, heap)
+	memory.free(j.text, heap)
+	memory.free(j.data, heap)
 	j^ = {}
 }
 
@@ -412,9 +412,9 @@ reader_last :: proc(data: rawptr) {
 	ctx := context
 	ctx.allocator = os.heap_allocator()
 	context = ctx
-	for s in collections.array_alloc_slice(&r.lowered) { memory.allocator_free_string(context.allocator, s) }
-	collections.array_alloc_destroy(&r.lowered)
-	memory.allocator_free_string(context.allocator, r.current.text)
+	for s in collections.to_slice(&r.lowered) { memory.free(s, context.allocator) }
+	collections.destroy(&r.lowered)
+	memory.free(r.current.text, context.allocator)
 	if r.opened { history.close(&r.store) }
 }
 
@@ -427,14 +427,14 @@ reader_open :: proc(r: ^Reader) {
 	if ok {
 		reader_lower(r)
 		r.serial = 1
-		sync.mutex_lock(&r.mutex)
+		sync.lock(&r.mutex)
 		selected := r.selected
-		sync.mutex_unlock(&r.mutex)
+		sync.unlock(&r.mutex)
 		reader_publish(r, true, selected)
 	} else {
-		sync.mutex_lock(&r.mutex)
-		r.failure, r.failed = strings.clone_or_empty(context.allocator, why), true
-		sync.mutex_unlock(&r.mutex)
+		sync.lock(&r.mutex)
+		r.failure, r.failed = strings.clone(why, context.allocator) or_else "", true
+		sync.unlock(&r.mutex)
 	}
 	if r.window != nil { platform.wake(r.window) }
 }
@@ -443,16 +443,16 @@ reader_open :: proc(r: ^Reader) {
 // program's start). False when nothing was asked.
 @(private = "file")
 reader_turn :: proc(r: ^Reader) -> bool {
-	sync.mutex_lock(&r.mutex)
+	sync.lock(&r.mutex)
 	// (stopping: the jobs still asked are done first; the views and loads nobody will read are not)
-	if !reader_has_work(r) || (r.stop && r.jobs.count == 0) { sync.mutex_unlock(&r.mutex); return false }
+	if !reader_has_work(r) || (r.stop && r.jobs.count == 0) { sync.unlock(&r.mutex); return false }
 	stopping := r.stop
-	forgets := memory.allocator_make_slice(context.temp_allocator, Reader_Forget, r.forgets.count)
-	copy(forgets, collections.array_alloc_slice(&r.forgets))
-	collections.array_alloc_clear(&r.forgets)
-	pins := memory.allocator_make_slice(context.temp_allocator, Reader_Pin, r.pins.count)
-	copy(pins, collections.array_alloc_slice(&r.pins))
-	collections.array_alloc_clear(&r.pins)
+	forgets, _ := memory.make_slice(Reader_Forget, r.forgets.count, context.temp_allocator)
+	copy(forgets, collections.to_slice(&r.forgets))
+	collections.clear(&r.forgets)
+	pins, _ := memory.make_slice(Reader_Pin, r.pins.count, context.temp_allocator)
+	copy(pins, collections.to_slice(&r.pins))
+	collections.clear(&r.pins)
 	reload, version := r.reload_asked, r.reload_version
 	r.reload_asked = false
 	query, has_query := r.query, r.query_asked
@@ -465,9 +465,9 @@ reader_turn :: proc(r: ^Reader) -> bool {
 	has_job := r.jobs.count > 0
 	if has_job {
 		job = r.jobs.data[0]
-		collections.array_alloc_ordered_remove(&r.jobs, 0)
+		collections.ordered_remove(&r.jobs, 0)
 	}
-	sync.mutex_unlock(&r.mutex)
+	sync.unlock(&r.mutex)
 
 	woke := false
 	if r.opened && !stopping {
@@ -475,8 +475,8 @@ reader_turn :: proc(r: ^Reader) -> bool {
 		for f in forgets {
 			if at := history.find(&r.store, f.id); at >= 0 {
 				history.forget(&r.store, f.id)
-				memory.allocator_free_string(context.allocator, r.lowered.data[at])
-				collections.array_alloc_ordered_remove(&r.lowered, at)
+				memory.free(r.lowered.data[at], context.allocator)
+				collections.ordered_remove(&r.lowered, at)
 				list_changed = true
 			}
 			r.current.seq = max(r.current.seq, f.seq)
@@ -493,7 +493,7 @@ reader_turn :: proc(r: ^Reader) -> bool {
 			list_changed = true
 		}
 		if has_query {
-			memory.allocator_free_string(context.allocator, r.current.text)
+			memory.free(r.current.text, context.allocator)
 			r.current.text, r.current.filter = query.text, query.filter
 			r.current.seq = max(r.current.seq, query.seq)
 			r.current.reset = r.current.reset || query.reset
@@ -506,25 +506,25 @@ reader_turn :: proc(r: ^Reader) -> bool {
 		}
 		if has_load {
 			l := reader_load_entry(r, load[0], load[1])
-			sync.mutex_lock(&r.mutex)
+			sync.lock(&r.mutex)
 			if r.has_loaded { loaded_free(&r.loaded) }
 			r.loaded, r.has_loaded = l, true
-			sync.mutex_unlock(&r.mutex)
+			sync.unlock(&r.mutex)
 			woke = true
 		}
 	} else if has_query {
-		memory.allocator_free_string(context.allocator, query.text)
+		memory.free(query.text, context.allocator)
 	}
 	if has_job {
 		d := reader_run_job(r, &job)
 		job_free(&job)
-		sync.mutex_lock(&r.mutex)
-		collections.array_alloc_append(&r.done, d)
-		sync.mutex_unlock(&r.mutex)
+		sync.lock(&r.mutex)
+		collections.append(&r.done, d)
+		sync.unlock(&r.mutex)
 		woke = true
 	}
 	if woke && r.window != nil { platform.wake(r.window) }
-	memory.allocator_free_all(context.temp_allocator)
+	memory.free_all(context.temp_allocator)
 	return true
 }
 
@@ -536,9 +536,9 @@ reader_has_work :: proc(r: ^Reader) -> bool {
 // Each preview in lower case, for the list read again.
 @(private = "file")
 reader_lower :: proc(r: ^Reader) {
-	for s in collections.array_alloc_slice(&r.lowered) { memory.allocator_free_string(context.allocator, s) }
-	collections.array_alloc_clear(&r.lowered)
-	for e in collections.array_alloc_slice(&r.store.entries) { collections.array_alloc_append(&r.lowered, strings.to_lower_alloc(context.allocator, e.preview)) }
+	for s in collections.to_slice(&r.lowered) { memory.free(s, context.allocator) }
+	collections.clear(&r.lowered)
+	for e in collections.to_slice(&r.store.entries) { collections.append(&r.lowered, strings.to_lower(e.preview, context.allocator) or_else "") }
 }
 
 // The view of the current query in the mailbox, and with `with_list` a copy of the list it was computed on: both in one
@@ -549,20 +549,20 @@ reader_publish :: proc(r: ^Reader, with_list: bool, selected: u64) {
 	heap := os.heap_allocator()
 	l: History_List
 	if with_list {
-		l = History_List{version = r.version, serial = r.serial, dir = strings.clone_or_empty(heap, r.store.dir)}
-		l.entries = collections.array_alloc_make(heap, history.Entry, r.store.entries.count)
-		l.at = collections.map_alloc_make(heap, u64, int, r.store.entries.count)
-		for e, i in collections.array_alloc_slice(&r.store.entries) {
-			collections.array_alloc_append(&l.entries, history.entry_clone(e, heap))
-			collections.map_alloc_set(&l.at, e.id, i)
+		l = History_List{version = r.version, serial = r.serial, dir = strings.clone(r.store.dir, heap) or_else ""}
+		l.entries = collections.array_make(history.Entry, r.store.entries.count, heap)
+		l.at = collections.map_make(u64, int, r.store.entries.count, heap)
+		for e, i in collections.to_slice(&r.store.entries) {
+			collections.append(&l.entries, history.entry_clone(e, heap))
+			collections.set(&l.at, e.id, i)
 			if e.pinned { l.pinned += 1 }
 		}
 	}
 	v := reader_view(r, selected)
 	r.current.reset = false
 
-	sync.mutex_lock(&r.mutex)
-	defer sync.mutex_unlock(&r.mutex)
+	sync.lock(&r.mutex)
+	defer sync.unlock(&r.mutex)
 	if with_list {
 		if r.has_list { history_list_free(&r.list) }
 		r.list, r.has_list = l, true
@@ -581,17 +581,18 @@ reader_view :: proc(r: ^Reader, keep: u64) -> History_View {
 	heap := os.heap_allocator()
 	q := r.current
 	v := History_View{seq = q.seq, serial = r.serial, reset = q.reset, keep_id = keep, keep_row = -1}
-	v.shown = collections.array_alloc_make(heap, int, 0)
-	v.ids = collections.array_alloc_make(heap, u64, 0)
-	words := strings.fields_alloc(context.temp_allocator, strings.to_lower_alloc(context.temp_allocator, q.text))
+	v.shown = collections.array_make(int, 0, heap)
+	v.ids = collections.array_make(u64, 0, heap)
+	lowered_q, _ := strings.to_lower(q.text, context.temp_allocator)
+	words, _ := strings.fields(lowered_q, context.temp_allocator)
 	found, indexed := history.search(&r.store, words)
-	outer: for e, i in collections.array_alloc_slice(&r.store.entries) {
+	outer: for e, i in collections.to_slice(&r.store.entries) {
 		if !filter_keeps(q.filter, e) { continue }
-		if indexed && !collections.map_alloc_has(&found, e.id) { continue }
+		if indexed && !collections.has(&found, e.id) { continue }
 		for w in words { if len(w) < history.SEARCH_WORD_MIN && !strings.contains(r.lowered.data[i], w) { continue outer } }
 		if e.id == keep { v.keep_row = v.ids.count }
-		collections.array_alloc_append(&v.shown, i)
-		collections.array_alloc_append(&v.ids, e.id)
+		collections.append(&v.shown, i)
+		collections.append(&v.ids, e.id)
 	}
 	return v
 }
@@ -625,8 +626,8 @@ reader_load_entry :: proc(r: ^Reader, id, key: u64) -> (out: Loaded_Entry) {
 	switch e.kind {
 	case .Image:
 	case .Files:
-		out.view_text = strings.clone_or_empty(context.allocator, ui.text_shown(e.preview))
-		out.text = strings.clone_or_empty(context.allocator, e.preview)
+		out.view_text = strings.clone(ui.text_shown(e.preview), context.allocator) or_else ""
+		out.text = strings.clone(e.preview, context.allocator) or_else ""
 	case .Text, .Html, .Other:
 		main := 0
 		for rep, i in e.reps { if rep.hash == e.key { main = i } }
@@ -636,12 +637,12 @@ reader_load_entry :: proc(r: ^Reader, id, key: u64) -> (out: Loaded_Entry) {
 		text := string(data[:min(len(data), VIEW_TEXT_MAX_BYTES)])
 		for len(text) > 0 && !utf8.is_valid(text) { text = text[:len(text) - 1] }   // (cut inside a character)
 		// (as the window shows it: a "##" would end a box's shown text, so it is escaped here, once)
-		out.view_text = strings.clone_or_empty(context.allocator, ui.text_shown(text))
+		out.view_text = strings.clone(ui.text_shown(text), context.allocator) or_else ""
 		// (what the text is, guessed on it as it is: rich text stays plain, its markup is gone)
 		if e.kind == .Text { preview_form(&out, text) }
-		if e.kind != .Other { out.text = strings.clone_or_empty(context.allocator, entry_whole_text(r, e)) }
+		if e.kind != .Other { out.text = strings.clone(entry_whole_text(r, e), context.allocator) or_else "" }
 	}
-	out.qr = strings.clone_or_empty(context.allocator, qr_content(e.kind, out.text))
+	out.qr = strings.clone(qr_content(e.kind, out.text), context.allocator) or_else ""
 	return
 }
 
@@ -656,14 +657,14 @@ preview_form :: proc(out: ^Loaded_Entry, text: string) {
 	switch name {
 	case "markdown":
 		out.form = .Markdown
-		out.source = strings.clone_or_empty(context.allocator, text)
-		out.markdown = memory.allocator_new(context.allocator, markdown.Doc)
+		out.source = strings.clone(text, context.allocator) or_else ""
+		out.markdown, _ = memory.new(markdown.Doc, context.allocator)
 		out.markdown.alloc = context.allocator   // (the reader's heap: the window frees it, and fills its caches, there too)
 		markdown.read(out.markdown, out.source)
 		out.diagrams = diagrams_make(out.markdown)
 	case "diff":
 		out.form = .Diff
-		out.diff = memory.allocator_new(context.allocator, diff.Doc)
+		out.diff, _ = memory.new(diff.Doc, context.allocator)
 		diff.doc_set(out.diff, text)
 		out.code, out.has_code = diff_language(text)
 	case:
@@ -680,7 +681,7 @@ language_name :: proc(l: syntax.Language) -> string { return len(l.names) > 0 ? 
 diff_language :: proc(patch: string) -> (lang: syntax.Language, ok: bool) {
 	old := ""
 	rest := patch
-	for line in strings.split_lines_iterator(&rest) {
+	for line in strings.lines_iterator(&rest) {
 		if strings.has_prefix(line, "@@") { break }   // (the headers are before the first hunk)
 		path: string
 		switch {
@@ -728,7 +729,7 @@ entry_file :: proc(r: ^Reader, e: ^history.Entry) -> (path: string, ok: bool) {
 	if data == nil { return }
 	dir := open_dir()
 	fsx.make_dirs(dir)
-	path = fmt.printf_alloc(context.temp_allocator, "%s/%s", fmt.value(dir), fmt.value(entry_file_name(e)))
+	path = fmt.temp("{}/{}", dir, entry_file_name(e))
 	return path, fsx.write_atomic(path, data)
 }
 
@@ -748,26 +749,26 @@ reader_run_job :: proc(r: ^Reader, j: ^Job) -> (d: Job_Done) {
 		d.ok = true
 	case .Open_Url:
 		d.ok = platform.open_url(j.text)
-		if !d.ok { d.message = strings.clone_or_empty(context.allocator, i18n.tr("No program opens addresses")) }
+		if !d.ok { d.message = strings.clone(i18n.tr("No program opens addresses"), context.allocator) or_else "" }
 	case .Reveal:
 		d.ok = platform.reveal_in_folder(j.path)
-		if !d.ok { d.message = strings.clone_or_empty(context.allocator, i18n.tr("The file manager does not start")) }
+		if !d.ok { d.message = strings.clone(i18n.tr("The file manager does not start"), context.allocator) or_else "" }
 	case .Save_As, .Open, .Open_With, .Drag:
-		if !r.opened { d.message = strings.clone_or_empty(context.allocator, i18n.tr("The history cannot be read")); break }
+		if !r.opened { d.message = strings.clone(i18n.tr("The history cannot be read"), context.allocator) or_else ""; break }
 		e := reader_entry(r, j.id)
-		if e == nil { d.message = strings.clone_or_empty(context.allocator, i18n.tr("The entry is gone")); break }
+		if e == nil { d.message = strings.clone(i18n.tr("The entry is gone"), context.allocator) or_else ""; break }
 		reader_entry_job(r, j, e, &d)
 	case .Join:
 		if !r.opened { break }
-		parts := collections.array_alloc_make(context.temp_allocator, string, 0)
+		parts := collections.array_make(string, 0, context.temp_allocator)
 		for id in j.ids {
 			e := reader_entry(r, id)
 			if e == nil || (e.kind != .Text && e.kind != .Html) { continue }
-			if t := entry_whole_text(r, e); t != "" { collections.array_alloc_append(&parts, t) }
+			if t := entry_whole_text(r, e); t != "" { collections.append(&parts, t) }
 		}
-		d.text = strings.join(context.allocator, collections.array_alloc_slice(&parts), "\n") or_else ""
+		d.text = strings.join(collections.to_slice(&parts), "\n", context.allocator) or_else ""
 		d.ok = d.text != ""
-		d.message = d.ok ? fmt.printf_alloc(context.allocator, i18n.tr(len(j.ids), "Copied %d entry", "Copied %d entries"), fmt.value(len(j.ids))) : strings.clone_or_empty(context.allocator, i18n.tr("Nothing to copy"))
+		d.message = d.ok ? fmt.to_string(i18n.tr(len(j.ids), "Copied {} entry", "Copied {} entries"), len(j.ids)) : (strings.clone(i18n.tr("Nothing to copy"), context.allocator) or_else "")
 	}
 	return
 }
@@ -780,47 +781,47 @@ reader_entry_job :: proc(r: ^Reader, j: ^Job, e: ^history.Entry, d: ^Job_Done) {
 		data: []u8
 		if at := entry_open_rep(e); at >= 0 { data = history.blob_read(&r.store, e.reps[at].hash, context.temp_allocator) }
 		d.ok = data != nil && fsx.write_atomic(j.path, data)
-		d.message = d.ok ? fmt.printf_alloc(context.allocator, i18n.tr("Saved %s"), fmt.value(file_name(j.path))) : fmt.printf_alloc(context.allocator, i18n.tr("%s cannot be written"), fmt.value(file_name(j.path)))
+		d.message = d.ok ? fmt.to_string(i18n.tr("Saved {}"), file_name(j.path)) : fmt.to_string(i18n.tr("{} cannot be written"), file_name(j.path))
 	case .Open:
 		if e.kind == .Text {
 			if url := strings.trim_space(e.preview); is_address(url) {
 				d.ok = platform.open_url(url)
-				if !d.ok { d.message = strings.clone_or_empty(context.allocator, i18n.tr("No program opens addresses")) }
+				if !d.ok { d.message = strings.clone(i18n.tr("No program opens addresses"), context.allocator) or_else "" }
 				return
 			}
 		}
 		path, ok := entry_file(r, e)
-		if !ok { d.message = strings.clone_or_empty(context.allocator, i18n.tr("The entry cannot be written to a file")); return }
+		if !ok { d.message = strings.clone(i18n.tr("The entry cannot be written to a file"), context.allocator) or_else ""; return }
 		d.ok = platform.open_path(path)
-		if !d.ok { d.message = fmt.printf_alloc(context.allocator, i18n.tr("No program opens %s"), fmt.value(file_name(path))) }
+		if !d.ok { d.message = fmt.to_string(i18n.tr("No program opens {}"), file_name(path)) }
 	case .Open_With:
 		path, ok := entry_file(r, e)
-		if !ok { d.message = strings.clone_or_empty(context.allocator, i18n.tr("The entry cannot be written to a file")); return }
+		if !ok { d.message = strings.clone(i18n.tr("The entry cannot be written to a file"), context.allocator) or_else ""; return }
 		d.ok = desktop.open_with(path, j.handler)
-		if !d.ok { d.message = strings.clone_or_empty(context.allocator, i18n.tr("The program does not start")) }
+		if !d.ok { d.message = strings.clone(i18n.tr("The program does not start"), context.allocator) or_else "" }
 	case .Drag:
 		// what the entry is: its text (and its markup for rich text), an image as a file of its own and as its PNG, copied
 		// files as their paths
 		data := &d.drag
-		data.files = collections.array_alloc_make(context.allocator, string, 0)
+		data.files = collections.array_make(string, 0, context.allocator)
 		switch e.kind {
 		case .Text:
-			data.text = strings.clone_or_empty(context.allocator, entry_whole_text(r, e))
+			data.text = strings.clone(entry_whole_text(r, e), context.allocator) or_else ""
 		case .Html:
-			data.text = strings.clone_or_empty(context.allocator, entry_whole_text(r, e))
+			data.text = strings.clone(entry_whole_text(r, e), context.allocator) or_else ""
 			if h := history.rep_find(e^, HTML_MIME); h >= 0 {
-				data.html = strings.clone_or_empty(context.allocator, string(history.blob_read(&r.store, e.reps[h].hash, context.temp_allocator)))
+				data.html = strings.clone(string(history.blob_read(&r.store, e.reps[h].hash, context.temp_allocator)), context.allocator) or_else ""
 			}
 		case .Image:
-			if path, ok := entry_file(r, e); ok { collections.array_alloc_append(&data.files, strings.clone_or_empty(context.allocator, path)) }
+			if path, ok := entry_file(r, e); ok { collections.append(&data.files, strings.clone(path, context.allocator) or_else "") }
 			if p := history.rep_find(e^, "image/png"); p >= 0 { data.image = history.blob_read(&r.store, e.reps[p].hash) }
 		case .Files:
 			rest := e.preview
-			for line in strings.split_lines_iterator(&rest) {
-				if line != "" { collections.array_alloc_append(&data.files, strings.clone_or_empty(context.allocator, line)) }
+			for line in strings.lines_iterator(&rest) {
+				if line != "" { collections.append(&data.files, strings.clone(line, context.allocator) or_else "") }
 			}
 		case .Other:
-			if path, ok := entry_file(r, e); ok { collections.array_alloc_append(&data.files, strings.clone_or_empty(context.allocator, path)) }
+			if path, ok := entry_file(r, e); ok { collections.append(&data.files, strings.clone(path, context.allocator) or_else "") }
 		}
 		d.ok = !platform.drag_data_empty(data^)
 	}

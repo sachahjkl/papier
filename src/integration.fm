@@ -39,5 +39,5 @@ papier_parts :: proc(o: ^desktop.Integration_Options) {
 	o.add_to_path = true
 	o.autostart = true
 	o.autostart_arguments = "--hidden"
-	desktop.roots_from_env(o, proc(name: string) -> string { return os.get_env(context.temp_allocator, name) })
+	desktop.roots_from_env(o, proc(name: string) -> string { return os.get_env(name, context.temp_allocator) })
 }

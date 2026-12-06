@@ -196,7 +196,7 @@ WRITE_WAIT_MS_DEFAULT :: 2000
 // Connects to the compositor and binds data-control. `why` says what is missing when it fails.
 connect :: proc(c: ^Client) -> (ok: bool, why: string) {
 	c.ctx = context
-	c.offers = collections.map_alloc_make(context.allocator, Proxy, collections.Array(string), 0)
+	c.offers = collections.map_make(Proxy, collections.Array(string), 0, context.allocator)
 	if c.write_ms == 0 { c.write_ms = WRITE_WAIT_MS_DEFAULT }
 	if !lib_load() { return false, "libwayland-client cannot be opened" }
 	// a reader that closes its end early must not kill the process
@@ -232,10 +232,10 @@ disconnect :: proc(c: ^Client) {
 	for entry in c.offers.entries {
 		if entry.state != .Occupied { continue }
 		mimes := entry.value
-		for m in collections.array_alloc_slice(&mimes) { memory.allocator_free_string(context.allocator, m) }
-		collections.array_alloc_destroy(&mimes)
+		for m in collections.to_slice(&mimes) { memory.free(m, context.allocator) }
+		collections.destroy(&mimes)
 	}
-	collections.map_alloc_destroy(&c.offers)
+	collections.destroy(&c.offers)
 	if c.display != nil { lib.display_disconnect(c.display) }   // (every proxy goes with the connection)
 	c^ = {}
 }
@@ -272,8 +272,8 @@ take :: proc(c: ^Client, w: Which) -> (offer: Proxy, mimes: []string, own, chang
 	if !s.changed { return }
 	s.changed = false
 	if s.offer != nil {
-		if list, ok := collections.map_alloc_get(&c.offers, s.offer); ok {
-			mimes = collections.array_alloc_slice(&list)
+		if list, ok := collections.get(&c.offers, s.offer); ok {
+			mimes = collections.to_slice(&list)
 		}
 	}
 	return s.offer, mimes, s.own, true
@@ -289,29 +289,29 @@ receive :: proc(c: ^Client, offer: Proxy, mime: string, max_bytes: int, wait_ms:
 	if posix.pipe(&fds) != 0 { return nil, .Failed }
 	read_fd, write_fd := fds[0], fds[1]
 	defer posix.close(read_fd)
-	cmime := strings.clone_to_cstring(context.temp_allocator, mime)
+	cmime, _ := strings.clone_to_cstring(mime, context.temp_allocator)
 	lib.proxy_marshal_flags(offer, OFFER_RECEIVE, nil, lib.proxy_get_version(offer), 0, cmime, i32(write_fd))
 	lib.display_flush(c.display)
 	posix.close(write_fd)   // (the compositor has its own copy: ours must go for the read to see the end)
-	buf := collections.array_alloc_make(allocator, u8, 0)
+	buf := collections.array_make(u8, 0, allocator)
 	chunk: [64 * 1024]u8
-	last := os.tick_now()
+	last := time.monotonic_now()
 	for {
-		if !poll_begin(c) { collections.array_alloc_destroy(&buf); return nil, .Failed }
+		if !poll_begin(c) { collections.destroy(&buf); return nil, .Failed }
 		pfd := [2]posix.pollfd{{fd = read_fd, events = posix.POLLIN}, {fd = fd(c), events = posix.POLLIN}}
 		n := posix.poll(&pfd[0], 2, 100)
-		if !poll_end(c, n > 0 && (pfd[1].revents & posix.POLLIN) != 0) { collections.array_alloc_destroy(&buf); return nil, .Failed }
+		if !poll_end(c, n > 0 && (pfd[1].revents & posix.POLLIN) != 0) { collections.destroy(&buf); return nil, .Failed }
 		if n < 0 { continue }
 		if (pfd[0].revents & (posix.POLLIN | posix.POLLHUP | posix.POLLERR)) == 0 {
-			if time.duration_milliseconds(os.tick_since(last)) > f64(wait_ms) { collections.array_alloc_destroy(&buf); return nil, .Timeout }
+			if time.duration_milliseconds(time.monotonic_since(last)) > f64(wait_ms) { collections.destroy(&buf); return nil, .Timeout }
 			continue
 		}
 		got := posix.read(read_fd, &chunk[0], len(chunk))
-		if got < 0 { collections.array_alloc_destroy(&buf); return nil, .Failed }
-		if got == 0 { return collections.array_alloc_slice(&buf), .None }
-		if max_bytes > 0 && buf.count + int(got) > max_bytes { collections.array_alloc_destroy(&buf); return nil, .Too_Big }
-		collections.array_alloc_append_slice(&buf, chunk[:got])
-		last = os.tick_now()
+		if got < 0 { collections.destroy(&buf); return nil, .Failed }
+		if got == 0 { return collections.to_slice(&buf), .None }
+		if max_bytes > 0 && buf.count + int(got) > max_bytes { collections.destroy(&buf); return nil, .Too_Big }
+		collections.append_slice(&buf, chunk[:got])
+		last = time.monotonic_now()
 	}
 }
 
@@ -325,12 +325,13 @@ set_selection :: proc(c: ^Client, reps: []Served, w: Which = .Clipboard) -> bool
 	src := lib.proxy_marshal_flags(c.manager, MANAGER_CREATE_DATA_SOURCE, &t.source, lib.proxy_get_version(c.manager), 0, nil)
 	if src == nil { return false }
 	lib.proxy_add_listener(src, &source_listener, c)
-	out := memory.allocator_make_slice(context.allocator, Served, len(reps))
+	out, _ := memory.make_slice(Served, len(reps), context.allocator)
 	for r, i in reps {
-		d := memory.allocator_make_slice(context.allocator, u8, len(r.data))
+		d, _ := memory.make_slice(u8, len(r.data), context.allocator)
 		copy(d, r.data)
-		out[i] = {strings.clone_or_empty(context.allocator, r.mime), d}
-		lib.proxy_marshal_flags(src, SOURCE_OFFER, nil, lib.proxy_get_version(src), 0, strings.clone_to_cstring(context.temp_allocator, r.mime))
+		out[i] = {strings.clone(r.mime, context.allocator) or_else "", d}
+		cmime, _ := strings.clone_to_cstring(r.mime, context.temp_allocator)
+		lib.proxy_marshal_flags(src, SOURCE_OFFER, nil, lib.proxy_get_version(src), 0, cmime)
 	}
 	c.source[w], c.served[w] = src, out
 	lib.proxy_marshal_flags(c.device, w == .Clipboard ? DEVICE_SET_SELECTION : DEVICE_SET_PRIMARY, nil, lib.proxy_get_version(c.device), 0, src)
@@ -348,10 +349,10 @@ served_free :: proc(c: ^Client, w: Which) {
 		c.source[w] = nil
 	}
 	for r in c.served[w] {
-		memory.allocator_free_string(context.allocator, r.mime)
-		memory.allocator_free_slice(context.allocator, r.data)
+		memory.free(r.mime, context.allocator)
+		memory.free(r.data, context.allocator)
 	}
-	memory.allocator_free_slice(context.allocator, c.served[w])
+	memory.free(c.served[w], context.allocator)
 	c.served[w] = nil
 }
 
@@ -405,15 +406,15 @@ on_data_offer :: proc "c" (data: rawptr, d: Proxy, offer: Proxy) {
 	c := (^Client)(data)
 	context = c.ctx
 	lib.proxy_add_listener(offer, &offer_listener, c)
-	collections.map_alloc_set(&c.offers, offer, collections.array_alloc_make(context.allocator, string, 0))
+	collections.set(&c.offers, offer, collections.array_make(string, 0, context.allocator))
 }
 
 @(private)
 on_offer_mime :: proc "c" (data: rawptr, o: Proxy, mime: cstring) {
 	c := (^Client)(data)
 	context = c.ctx
-	if list, ok := collections.map_alloc_get_ptr(&c.offers, o); ok {
-		collections.array_alloc_append(list, strings.clone_or_empty(context.allocator, string(mime)))
+	if list := collections.get_ptr(&c.offers, o); list != nil {
+		collections.append(list, strings.clone(string(mime), context.allocator) or_else "")
 	}
 }
 
@@ -428,10 +429,10 @@ selection_set :: proc(c: ^Client, w: Which, offer: Proxy) {
 
 @(private)
 offer_drop :: proc(c: ^Client, offer: Proxy) {
-	if mimes, ok := collections.map_alloc_get(&c.offers, offer); ok {
-		for m in collections.array_alloc_slice(&mimes) { memory.allocator_free_string(context.allocator, m) }
-		collections.array_alloc_destroy(&mimes)
-		collections.map_alloc_delete_key(&c.offers, offer)
+	if mimes, ok := collections.get(&c.offers, offer); ok {
+		for m in collections.to_slice(&mimes) { memory.free(m, context.allocator) }
+		collections.destroy(&mimes)
+		collections.remove(&c.offers, offer)
 	}
 	lib.proxy_marshal_flags(offer, OFFER_DESTROY, nil, lib.proxy_get_version(offer), MARSHAL_FLAG_DESTROY)
 }

@@ -48,35 +48,35 @@ hash_bytes :: proc(b: []u8) -> u64 { return hash.xxh3_64_default(b) }
 
 // Current entries slice, newest first.
 entries_slice :: proc(s: ^Store) -> []Entry {
-	return collections.array_alloc_slice(&s.entries)
+	return collections.to_slice(&s.entries)
 }
 
 @(private)
 clear_entries :: proc(s: ^Store) {
-	for &e in collections.array_alloc_slice(&s.entries) { entry_free(&e) }
-	collections.array_alloc_clear(&s.entries)
+	for &e in collections.to_slice(&s.entries) { entry_free(&e) }
+	collections.clear(&s.entries)
 }
 
 // Frees what an entry owns (made with `allocator`: another thread's list is given its own allocator).
 entry_free :: proc(e: ^Entry, allocator: Allocator = context.allocator) {
-	memory.allocator_free_string(allocator, e.preview)
-	for r in e.reps { memory.allocator_free_string(allocator, r.mime) }
-	memory.allocator_free_slice(allocator, e.reps)
+	memory.free(e.preview, allocator)
+	for r in e.reps { memory.free(r.mime, allocator) }
+	memory.free(e.reps, allocator)
 	e^ = {}
 }
 
 // A copy of an entry that owns its strings (for a list that crosses to another thread).
 entry_clone :: proc(e: Entry, allocator: Allocator = context.allocator) -> Entry {
 	out := e
-	out.preview = strings.clone_or_empty(allocator, e.preview)
-	out.reps = memory.allocator_make_slice(allocator, Rep, len(e.reps))
-	for r, i in e.reps { out.reps[i] = {strings.clone_or_empty(allocator, r.mime), r.hash, r.size} }
+	out.preview = strings.clone(e.preview, allocator) or_else ""
+	out.reps, _ = memory.make_slice(Rep, len(e.reps), allocator)
+	for r, i in e.reps { out.reps[i] = {strings.clone(r.mime, allocator) or_else "", r.hash, r.size} }
 	return out
 }
 
 // Where the entry `id` is in the list, -1 when it is not.
 find :: proc(s: ^Store, id: u64) -> int {
-	for e, i in collections.array_alloc_slice(&s.entries) { if e.id == id { return i } }
+	for e, i in collections.to_slice(&s.entries) { if e.id == id { return i } }
 	return -1
 }
 
@@ -85,11 +85,11 @@ forget :: proc(s: ^Store, id: u64) {
 	at := find(s, id)
 	if at < 0 { return }
 	entry_free(&s.entries.data[at])
-	collections.array_alloc_ordered_remove(&s.entries, at)
+	collections.ordered_remove(&s.entries, at)
 }
 
 find_key :: proc(s: ^Store, key: u64) -> int {
-	for e, i in collections.array_alloc_slice(&s.entries) { if e.key == key { return i } }
+	for e, i in collections.to_slice(&s.entries) { if e.key == key { return i } }
 	return -1
 }
 

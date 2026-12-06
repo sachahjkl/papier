@@ -21,7 +21,7 @@ app_updates_follow :: proc(app: ^App) {
 	if changed {
 		host.host_settle(&app.main)   // (the badge and the settings show the state)
 		// (the status bar's badge shows the phase: the status line says only what it cannot, once)
-		if words, _ := update.notice(st); words != "" && app.visible { say(app, "%s", fmt.value(words)) }
+		if words, _ := update.notice(st); words != "" && app.visible { say(app, "{}", words) }
 	}
 	if st.phase == .Installed && !app.visible && !app.quit { app_restart(app) }
 }
@@ -29,8 +29,8 @@ app_updates_follow :: proc(app: ^App) {
 // The program starts again once this one has ended (it holds the single instance until then): an update put in place,
 // or Restart asked. `hidden`: in the notification area (an update, while the window was hidden).
 app_restart :: proc(app: ^App, hidden: bool = true) {
-	memory.allocator_free_string(context.allocator, app.launch_after)
-	app.launch_after = strings.clone_or_empty(context.allocator, process.executable_path())
+	memory.free(app.launch_after, context.allocator)
+	app.launch_after = strings.clone(process.executable_path(), context.allocator) or_else ""
 	app.launch_hidden = hidden
 	app.quit = true
 }

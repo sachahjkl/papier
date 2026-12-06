@@ -53,7 +53,7 @@ watcher_poke :: proc(wt: ^Watcher) { _ = win.SetEvent(wt.wake) }
 @(private = "file")
 watcher_main :: proc(wt: ^Watcher) {
 	if err := history.system_start(classify, watcher_system_changed, wt); err != .None {
-		wt.error = fmt.printf_alloc(context.allocator, "papier: %s", fmt.value(history.SYSTEM_ERROR_TEXT[err]))
+		wt.error = fmt.to_string("papier: {}", history.SYSTEM_ERROR_TEXT[err])
 		errln(wt.error)
 		watcher_request(wt, .Quit)
 		return
@@ -70,10 +70,10 @@ watcher_main :: proc(wt: ^Watcher) {
 		_ = watcher_take_settings(wt)   // (the system keeps the history: no setting of the window changes it)
 		for c in watcher_take_queue(wt) {
 			watcher_apply(wt, c)
-			memory.allocator_free_string(context.allocator, c.text)
+			memory.free(c.text, context.allocator)
 		}
 		if wt.stale.exchange(false, .Acq_Rel) { watcher_refresh(wt) }
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
 	instance.owner_closing(&wt.owner)
 }
@@ -91,7 +91,7 @@ watcher_system_changed :: proc(user: rawptr) {
 watcher_refresh :: proc(wt: ^Watcher) {
 	changed, err := history.system_refresh()
 	wt.refused = err == .Access_Denied
-	if err != .None && err != .Access_Denied { errf("papier: %s", fmt.value(history.SYSTEM_ERROR_TEXT[err])) }
+	if err != .None && err != .Access_Denied { errf("papier: {}", history.SYSTEM_ERROR_TEXT[err]) }
 	if changed { watcher_changed(wt) }
 }
 
@@ -113,7 +113,7 @@ watcher_apply :: proc(wt: ^Watcher, c: Command) {
 	case .Setup:  watcher_token(wt, c.token); watcher_request(wt, .Setup)
 	case .Refresh: watcher_refresh(wt)
 	case .Copy:
-		if !history.system_copy(c.id) { errf("papier: entry %d cannot be put on the clipboard", fmt.value(c.id)); break }
+		if !history.system_copy(c.id) { errf("papier: entry {} cannot be put on the clipboard", c.id); break }
 		if c.paste { watcher_request(wt, .Paste) }
 	case .Copy_Plain:
 		if text, ok := entry_text(c.id); ok && put_text(wt, text) && c.paste { watcher_request(wt, .Paste) }

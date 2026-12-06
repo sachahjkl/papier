@@ -38,18 +38,8 @@ SAMPLES := [9]Sample{
 
 @(private)
 read_file_bytes :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
-	f, opened := os.file_open_handle(path, {.Read})
-	if !opened { return nil, false }
-	defer _ = os.file_close_handle(&f)
-	out := collections.array_alloc_make(allocator, u8, 0)
-	chunk: [4096]u8
-	for {
-		n, ok := os.file_read_handle(&f, chunk[:])
-		if !ok { collections.array_alloc_destroy(&out); return nil, false }
-		if n == 0 { break }
-		collections.array_alloc_append_slice(&out, chunk[:n])
-	}
-	return collections.array_alloc_slice(&out), true
+	data, err := os.read_entire_file(path, allocator)
+	return data, err == .None
 }
 
 run_shots :: proc(args: []string) -> cli.Exit {
@@ -59,39 +49,39 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	s: toolbox.Program_Session
 	defer toolbox.program_session_stop(&s)
 	if why := session_start(&s, SHOTS_DIR, {"appearance.mode\tdark"}); why != "" {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "papiertool shots: %s\n", fmt.value(why)))
+		fmt.eprintln("papiertool shots: {}", why)
 		return .Failed
 	}
 	for x in SAMPLES {
 		if !copy_and_wait(&s, x.text, x.mime, x.file, x.seen) {
-			_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "papiertool shots: %q did not reach the history\n", fmt.value(x.seen)))
+			fmt.eprintln("papiertool shots: {:q} did not reach the history", x.seen)
 			return .Failed
 		}
 	}
 	// the address pinned
 	list, _ := run_in(&s, PROGRAM, "list", "100")
 	rest := list
-	for line in strings.split_lines_iterator(&rest) {
+	for line in strings.lines_iterator(&rest) {
 		if strings.contains(line, "github.com/sachahjkl/papier") {
-			parts := strings.split_alloc(context.temp_allocator, line, "\t")
+			parts, _ := strings.split(line, "\t", context.temp_allocator)
 			if len(parts) > 0 { _, _ = run_in(&s, PROGRAM, "pin", parts[0]) }
 		}
 	}
 
-	_ = os.make_directory_all_err(out)
+	_ = os.make_directory_all(out)
 	_, _ = run_in(&s, PROGRAM, "show")
 	c, why := toolbox.program_session_connect(&s)
 	if why != "" {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "papiertool shots: %s\n", fmt.value(why)))
+		fmt.eprintln("papiertool shots: {}", why)
 		return .Failed
 	}
 	defer cdp.close(&c)
 	failed := false
 	shot :: proc(c: ^cdp.Client, out, name: string, failed: ^bool) {
 		_, _ = cdp.wait_idle(c, SESSION_WAIT)
-		path := fmt.printf_alloc(context.temp_allocator, "%s/%s.png", fmt.value(out), fmt.value(name))
+		path := fmt.temp("{}/{}.png", out, name)
 		if cdp.shot(c, path) {
-			_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "wrote %s\n", fmt.value(path)))
+			fmt.println("wrote {}", path)
 		} else {
 			failed^ = true
 		}
@@ -166,17 +156,17 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		shot(&lc, out, "light", &failed)
 		cdp.close(&lc)
 	} else {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "papiertool shots: %s\n", fmt.value(lwhy)))
+		fmt.eprintln("papiertool shots: {}", lwhy)
 		failed = true
 	}
 	if failed { return .Failed }
 
 	// the site shows the same pictures (not pictures written elsewhere: --out leaves the site as it is)
 	if out != SHOTS_OUT { return .Done }
-	_ = os.make_directory_all_err(SHOTS_SITE)
+	_ = os.make_directory_all(SHOTS_SITE)
 	for name in ([]string{"main", "images", "search", "menu", "edit", "palette", "qr", "markdown", "settings", "light"}) {
-		data, ok := read_file_bytes(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/%s.png", fmt.value(out), fmt.value(name)))
-		if ok { _ = os.write_entire_file(fmt.printf_alloc(context.temp_allocator, "%s/%s.png", fmt.value(SHOTS_SITE), fmt.value(name)), data) }
+		data, ok := read_file_bytes(context.temp_allocator, fmt.temp("{}/{}.png", out, name))
+		if ok { _ = os.write_entire_file(fmt.temp("{}/{}.png", SHOTS_SITE, name), data) }
 	}
 	return .Done
 }

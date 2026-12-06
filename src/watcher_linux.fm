@@ -60,13 +60,13 @@ watcher_poke :: proc(wt: ^Watcher) {
 @(private = "file")
 watcher_main :: proc(wt: ^Watcher) {
 	if ok, why := wlclip.connect(&wt.client); !ok {
-		wt.error = fmt.printf_alloc(context.allocator, "papier: %s", fmt.value(why))
+		wt.error = fmt.to_string("papier: {}", why)
 		errln(wt.error)
 		return
 	}
 	defer wlclip.disconnect(&wt.client)
 	if ok, why := history.open(&wt.store, history_dir(wt.settings.persist)); !ok {
-		wt.error = fmt.printf_alloc(context.allocator, "papier: the history cannot be opened: %s", fmt.value(why))
+		wt.error = fmt.to_string("papier: the history cannot be opened: {}", why)
 		errln(wt.error)
 		watcher_request(wt, .Quit)
 		return
@@ -85,7 +85,7 @@ watcher_main :: proc(wt: ^Watcher) {
 		}
 		n := posix.poll(&pfd[0], 3, -1)
 		if !wlclip.poll_end(&wt.client, n > 0 && (pfd[0].revents & posix.POLLIN) != 0) {
-			wt.error = fmt.printf_alloc(context.allocator, "papier: the compositor closed the clipboard connection")
+			wt.error = fmt.to_string("papier: the compositor closed the clipboard connection")
 			watcher_request(wt, .Quit)
 			break
 		}
@@ -97,7 +97,7 @@ watcher_main :: proc(wt: ^Watcher) {
 		}
 		watcher_selection(wt, .Clipboard)
 		if wt.settings.primary { watcher_selection(wt, .Primary) }
-		memory.allocator_free_all(context.temp_allocator)
+		memory.free_all(context.temp_allocator)
 	}
 	instance.owner_closing(&wt.owner)
 }
@@ -108,7 +108,7 @@ watcher_drain :: proc(wt: ^Watcher) {
 	if watcher_take_settings(wt) { _ = watcher_trim(wt) }   // (a smaller history.max_entries applies at once)
 	for c in watcher_take_queue(wt) {
 		watcher_apply(wt, c)
-		memory.allocator_free_string(context.allocator, c.text)
+		memory.free(c.text, context.allocator)
 	}
 }
 
@@ -173,15 +173,15 @@ watcher_selection :: proc(wt: ^Watcher, w: wlclip.Which) {
 	}
 	plan := plan_capture(mimes, wt.settings.capture)
 	if plan.skip != .None { return }
-	reps := collections.array_alloc_make(context.temp_allocator, history.Rep_Data, 0)
+	reps := collections.array_make(history.Rep_Data, 0, context.temp_allocator)
 	for want in plan.wanted[:plan.count] {
 		data, err := wlclip.receive(&wt.client, offer, want.read, wt.settings.max_bytes, RECEIVE_WAIT_MS, context.temp_allocator)
 		if err != .None { continue }
-		collections.array_alloc_append(&reps, history.Rep_Data{want.store, data})
+		collections.append(&reps, history.Rep_Data{want.store, data})
 	}
-	kind, main, preview, ok := classify(collections.array_alloc_slice(&reps))
+	kind, main, preview, ok := classify(collections.to_slice(&reps))
 	if !ok { return }
-	if _, added := history.add(&wt.store, collections.array_alloc_slice(&reps), main, kind, preview, now_ms()); !added {
+	if _, added := history.add(&wt.store, collections.to_slice(&reps), main, kind, preview, now_ms()); !added {
 		errln("papier: the history cannot be written")
 		return
 	}
@@ -201,7 +201,7 @@ watcher_trim :: proc(wt: ^Watcher) -> bool {
 // One text, as the history stores it.
 @(private = "file")
 text_reps :: proc(text: string) -> []history.Rep_Data {
-	r := memory.allocator_make_slice(context.temp_allocator, history.Rep_Data, 1)
+	r, _ := memory.make_slice(history.Rep_Data, 1, context.temp_allocator)
 	r[0] = {TEXT_MIME, transmute([]u8)text}
 	return r
 }
@@ -213,14 +213,14 @@ watcher_serve :: proc(wt: ^Watcher, id: u64, to_top: bool, plain: bool = false) 
 	at := history.find(&wt.store, id)
 	if at < 0 { return false, false }
 	e := wt.store.entries.data[at]
-	reps := collections.array_alloc_make(context.temp_allocator, wlclip.Served, 0)
+	reps := collections.array_make(wlclip.Served, 0, context.temp_allocator)
 	for r in e.reps {
 		if plain && r.mime != TEXT_MIME { continue }
 		data := history.blob_read(&wt.store, r.hash, context.temp_allocator)
 		if data == nil { continue }
-		collections.array_alloc_append(&reps, wlclip.Served{r.mime, data})
-		for alias in served_mimes(r.mime) { if alias != r.mime { collections.array_alloc_append(&reps, wlclip.Served{alias, data}) } }
+		collections.append(&reps, wlclip.Served{r.mime, data})
+		for alias in served_mimes(r.mime) { if alias != r.mime { collections.append(&reps, wlclip.Served{alias, data}) } }
 	}
-	if !wlclip.set_selection(&wt.client, collections.array_alloc_slice(&reps)) { return false, false }
+	if !wlclip.set_selection(&wt.client, collections.to_slice(&reps)) { return false, false }
 	return true, to_top && history.touch(&wt.store, id, now_ms())
 }

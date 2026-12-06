@@ -48,8 +48,8 @@ Watcher :: struct {
 // on its own thread; the watcher waits for no read of it.
 watcher_settings :: proc(wt: ^Watcher, p: ^config.Prefs) {
 	s := prefs_read(p)
-	sync.mutex_lock(&wt.mutex)
-	defer sync.mutex_unlock(&wt.mutex)
+	sync.lock(&wt.mutex)
+	defer sync.unlock(&wt.mutex)
 	if wt.has_next_settings { settings_free(&wt.next_settings) }
 	wt.next_settings, wt.has_next_settings = s, true
 	watcher_poke(wt)
@@ -57,8 +57,8 @@ watcher_settings :: proc(wt: ^Watcher, p: ^config.Prefs) {
 
 // On the watcher's thread: the settings the window handed, in place of its own. True when there were some.
 watcher_take_settings :: proc(wt: ^Watcher) -> bool {
-	sync.mutex_lock(&wt.mutex)
-	defer sync.mutex_unlock(&wt.mutex)
+	sync.lock(&wt.mutex)
+	defer sync.unlock(&wt.mutex)
 	if !wt.has_next_settings { return false }
 	settings_free(&wt.settings)
 	wt.settings, wt.next_settings, wt.has_next_settings = wt.next_settings, {}, false
@@ -68,16 +68,16 @@ watcher_take_settings :: proc(wt: ^Watcher) -> bool {
 // A second start's activation token, for the window's next show (Wayland: the compositor gives it the keyboard).
 watcher_token :: proc(wt: ^Watcher, token: string) {
 	if token == "" { return }
-	sync.mutex_lock(&wt.mutex)
-	defer sync.mutex_unlock(&wt.mutex)
-	memory.allocator_free_string(context.allocator, wt.token)
-	wt.token = strings.clone_or_empty(context.allocator, token)
+	sync.lock(&wt.mutex)
+	defer sync.unlock(&wt.mutex)
+	memory.free(wt.token, context.allocator)
+	wt.token = strings.clone(token, context.allocator) or_else ""
 }
 
 // The token handed since the last call ("" none; the caller owns it).
 watcher_take_token :: proc(wt: ^Watcher) -> string {
-	sync.mutex_lock(&wt.mutex)
-	defer sync.mutex_unlock(&wt.mutex)
+	sync.lock(&wt.mutex)
+	defer sync.unlock(&wt.mutex)
 	t := wt.token
 	wt.token = ""
 	return t
@@ -85,38 +85,38 @@ watcher_take_token :: proc(wt: ^Watcher) -> string {
 
 // A command of the window, run by the watcher's thread.
 watcher_send :: proc(wt: ^Watcher, c: Command) {
-	sync.mutex_lock(&wt.mutex)
-	defer sync.mutex_unlock(&wt.mutex)
+	sync.lock(&wt.mutex)
+	defer sync.unlock(&wt.mutex)
 	q := c
-	q.text = strings.clone_or_empty(context.allocator, c.text)   // (the watcher's thread frees it once applied)
-	collections.array_alloc_append(&wt.queue, q)
+	q.text = strings.clone(c.text, context.allocator) or_else ""   // (the watcher's thread frees it once applied)
+	collections.append(&wt.queue, q)
 	watcher_poke(wt)
 }
 
 // The requests for the window since the last call, in the order they came (temp allocator).
 watcher_take_requests :: proc(wt: ^Watcher) -> []Request {
-	sync.mutex_lock(&wt.mutex)
-	defer sync.mutex_unlock(&wt.mutex)
-	out := memory.allocator_make_slice(context.temp_allocator, Request, wt.asked.count)
-	copy(out, collections.array_alloc_slice(&wt.asked))
-	collections.array_alloc_clear(&wt.asked)
+	sync.lock(&wt.mutex)
+	defer sync.unlock(&wt.mutex)
+	out, _ := memory.make_slice(Request, wt.asked.count, context.temp_allocator)
+	copy(out, collections.to_slice(&wt.asked))
+	collections.clear(&wt.asked)
 	return out
 }
 
 watcher_request :: proc(wt: ^Watcher, r: Request) {
-	sync.mutex_lock(&wt.mutex)
-	collections.array_alloc_append(&wt.asked, r)
-	sync.mutex_unlock(&wt.mutex)
+	sync.lock(&wt.mutex)
+	collections.append(&wt.asked, r)
+	sync.unlock(&wt.mutex)
 	platform.wake(wt.window)
 }
 
 // The window's commands, in the order they came (watcher_apply runs each).
 watcher_take_queue :: proc(wt: ^Watcher) -> []Command {
-	sync.mutex_lock(&wt.mutex)
-	defer sync.mutex_unlock(&wt.mutex)
-	out := memory.allocator_make_slice(context.temp_allocator, Command, wt.queue.count)
-	copy(out, collections.array_alloc_slice(&wt.queue))
-	collections.array_alloc_clear(&wt.queue)
+	sync.lock(&wt.mutex)
+	defer sync.unlock(&wt.mutex)
+	out, _ := memory.make_slice(Command, wt.queue.count, context.temp_allocator)
+	copy(out, collections.to_slice(&wt.queue))
+	collections.clear(&wt.queue)
 	return out
 }
 
@@ -131,19 +131,19 @@ watcher_version :: proc(wt: ^Watcher) -> u64 { return wt.version.load(.Acquire) 
 
 // What the common part initializes before starting the thread.
 watcher_init_common :: proc(wt: ^Watcher) {
-	wt.queue = collections.array_alloc_make(context.allocator, Command, 0)
-	wt.asked = collections.array_alloc_make(context.allocator, Request, 0)
+	wt.queue = collections.array_make(Command, 0, context.allocator)
+	wt.asked = collections.array_make(Request, 0, context.allocator)
 }
 
 // What the common part frees at the end (watcher_stop of each system).
 watcher_free :: proc(wt: ^Watcher) {
-	for c in collections.array_alloc_slice(&wt.queue) { memory.allocator_free_string(context.allocator, c.text) }
-	collections.array_alloc_destroy(&wt.queue)
-	collections.array_alloc_destroy(&wt.asked)
+	for c in collections.to_slice(&wt.queue) { memory.free(c.text, context.allocator) }
+	collections.destroy(&wt.queue)
+	collections.destroy(&wt.asked)
 	settings_free(&wt.settings)
-	memory.allocator_free_string(context.allocator, wt.error)
-	memory.allocator_free_string(context.allocator, wt.token)
+	memory.free(wt.error, context.allocator)
+	memory.free(wt.token, context.allocator)
 	if wt.has_next_settings { settings_free(&wt.next_settings) }
 }
 
-now_ms :: proc() -> i64 { return time.now()._nsec / 1_000_000 }
+now_ms :: proc() -> i64 { return i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000) }

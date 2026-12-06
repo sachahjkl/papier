@@ -50,13 +50,13 @@ qr_register :: proc(app: ^App) {
 qr_open :: proc(app: ^App, e: ^history.Entry) {
 	text := qr_text(app, e)
 	if text == "" { return }
-	memory.allocator_free_string(context.allocator, app.qr.text)
-	app.qr.text = strings.clone_or_empty(context.allocator, text)
+	memory.free(app.qr.text, context.allocator)
+	app.qr.text = strings.clone(text, context.allocator) or_else ""
 	ui.view_open(&app.views, QR_VIEW, &app.qr)
 }
 
 qr_destroy :: proc(app: ^App) {
-	memory.allocator_free_string(context.allocator, app.qr.text)
+	memory.free(app.qr.text, context.allocator)
 	app.qr = {}
 }
 
@@ -93,7 +93,7 @@ qr_view :: proc(v: ^ui.View, q: ^Qr_View) {
 	ui.space(ui.SPACE_3)
 	if ui.tags("weak") {
 		ui.next({width = ui.fill(), font_size = em * 0.85, text_align = .Center})
-		ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###qr_words", fmt.value(ui.text_shown(one_line(q.text, 160)))))
+		ui.paragraph(fmt.temp("{}###qr_words", ui.text_shown(one_line(q.text, 160))))
 	}
 	ui.space(ui.SPACE_4)
 }

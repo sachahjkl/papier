@@ -62,23 +62,23 @@ System :: struct {
 // Reads the snapshot (`dir`: unused, the system has one history). It is empty until the watcher, or system_read_once,
 // read the system.
 open :: proc(s: ^Store, dir: string) -> (ok: bool, why: string) {
-	s.entries = collections.array_alloc_make(context.allocator, Entry, 0)
+	s.entries = collections.array_make(Entry, 0, context.allocator)
 	reload(s)
 	return true, ""
 }
 
 close :: proc(s: ^Store) {
 	clear_entries(s)
-	collections.array_alloc_destroy(&s.entries)
+	collections.destroy(&s.entries)
 	s^ = {}
 }
 
 // Reads the snapshot again.
 reload :: proc(s: ^Store) {
 	clear_entries(s)
-	sync.mutex_lock(&snapshot.mutex)
-	defer sync.mutex_unlock(&snapshot.mutex)
-	for e in collections.array_alloc_slice(&snapshot.entries) { collections.array_alloc_append(&s.entries, entry_clone(e)) }
+	sync.lock(&snapshot.mutex)
+	defer sync.unlock(&snapshot.mutex)
+	for e in collections.to_slice(&snapshot.entries) { collections.append(&s.entries, entry_clone(e)) }
 	s.version = snapshot.version
 }
 
@@ -96,16 +96,16 @@ blob_reader_close :: proc(_: ^Blob_Reader) {}
 
 // The same, from any thread.
 blob_read_in :: proc(dir: string, hash: u64, allocator: Allocator = context.allocator) -> []u8 {
-	sync.mutex_lock(&snapshot.mutex)
-	defer sync.mutex_unlock(&snapshot.mutex)
-	data, found := collections.map_alloc_get(&snapshot.blobs, hash)
+	sync.lock(&snapshot.mutex)
+	defer sync.unlock(&snapshot.mutex)
+	data, found := collections.get(&snapshot.blobs, hash)
 	if !found { return nil }
-	return slice.clone_or_nil(allocator, data)
+	return slice.clone(data, allocator) or_else nil
 }
 
 // The system's history has no index of its own: the window searches the previews (used = false).
 search :: proc(s: ^Store, words: []string, allocator: Allocator = context.temp_allocator) -> (ids: collections.Map(u64, bool), used: bool) {
-	return collections.map_alloc_make(allocator, u64, bool, 0), false
+	return collections.map_make(u64, bool, 0, allocator), false
 }
 
 ////////////////////////////////
@@ -128,8 +128,8 @@ system_start :: proc(classify: Classify, changed: proc(user: rawptr), user: rawp
 	// (the clipboard's statics refuse the multithreaded apartment: RO_E_UNSUPPORTED_FROM_MTA)
 	if hr := winrt.init(.Single); !winrt.ok(hr) { system.failure = hr; return .No_Runtime }
 	system.classify = classify
-	system.items = collections.map_alloc_make(context.allocator, u64, rawptr, 0)
-	system.ids = collections.map_alloc_make(context.allocator, string, u64, 0)
+	system.items = collections.map_make(u64, rawptr, 0, context.allocator)
+	system.ids = collections.map_make(string, u64, 0, context.allocator)
 	hr: winrt.HRESULT
 	system.statics, hr = winrt.factory(CLASS_CLIPBOARD, IID_IClipboardStatics2)
 	if !winrt.ok(hr) || system.statics == nil { system.failure = hr; return .No_Runtime }
@@ -149,15 +149,15 @@ system_stop :: proc() {
 		winrt.release(system.statics)
 	}
 	for entry in system.items.entries { if entry.state == .Occupied { winrt.release(entry.value) } }
-	collections.map_alloc_destroy(&system.items)
-	for entry in system.ids.entries { if entry.state == .Occupied { memory.allocator_free_string(context.allocator, entry.key) } }
-	collections.map_alloc_destroy(&system.ids)
+	collections.destroy(&system.items)
+	for entry in system.ids.entries { if entry.state == .Occupied { memory.free(entry.key, context.allocator) } }
+	collections.destroy(&system.ids)
 	system = {}
-	sync.mutex_lock(&snapshot.mutex)
+	sync.lock(&snapshot.mutex)
 	snapshot_clear()
-	collections.array_alloc_destroy(&snapshot.entries)
-	collections.map_alloc_destroy(&snapshot.blobs)
-	sync.mutex_unlock(&snapshot.mutex)
+	collections.destroy(&snapshot.entries)
+	collections.destroy(&snapshot.blobs)
+	sync.unlock(&snapshot.mutex)
 	winrt.uninit()
 }
 
@@ -191,15 +191,15 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 	if !winrt.ok(rv.get_Items(result, &list)) { return false, .Failed }
 	defer winrt.release(list)
 
-	entries := collections.array_alloc_make(context.allocator, Entry, 0)
-	blobs := collections.map_alloc_make(context.allocator, u64, []u8, 0)
-	items := collections.map_alloc_make(context.allocator, u64, rawptr, 0)
+	entries := collections.array_make(Entry, 0, context.allocator)
+	blobs := collections.map_make(u64, []u8, 0, context.allocator)
+	items := collections.map_make(u64, rawptr, 0, context.allocator)
 	// the bytes already read, by entry id (an item's bytes do not change)
-	known := collections.map_alloc_make(context.temp_allocator, u64, int, 0)
+	known := collections.map_make(u64, int, 0, context.temp_allocator)
 	{
-		sync.mutex_lock(&snapshot.mutex)
-		for e, i in collections.array_alloc_slice(&snapshot.entries) { collections.map_alloc_set(&known, e.id, i) }
-		sync.mutex_unlock(&snapshot.mutex)
+		sync.lock(&snapshot.mutex)
+		for e, i in collections.to_slice(&snapshot.entries) { collections.set(&known, e.id, i) }
+		sync.unlock(&snapshot.mutex)
 	}
 	for i in 0 ..< winrt.vector_size(list) {
 		item: rawptr
@@ -209,58 +209,58 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 		iv.get_Id(item, &hid)
 		key := winrt.string_read(hid, context.temp_allocator)
 		winrt.string_delete(hid)
-		id, seen := collections.map_alloc_get(&system.ids, key)
+		id, seen := collections.get(&system.ids, key)
 		if !seen {
 			system.next_id += 1
 			id = system.next_id
-			collections.map_alloc_set(&system.ids, strings.clone_or_empty(context.allocator, key), id)
+			collections.set(&system.ids, strings.clone(key, context.allocator) or_else "", id)
 		}
-		if at, ok := collections.map_alloc_get(&known, id); ok {
-			sync.mutex_lock(&snapshot.mutex)
+		if at, ok := collections.get(&known, id); ok {
+			sync.lock(&snapshot.mutex)
 			e := snapshot.entries.data[at]
 			for r in e.reps {
-				if !collections.map_alloc_has(&blobs, r.hash) {
-					if raw, rok := collections.map_alloc_get(&snapshot.blobs, r.hash); rok {
-						collections.map_alloc_set(&blobs, r.hash, slice.clone_or_nil(context.allocator, raw))
+				if !collections.has(&blobs, r.hash) {
+					if raw, rok := collections.get(&snapshot.blobs, r.hash); rok {
+						collections.set(&blobs, r.hash, slice.clone(raw, context.allocator) or_else nil)
 					}
 				}
 			}
-			collections.array_alloc_append(&entries, entry_clone(e))
-			sync.mutex_unlock(&snapshot.mutex)
+			collections.append(&entries, entry_clone(e))
+			sync.unlock(&snapshot.mutex)
 		} else if e, read := item_read(item, id, &blobs); read {
-			collections.array_alloc_append(&entries, e)
+			collections.append(&entries, e)
 		} else {
 			winrt.release(item)
 			continue
 		}
-		collections.map_alloc_set(&items, id, item)
+		collections.set(&items, id, item)
 	}
-	slice.sort_by(collections.array_alloc_slice(&entries), proc(a, b: Entry) -> bool { return a.time_ms > b.time_ms || (a.time_ms == b.time_ms && a.id > b.id) })
+	slice.sort_by(collections.to_slice(&entries), proc(a, b: Entry) -> bool { return a.time_ms > b.time_ms || (a.time_ms == b.time_ms && a.id > b.id) })
 
 	for entry in system.items.entries { if entry.state == .Occupied { winrt.release(entry.value) } }
-	collections.map_alloc_destroy(&system.items)
+	collections.destroy(&system.items)
 	system.items = items
-	sync.mutex_lock(&snapshot.mutex)
-	changed = !same_entries(collections.array_alloc_slice(&snapshot.entries), collections.array_alloc_slice(&entries))
+	sync.lock(&snapshot.mutex)
+	changed = !same_entries(collections.to_slice(&snapshot.entries), collections.to_slice(&entries))
 	snapshot_clear()
-	collections.array_alloc_destroy(&snapshot.entries)
-	collections.map_alloc_destroy(&snapshot.blobs)
+	collections.destroy(&snapshot.entries)
+	collections.destroy(&snapshot.blobs)
 	snapshot.entries, snapshot.blobs = entries, blobs
 	if changed { snapshot.version += 1 }
-	sync.mutex_unlock(&snapshot.mutex)
+	sync.unlock(&snapshot.mutex)
 	return changed, .None
 }
 
 // The snapshot's version: it moves when system_refresh reads another list.
 system_version :: proc() -> u64 {
-	sync.mutex_lock(&snapshot.mutex)
-	defer sync.mutex_unlock(&snapshot.mutex)
+	sync.lock(&snapshot.mutex)
+	defer sync.unlock(&snapshot.mutex)
 	return snapshot.version
 }
 
 // Puts the entry `id` on the clipboard, as Win+V does (the system moves it to the top). False when it is gone.
 system_copy :: proc(id: u64) -> bool {
-	item, ok := collections.map_alloc_get(&system.items, id)
+	item, ok := collections.get(&system.items, id)
 	if !ok || system.statics == nil { return false }
 	status: i32
 	if !winrt.ok(statics(system.statics).SetHistoryItemAsContent(system.statics, item, &status)) { return false }
@@ -269,7 +269,7 @@ system_copy :: proc(id: u64) -> bool {
 
 // Removes the entry `id` from the system's history.
 system_delete :: proc(id: u64) -> bool {
-	item, ok := collections.map_alloc_get(&system.items, id)
+	item, ok := collections.get(&system.items, id)
 	if !ok || system.statics == nil { return false }
 	done: b8
 	return winrt.ok(statics(system.statics).DeleteItemFromHistory(system.statics, item, &done)) && bool(done)
@@ -291,10 +291,10 @@ system_read_once :: proc(classify: Classify) -> System_Error {
 
 @(private = "file")
 snapshot_clear :: proc() {
-	for &e in collections.array_alloc_slice(&snapshot.entries) { entry_free(&e) }
-	collections.array_alloc_clear(&snapshot.entries)
-	for entry in snapshot.blobs.entries { if entry.state == .Occupied { memory.allocator_free_slice(context.allocator, entry.value) } }
-	collections.map_alloc_clear(&snapshot.blobs)
+	for &e in collections.to_slice(&snapshot.entries) { entry_free(&e) }
+	collections.clear(&snapshot.entries)
+	for entry in snapshot.blobs.entries { if entry.state == .Occupied { memory.free(entry.value, context.allocator) } }
+	collections.clear(&snapshot.blobs)
 }
 
 @(private = "file")
@@ -315,54 +315,54 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 	defer winrt.release(view)
 	dv := winrt.vtable(view, IDataPackageView_Vtbl)
 
-	formats := collections.map_alloc_make(context.temp_allocator, string, bool, 0)
+	formats := collections.map_make(string, bool, 0, context.temp_allocator)
 	if list: rawptr; winrt.ok(dv.get_AvailableFormats(view, &list)) {
 		for i in 0 ..< winrt.vector_size(list) {
 			h: winrt.HSTRING
 			if winrt.ok(winrt.vector_at(list, i, &h)) {
-				collections.map_alloc_set(&formats, winrt.string_read(h, context.temp_allocator), true)
+				collections.set(&formats, winrt.string_read(h, context.temp_allocator), true)
 				winrt.string_delete(h)
 			}
 		}
 		winrt.release(list)
 	}
-	reps := collections.array_alloc_make(context.temp_allocator, Rep_Data, 0)
+	reps := collections.array_make(Rep_Data, 0, context.temp_allocator)
 	_, string_handler := winrt.async_iids(winrt.SIG_STRING)
-	if collections.map_alloc_get_or_zero(&formats, FORMAT_TEXT) {
+	if collections.has(&formats, FORMAT_TEXT) {
 		op: rawptr
 		h: winrt.HSTRING
 		if winrt.ok(dv.GetTextAsync(view, &op)) && winrt.ok(winrt.await(op, string_handler, &h)) {
-			collections.array_alloc_append(&reps, Rep_Data{"text/plain;charset=utf-8", transmute([]u8)winrt.string_read(h, context.temp_allocator)})
+			collections.append(&reps, Rep_Data{"text/plain;charset=utf-8", transmute([]u8)winrt.string_read(h, context.temp_allocator)})
 			winrt.string_delete(h)
 		}
 	}
-	if collections.map_alloc_get_or_zero(&formats, FORMAT_HTML) {
+	if collections.has(&formats, FORMAT_HTML) {
 		op: rawptr
 		h: winrt.HSTRING
 		if winrt.ok(dv.GetHtmlFormatAsync(view, &op)) && winrt.ok(winrt.await(op, string_handler, &h)) {
 			block := winrt.string_read(h, context.temp_allocator)
-			collections.array_alloc_append(&reps, Rep_Data{"text/html", transmute([]u8)platform.html_format_fragment(block)})
+			collections.append(&reps, Rep_Data{"text/html", transmute([]u8)platform.html_format_fragment(block)})
 			winrt.string_delete(h)
 		}
 	}
-	if collections.map_alloc_get_or_zero(&formats, FORMAT_BITMAP) {
-		if data := bitmap_read(view); data != nil { collections.array_alloc_append(&reps, Rep_Data{image_mime(data), data}) }
+	if collections.has(&formats, FORMAT_BITMAP) {
+		if data := bitmap_read(view); data != nil { collections.append(&reps, Rep_Data{image_mime(data), data}) }
 	}
-	if collections.map_alloc_get_or_zero(&formats, FORMAT_STORAGE_ITEMS) {
-		if list := storage_paths(view); list != "" { collections.array_alloc_append(&reps, Rep_Data{"text/uri-list", transmute([]u8)list}) }
+	if collections.has(&formats, FORMAT_STORAGE_ITEMS) {
+		if list := storage_paths(view); list != "" { collections.append(&reps, Rep_Data{"text/uri-list", transmute([]u8)list}) }
 	}
 	if reps.count == 0 || system.classify == nil { return }
-	kind, main, preview, classified := system.classify(collections.array_alloc_slice(&reps))
+	kind, main, preview, classified := system.classify(collections.to_slice(&reps))
 	if !classified { return }
-	out := memory.allocator_make_slice(context.allocator, Rep, reps.count)
-	for r, i in collections.array_alloc_slice(&reps) {
+	out, _ := memory.make_slice(Rep, reps.count, context.allocator)
+	for r, i in collections.to_slice(&reps) {
 		h := hash_bytes(r.data)
-		if !collections.map_alloc_has(blobs, h) { collections.map_alloc_set(blobs, h, slice.clone_or_nil(context.allocator, r.data)) }
-		out[i] = {strings.clone_or_empty(context.allocator, r.mime), h, len(r.data)}
+		if !collections.has(blobs, h) { collections.set(blobs, h, slice.clone(r.data, context.allocator) or_else nil) }
+		out[i] = {strings.clone(r.mime, context.allocator) or_else "", h, len(r.data)}
 	}
 	return Entry{
 		id = id, time_ms = (stamp - WINDOWS_TO_UNIX_100NS) / 10_000, kind = kind, key = out[main].hash,
-		preview = strings.clone_or_empty(context.allocator, clip_preview(preview)), reps = out,
+		preview = strings.clone(clip_preview(preview), context.allocator) or_else "", reps = out,
 	}, true
 }
 
@@ -389,15 +389,15 @@ stream_read_all :: proc(stream: rawptr) -> []u8 {
 	com: rawptr
 	if !winrt.ok(CreateStreamOverRandomAccessStream(stream, &iid, &com)) || com == nil { return nil }
 	defer winrt.release(com)
-	out := collections.array_alloc_make(context.temp_allocator, u8, 0)
+	out := collections.array_make(u8, 0, context.temp_allocator)
 	buf: [64 * 1024]u8
 	for {
 		n: u32
 		hr := (^^IStream_Vtbl)(com)^.Read(com, &buf[0], len(buf), &n)
-		if n > 0 { collections.array_alloc_append_slice(&out, buf[:n]) }
+		if n > 0 { collections.append_slice(&out, buf[:n]) }
 		if !winrt.ok(hr) || n == 0 || hr == S_FALSE { break }
 	}
-	return collections.array_alloc_slice(&out)
+	return collections.to_slice(&out)
 }
 
 // The paths of the files of a view, as a text/uri-list.
@@ -408,22 +408,22 @@ storage_paths :: proc(view: rawptr) -> string {
 	list: rawptr
 	if !winrt.ok(winrt.await(op, handler_iid_storage_items(), &list)) || list == nil { return "" }
 	defer winrt.release(list)
-	b := strings.allocator_builder_make(context.temp_allocator)
+	b := strings.builder_make(0, context.temp_allocator)
 	for i in 0 ..< winrt.vector_size(list) {
 		item: rawptr
 		if !winrt.ok(winrt.vector_at(list, i, &item)) || item == nil { continue }
 		h: winrt.HSTRING
 		if winrt.ok(winrt.vtable(item, IStorageItem_Vtbl).get_Path(item, &h)) {
-			path, _ := strings.replace_all(context.temp_allocator, winrt.string_read(h, context.temp_allocator), "\\", "/")
+			path, _ := strings.replace_all(winrt.string_read(h, context.temp_allocator), "\\", "/", context.temp_allocator)
 			if path != "" {
-				strings.allocator_builder_append_string(&b, platform.file_uri(strings.concatenate(context.temp_allocator, []string{"/", path}) or_else ""))
-				strings.allocator_builder_append_string(&b, "\r\n")
+				strings.builder_write_string(&b, platform.file_uri(strings.concatenate([]string{"/", path}, context.temp_allocator) or_else ""))
+				strings.builder_write_string(&b, "\r\n")
 			}
 			winrt.string_delete(h)
 		}
 		winrt.release(item)
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }
 
 // A picture's type by its first bytes.

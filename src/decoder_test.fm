@@ -5,6 +5,7 @@
 fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
+time :: #import "std:temporal"
 #import "std:testing"
 #import "std:threads"
 #import "trame:fsx"
@@ -15,7 +16,7 @@ png :: #import "trame:png"
 // A missing blob is reported as missing (not as an unsupported format), and corrupt bytes of an image MIME as unsupported.
 @(test)
 missing_blob_is_distinct_from_unsupported_format :: proc(t: ^testing.T) {
-	dir := fmt.printf_alloc(context.temp_allocator, "%s/papier_test_decoder_missing_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(os.get_pid()))
+	dir := fmt.temp("{}/papier_test_decoder_missing_{}", fsx.temp_dir(context.temp_allocator), os.pid())
 	fsx.remove_tree(dir)
 	defer fsx.remove_tree(dir)
 	store: history.Store
@@ -44,7 +45,7 @@ missing_blob_is_distinct_from_unsupported_format :: proc(t: ^testing.T) {
 // The preview's picture is read for a QR code: a picture of one gives its text, a picture without one gives "".
 @(test)
 a_qr_code_in_a_picture_is_read :: proc(t: ^testing.T) {
-	dir := fmt.printf_alloc(context.temp_allocator, "%s/papier_test_decoder_qr_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(os.get_pid()))
+	dir := fmt.temp("{}/papier_test_decoder_qr_{}", fsx.temp_dir(context.temp_allocator), os.pid())
 	fsx.remove_tree(dir)
 	defer fsx.remove_tree(dir)
 	store: history.Store
@@ -60,7 +61,7 @@ a_qr_code_in_a_picture_is_read :: proc(t: ^testing.T) {
 	// (dark modules on white, 4 pixels each, the quiet zone around: as a screenshot of a code shows it)
 	SCALE :: 4
 	side := (code.size + 2 * qr.QUIET_ZONE) * SCALE
-	rgba := memory.allocator_make_slice(context.temp_allocator, u8, side * side * 4)
+	rgba, _ := memory.make_slice(u8, side * side * 4, context.temp_allocator)
 	for y in 0 ..< side {
 		for x in 0 ..< side {
 			dark := qr.module(code, x / SCALE - qr.QUIET_ZONE, y / SCALE - qr.QUIET_ZONE)
@@ -100,7 +101,7 @@ a_qr_code_in_a_picture_is_read :: proc(t: ^testing.T) {
 decoder_wait_qr :: proc(d: ^Decoder) -> (q: Picture_Qr, ok: bool) {
 	for _ in 0 ..< 500 {
 		if q, ok = decoder_take_qr(d); ok { return }
-		threads.sleep_milliseconds(5)
+		threads.sleep(5 * time.Millisecond)
 	}
 	return
 }
@@ -109,7 +110,7 @@ decoder_wait_qr :: proc(d: ^Decoder) -> (q: Picture_Qr, ok: bool) {
 // that is not ok.
 @(test)
 a_picture_is_decoded_beside_the_window :: proc(t: ^testing.T) {
-	dir := fmt.printf_alloc(context.temp_allocator, "%s/papier_test_decoder_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(os.get_pid()))
+	dir := fmt.temp("{}/papier_test_decoder_{}", fsx.temp_dir(context.temp_allocator), os.pid())
 	fsx.remove_tree(dir)
 	defer fsx.remove_tree(dir)
 	store: history.Store
@@ -143,7 +144,7 @@ a_picture_is_decoded_beside_the_window :: proc(t: ^testing.T) {
 decoder_wait :: proc(d: ^Decoder) -> (p: Decoded, ok: bool) {
 	for _ in 0 ..< 500 {
 		if p, ok = decoder_take(d); ok { return }
-		threads.sleep_milliseconds(5)
+		threads.sleep(5 * time.Millisecond)
 	}
 	return
 }
@@ -152,7 +153,7 @@ decoder_wait :: proc(d: ^Decoder) -> (p: Decoded, ok: bool) {
 // is not there reported, so that it is asked no more.
 @(test)
 thumbnails_are_made_for_the_rows_in_view :: proc(t: ^testing.T) {
-	dir := fmt.printf_alloc(context.temp_allocator, "%s/papier_test_thumbs_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(os.get_pid()))
+	dir := fmt.temp("{}/papier_test_thumbs_{}", fsx.temp_dir(context.temp_allocator), os.pid())
 	fsx.remove_tree(dir)
 	defer fsx.remove_tree(dir)
 	store: history.Store
@@ -168,12 +169,12 @@ thumbnails_are_made_for_the_rows_in_view :: proc(t: ^testing.T) {
 	decoder_start(&d, nil)
 	defer decoder_stop(&d)
 	decoder_want_thumbs(&d, {{history.hash_bytes(big), dir, "image/png"}, {history.hash_bytes(small), dir, "image/png"}, {999, dir, "image/png"}})
-	got := collections.array_alloc_make(context.allocator, Thumb, 0)
-	defer { for &m in collections.array_alloc_slice(&got) { thumb_free(&m) }; collections.array_alloc_destroy(&got) }
+	got := collections.array_make(Thumb, 0, context.allocator)
+	defer { for &m in collections.to_slice(&got) { thumb_free(&m) }; collections.destroy(&got) }
 	for _ in 0 ..< 500 {
-		collections.array_alloc_append_slice(&got, decoder_take_thumbs(&d))
+		collections.append_slice(&got, decoder_take_thumbs(&d))
 		if got.count == 3 { break }
-		threads.sleep_milliseconds(5)
+		threads.sleep(5 * time.Millisecond)
 	}
 	testing.expect_value(t, got.count, 3)
 	if got.count != 3 { return }

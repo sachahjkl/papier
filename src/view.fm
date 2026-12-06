@@ -130,8 +130,8 @@ view_arrived :: proc(app: ^App, v: ^History_View) -> bool {
 		history_list_free(&app.list)
 		app.list, app.list_next, app.has_list_next = app.list_next, {}, false
 	}
-	collections.array_alloc_destroy(&app.shown)
-	collections.array_alloc_destroy(&app.ids)
+	collections.destroy(&app.shown)
+	collections.destroy(&app.ids)
 	app.shown, app.ids = v.shown, v.ids
 	v.shown, v.ids = {}, {}
 	app.ids_version += 1
@@ -165,7 +165,7 @@ selected :: proc(app: ^App) -> ^history.Entry {
 
 // The entry `id` of the list shown (nil: not there).
 list_entry :: proc(app: ^App, id: u64) -> ^history.Entry {
-	at, ok := collections.map_alloc_get(&app.list.at, id)
+	at, ok := collections.get(&app.list.at, id)
 	return ok ? &app.list.entries.data[at] : nil
 }
 
@@ -193,7 +193,7 @@ select_row :: proc(app: ^App, row: int) {
 }
 
 // The rows as the selection sees them now (a view that came, an entry removed: the list's copy is the last build's).
-list_rows_now :: proc(app: ^App) -> ui.Item_Rows { return {count = app.ids.count, ids = collections.array_alloc_slice(&app.ids)} }
+list_rows_now :: proc(app: ^App) -> ui.Item_Rows { return {count = app.ids.count, ids = collections.to_slice(&app.ids)} }
 
 set_filter :: proc(app: ^App, f: Filter) {
 	if app.filter == f { return }
@@ -208,7 +208,7 @@ toggle_pin :: proc(app: ^App, e: ^history.Entry) {
 	e.pinned = pinned
 	app.list.pinned += pinned ? 1 : -1
 	if app.has_list_next {
-		if at, ok := collections.map_alloc_get(&app.list_next.at, e.id); ok && app.list_next.entries.data[at].pinned != pinned {
+		if at, ok := collections.get(&app.list_next.at, e.id); ok && app.list_next.entries.data[at].pinned != pinned {
 			app.list_next.entries.data[at].pinned = pinned
 			app.list_next.pinned += pinned ? 1 : -1
 		}
@@ -222,10 +222,10 @@ remove_entry :: proc(app: ^App, id: u64) {
 	watcher_send(&app.watcher, {verb = .Delete, id = id})
 	app.query_seq += 1
 	reader_forget(&app.reader, id, app.query_seq)
-	for row_id, row in collections.array_alloc_slice(&app.ids) {
+	for row_id, row in collections.to_slice(&app.ids) {
 		if row_id != id { continue }
-		collections.array_alloc_ordered_remove(&app.shown, row)
-		collections.array_alloc_ordered_remove(&app.ids, row)
+		collections.ordered_remove(&app.shown, row)
+		collections.ordered_remove(&app.ids, row)
 		app.ids_version += 1
 		break
 	}
@@ -397,7 +397,7 @@ build_page :: proc(app: ^App, em: f32) {
 // An icon of Lucide, `size` ems wide.
 glyph :: proc(app: ^App, g: string, width: f32, fg: Maybe(ui.Color) = nil) {
 	ui.next({width = ui.px(width), height = ui.pct(1), font = app.icons, text_align = .Center, fg = fg})
-	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.printf_alloc(context.temp_allocator, "%s###g%d", fmt.value(g), fmt.value(ui.parent_box().child_count)))
+	ui.build_box({.Draw_Text, .No_Text_Trunc}, fmt.temp("{}###g{}", g, ui.parent_box().child_count))
 }
 
 // A small button with a Lucide icon; its tooltip says what it does. `act`: the action it runs, whose act name it states
@@ -455,8 +455,8 @@ build_title :: proc(app: ^App, em: f32) {
 			}
 		}
 		if q := ui.line_edit_string(&app.search); q != app.query {
-			memory.allocator_free_string(context.allocator, app.query)
-			app.query = strings.clone_or_empty(context.allocator, q)
+			memory.free(app.query, context.allocator)
+			app.query = strings.clone(q, context.allocator) or_else ""
 			refilter(app, reset = true)
 		}
 		// a grip between the search and the filters: the window is moved from there (an empty part of the title bar)
@@ -548,7 +548,7 @@ build_body :: proc(app: ^App, em: f32) {
 @(private = "file")
 build_list :: proc(app: ^App, em: f32, folded: bool) {
 	drag_build_begin(app)
-	rows, ok := ui.vlist("###list", &app.vl, collections.array_alloc_slice(&app.ids), ids_version = app.ids_version)
+	rows, ok := ui.vlist("###list", &app.vl, collections.to_slice(&app.ids), ids_version = app.ids_version)
 	if !ok { return }
 	now := now_ms()
 	thumbs_begin(app)
@@ -587,12 +587,12 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 			if i < 9 && len(app.query) == 0 {
 				if ui.tags("weak") {
 					ui.next({width = ui.text_size(em * 0.3), height = ui.pct(1)})
-					if ui.style({font_size = em * 0.8}) { ui.label(fmt.printf_alloc(context.temp_allocator, "Alt+%d###n", fmt.value(i + 1))) }
+					if ui.style({font_size = em * 0.8}) { ui.label(fmt.temp("Alt+{}###n", i + 1)) }
 				}
 			}
 			if ui.tags("weak") {
 				ui.next({width = ui.text_size(em * 0.5), height = ui.pct(1)})
-				if ui.style({font_size = em * 0.85}) { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###a", fmt.value(timefmt.age(f64(now - e.time_ms))))) }
+				if ui.style({font_size = em * 0.85}) { ui.label(fmt.temp("{}###a", timefmt.age(f64(now - e.time_ms)))) }
 			}
 		}
 		if i == app.vl.sel { app.sel_rect = row.box.rect }
@@ -609,7 +609,7 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 5)})
 			if ui.style({text_align = .Center}) {
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###empty", fmt.value(app.list.entries.count == 0 ? i18n.tr("Nothing copied yet: copy something, it shows here.") : i18n.tr("No entry matches."))))
+				ui.label(fmt.temp("{}###empty", app.list.entries.count == 0 ? i18n.tr("Nothing copied yet: copy something, it shows here.") : i18n.tr("No entry matches.")))
 			}
 		}
 	}
@@ -637,11 +637,11 @@ build_status :: proc(app: ^App, em: f32) {
 				} else if msg == "" || ui.now_ms() > app.status_until {
 					// (the English says "1 of 1 entries", "1 pinned" either way: its two forms are one)
 					total := app.list.entries.count
-					msg = fmt.printf_alloc(context.temp_allocator, i18n.tr(total, "%d of %d entries", "%d of %d entries"), fmt.value(app.shown.count), fmt.value(total))
+					msg = fmt.temp(i18n.tr(total, "{} of {} entries", "{} of {} entries"), app.shown.count, total)
 					// (counted by the reader with the list, and kept by a pin: not counted here at each frame)
-					if PINS { msg = fmt.printf_alloc(context.temp_allocator, i18n.tr(app.list.pinned, "%s · %d pinned", "%s · %d pinned"), fmt.value(msg), fmt.value(app.list.pinned)) }
+					if PINS { msg = fmt.temp(i18n.tr(app.list.pinned, "{} · {} pinned", "{} · {} pinned"), msg, app.list.pinned) }
 				}
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###status", fmt.value(msg)))
+				ui.label(fmt.temp("{}###status", msg))
 				// (the hints, most useful first, as many as the room beside the status leaves: a narrow window or a
 				// language with longer words drops the last ones instead of running off the window; the update's
 				// badge takes its room first, so the status is never cut)
@@ -658,7 +658,7 @@ build_status :: proc(app: ^App, em: f32) {
 					room -= w
 					ui.kbd(key)
 					ui.next({width = ui.text_size(em * 0.3)})
-					ui.label(fmt.printf_alloc(context.temp_allocator, "%s###h%d", fmt.value(label), fmt.value(i)))
+					ui.label(fmt.temp("{}###h{}", label, i))
 					ui.space(ui.SPACE_2)
 				}
 			}
@@ -672,9 +672,9 @@ build_status :: proc(app: ^App, em: f32) {
 
 view_clear :: proc(app: ^App) {
 	if app.view.has_tex { render.destroy_texture(&app.shared.r, app.view.tex) }
-	memory.allocator_free_string(context.allocator, app.view.text)
-	collections.array_alloc_destroy(&app.view.runs)
-	memory.allocator_free_string(os.heap_allocator(), app.view.qr)
+	memory.free(app.view.text, context.allocator)
+	collections.destroy(&app.view.runs)
+	memory.free(app.view.qr, os.heap_allocator())
 	app.view = {}
 }
 
@@ -716,7 +716,7 @@ view_decoded :: proc(app: ^App) -> bool {
 	// (the code's text comes after its picture, for the same entry: kept while that entry is shown)
 	defer if q, ok := decoder_take_qr(&app.decoder); ok {
 		if app.view.has_tex && q.id == app.view.id {
-			memory.allocator_free_string(os.heap_allocator(), app.view.qr)
+			memory.free(app.view.qr, os.heap_allocator())
 			app.view.qr, q.text = q.text, ""
 			changed = true
 		}
@@ -731,8 +731,8 @@ view_decoded :: proc(app: ^App) -> bool {
 	if !p.ok {
 		if e != nil && e.id == p.id && app.view.image < len(e.reps) {
 			r := e.reps[app.view.image]
-			msg := p.missing ? i18n.tr("%s, %s: the image is no longer in the history") : i18n.tr("%s, %s: no preview for this format")
-			app.view.text = fmt.printf_alloc(context.allocator, msg, fmt.value(r.mime), fmt.value(size_text(r.size)))
+			msg := p.missing ? i18n.tr("{}, {}: the image is no longer in the history") : i18n.tr("{}, {}: no preview for this format")
+			app.view.text = fmt.to_string(msg, r.mime, size_text(r.size))
 		}
 		return true
 	}
@@ -764,23 +764,23 @@ build_view_body :: proc(app: ^App, em: f32) {
 		ui.space(ui.SPACE_2)
 		glyph(app, KIND_ICONS[e.kind], em * 1.6, ui.color("accent"))
 		ui.next({width = ui.text_size(em * 0.3), height = ui.pct(1)})
-		ui.label(fmt.printf_alloc(context.temp_allocator, "%s###kind", fmt.value(i18n.tr(KIND_LABELS[e.kind]))))
+		ui.label(fmt.temp("{}###kind", i18n.tr(KIND_LABELS[e.kind])))
 		if ui.tags("weak") {
 			// (content: what the entry is, its size and age, to copy as the text is)
 			ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Selectable}})
 			if ui.style({font_size = em * 0.88}) {
 				lang := loaded_for(app, e) ? form_label(app.loaded) : ""
-				if lang != "" { lang = fmt.printf_alloc(context.temp_allocator, "%s · ", fmt.value(lang)) }
+				if lang != "" { lang = fmt.temp("{} · ", lang) }
 				age := timefmt.age(f64(now_ms() - e.time_ms))
-				if age != "now" { age = fmt.printf_alloc(context.temp_allocator, i18n.tr("%s ago"), fmt.value(age)) }   // ("now": less than a minute)
-				types := fmt.printf_alloc(context.temp_allocator, i18n.tr(len(e.reps), "%d type", "%d types"), fmt.value(len(e.reps)))
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s%s · %s · %s###meta", fmt.value(lang), fmt.value(size_text(history.entry_size(e^))), fmt.value(types), fmt.value(age)))
+				if age != "now" { age = fmt.temp(i18n.tr("{} ago"), age) }   // ("now": less than a minute)
+				types := fmt.temp(i18n.tr(len(e.reps), "{} type", "{} types"), len(e.reps))
+				ui.label(fmt.temp("{}{} · {} · {}###meta", lang, size_text(history.entry_size(e^)), types, age))
 			}
 		}
 		// (Copy, Pin and Remove act on the entries selected, these buttons on the entry shown: they are the action only
 		// while it acts on that entry alone)
 		n := app.vl.selected.count
-		on_e := n == 0 || (n == 1 && collections.map_alloc_has(&app.vl.selected, e.id))
+		on_e := n == 0 || (n == 1 && collections.has(&app.vl.selected, e.id))
 		if icon_action(app, "copy", lucide.COPY, action_tip(.Copy), em, action_if(on_e, .Copy)) { entry_copy(app, e.id) }
 		if e.kind == .Text || e.kind == .Html {
 			if icon_action(app, "edit", lucide.EDIT, action_tip(.Edit), em, .Edit) { edit_begin(app, e) }
@@ -789,14 +789,14 @@ build_view_body :: proc(app: ^App, em: f32) {
 		// (Markdown: rendered or its source, the choice kept for the session)
 		if loaded_for(app, e) && app.loaded.form == .Markdown {
 			tip := app.markdown_source ? i18n.tr("Show it rendered") : i18n.tr("Show the source")
-			if icon_action(app, "mdsource", app.markdown_source ? lucide.EYE : lucide.FILE_CODE, fmt.printf_alloc(context.temp_allocator, "%s (%s)", fmt.value(tip), fmt.value(ui.command_shortcut(ACTIONS[.Toggle_Markdown_Source]))), em, .Toggle_Markdown_Source) {
+			if icon_action(app, "mdsource", app.markdown_source ? lucide.EYE : lucide.FILE_CODE, fmt.temp("{} ({})", tip, ui.command_shortcut(ACTIONS[.Toggle_Markdown_Source])), em, .Toggle_Markdown_Source) {
 				action_run(app, .Toggle_Markdown_Source)
 			}
 		}
 		// (an image: the code it holds, its text; images have no "Show as a QR code", so the icon is free)
 		if image_qr(app, e) != "" && icon_action(app, "qrcontent", lucide.QR_CODE, action_tip(.Copy_Qr_Content), em, .Copy_Qr_Content) { action_run(app, .Copy_Qr_Content) }
 		if e.kind == .Image && ocr_offered(app) && icon_action(app, "ocr", lucide.FILE_TEXT, action_tip(.Copy_Image_Text), em, .Copy_Image_Text) { action_run(app, .Copy_Image_Text) }
-		if PINS && icon_action(app, "pin", e.pinned ? lucide.PIN_OFF : lucide.PIN, fmt.printf_alloc(context.temp_allocator, "%s (%s)", fmt.value(e.pinned ? i18n.tr("Unpin") : i18n.tr("Pin")), fmt.value(ui.command_shortcut(ACTIONS[.Pin]))), em, action_if(on_e, .Pin)) { toggle_pin(app, e) }
+		if PINS && icon_action(app, "pin", e.pinned ? lucide.PIN_OFF : lucide.PIN, fmt.temp("{} ({})", e.pinned ? i18n.tr("Unpin") : i18n.tr("Pin"), ui.command_shortcut(ACTIONS[.Pin])), em, action_if(on_e, .Pin)) { toggle_pin(app, e) }
 		if icon_action(app, "delete", lucide.TRASH_2, action_tip(.Remove), em, action_if(on_e, .Remove)) { remove_entry(app, e.id); return }
 		ui.space(ui.SPACE_2)
 	}
@@ -808,7 +808,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
 				ui.next({width = ui.text_size(), height = ui.pct(1)})
-				ui.label(fmt.printf_alloc(context.temp_allocator, "%s###ocr_label", fmt.value(i18n.tr("Reading the text of the image…"))))
+				ui.label(fmt.temp("{}###ocr_label", i18n.tr("Reading the text of the image…")))
 			}
 			ui.space(ui.SPACE_3)
 			ui.next({width = ui.fill(), height = ui.px(max(f32(3), f32(int(em * 0.3))))})
@@ -849,7 +849,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 				ui.wake_within(&app.main.state, int(LOADING_SHOWN_AFTER_MS - waited) + 1)
 			} else if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 5)})
-				if ui.style({text_align = .Center}) { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###loading", fmt.value(i18n.tr("Loading…")))) }
+				if ui.style({text_align = .Center}) { ui.label(fmt.temp("{}###loading", i18n.tr("Loading…"))) }
 			}
 			return
 		}
@@ -857,7 +857,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 	if app.view.loading {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 5)})
-			if ui.style({text_align = .Center}) { ui.label(fmt.printf_alloc(context.temp_allocator, "%s###loading", fmt.value(i18n.tr("Loading the image…")))) }
+			if ui.style({text_align = .Center}) { ui.label(fmt.temp("{}###loading", i18n.tr("Loading the image…"))) }
 		}
 		return
 	}
@@ -874,14 +874,14 @@ build_view_body :: proc(app: ^App, em: f32) {
 				if has_code {
 					// (coloured once per answer and per theme, not at each frame: runs point into app.loaded's text)
 					if app.view.runs_for != {e.id, e.key} {
-						if app.view.runs.allocator.procedure == nil { app.view.runs = collections.array_alloc_make(context.allocator, ui.Rich_Run, 0) }
-						collections.array_alloc_clear(&app.view.runs)
+						if app.view.runs.allocator.procedure == nil { app.view.runs = collections.array_make(ui.Rich_Run, 0, context.allocator) }
+						collections.clear(&app.view.runs)
 						ui.code_runs(text, code, {}, &app.view.runs)
 						app.view.runs_for = {e.id, e.key}
 					}
-					ui.rich_paragraph(fmt.printf_alloc(context.temp_allocator, "###code%d", fmt.value(e.id)), collections.array_alloc_slice(&app.view.runs))
+					ui.rich_paragraph(fmt.temp("###code{}", e.id), collections.to_slice(&app.view.runs))
 				} else {
-					ui.paragraph(fmt.printf_alloc(context.temp_allocator, "%s###body%d", fmt.value(text), fmt.value(e.id)))
+					ui.paragraph(fmt.temp("{}###body{}", text, e.id))
 				}
 			}
 			ui.space(ui.SPACE_3)
@@ -921,7 +921,7 @@ build_markdown :: proc(app: ^App, l: ^Loaded_Entry, em: f32) {
 				u.cfg = markdown.View_Options{user = u, link = markdown_link}
 				cfg := u.cfg
 				cfg.code = markdown_code
-				markdown.view(l.markdown, fmt.printf_alloc(context.temp_allocator, "md%d", fmt.value(l.id)), l.source, cfg)
+				markdown.view(l.markdown, fmt.temp("md{}", l.id), l.source, cfg)
 			}
 			ui.space(ui.SPACE_3)
 		}
@@ -936,7 +936,7 @@ markdown_link :: proc(user: rawptr, url: string) {
 	app := (^Markdown_User)(user).app
 	target := strings.trim_space(url)
 	if !is_address(target) && !strings.has_prefix(target, "mailto:") {
-		say(app, i18n.tr("Only web and mail addresses open: %s"), fmt.value(one_line(target, 60)))
+		say(app, i18n.tr("Only web and mail addresses open: {}"), one_line(target, 60))
 		return
 	}
 	reader_job(&app.reader, {kind = .Open_Url, text = target})
@@ -949,16 +949,16 @@ build_diff :: proc(app: ^App, l: ^Loaded_Entry, em: f32) {
 	o := diff.View_Options{font = ui.mono_font(), size = em * 0.95}
 	if l.has_code { o.language = l.code }
 	ui.next({width = ui.fill(), height = ui.fill()})
-	diff.view(fmt.printf_alloc(context.temp_allocator, "###diff%d", fmt.value(l.id)), l.diff, .Stacked, o)
+	diff.view(fmt.temp("###diff{}", l.id), l.diff, .Stacked, o)
 }
 
 size_text :: proc(n: int, allocator: Allocator = context.temp_allocator) -> string {
 	switch {
-	case n < 1024:        return fmt.printf_alloc(allocator, i18n.tr("%d B"), fmt.value(n))
+	case n < 1024:        return fmt.to_string(i18n.tr("{} B"), n, allocator = allocator)
 	// (the number with the language's decimal mark: "1,5 Ko" in French)
-	case n < 1024 * 1024: return fmt.printf_alloc(allocator, i18n.tr("%s KB"), fmt.value(i18n.decimal(f64(n) / 1024, 1)))
+	case n < 1024 * 1024: return fmt.to_string(i18n.tr("{} KB"), i18n.decimal(f64(n) / 1024, 1), allocator = allocator)
 	}
-	return fmt.printf_alloc(allocator, i18n.tr("%s MB"), fmt.value(i18n.decimal(f64(n) / (1024 * 1024), 1)))
+	return fmt.to_string(i18n.tr("{} MB"), i18n.decimal(f64(n) / (1024 * 1024), 1), allocator = allocator)
 }
 
 // A hint of the status bar: a key, named as the keyboards of the language print it (ui.chord_text), and what it does

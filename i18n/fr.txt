@@ -94,10 +94,10 @@ fr Redémarrer Papier
 en Quit Papier
 fr Quitter Papier
 
-en Removed %d entry
-en+ Removed %d entries
-fr %d élément supprimé
-fr+ %d éléments supprimés
+en Removed {} entry
+en+ Removed {} entries
+fr {} élément supprimé
+fr+ {} éléments supprimés
 
 en Copied the QR code's content
 fr Contenu du code QR copié
@@ -108,14 +108,14 @@ fr Les touches de Papier
 en The preferences cannot be written
 fr Les réglages ne peuvent pas être enregistrés
 
-en %q is not a shortcut: click the field and press the keys.
-fr %q n'est pas un raccourci : cliquez dans le champ et appuyez sur les touches.
+en {:q} is not a shortcut: click the field and press the keys.
+fr {:q} n'est pas un raccourci : cliquez dans le champ et appuyez sur les touches.
 
-en %s cannot be used: Windows or another program holds it, or this keyboard has no such key. Choose other keys.
-fr %s est indisponible : Windows ou un autre programme l'utilise, ou ce clavier n'a pas cette touche. Choisissez d'autres touches.
+en {} cannot be used: Windows or another program holds it, or this keyboard has no such key. Choose other keys.
+fr {} est indisponible : Windows ou un autre programme l'utilise, ou ce clavier n'a pas cette touche. Choisissez d'autres touches.
 
-en The shortcut does not work: %s
-fr Le raccourci ne fonctionne pas : %s
+en The shortcut does not work: {}
+fr Le raccourci ne fonctionne pas : {}
 
 en The image cannot be read
 fr L'image ne peut pas être lue
@@ -123,16 +123,16 @@ fr L'image ne peut pas être lue
 en No text in the image
 fr Aucun texte dans l'image
 
-en Copied the text of the image (%d line)
-en+ Copied the text of the image (%d lines)
-fr Texte de l'image copié (%d ligne)
-fr+ Texte de l'image copié (%d lignes)
+en Copied the text of the image ({} line)
+en+ Copied the text of the image ({} lines)
+fr Texte de l'image copié ({} ligne)
+fr+ Texte de l'image copié ({} lignes)
 
 en Show the history
 fr Afficher l'historique
 
-en Not a diagram: %s
-fr Pas un diagramme : %s
+en Not a diagram: {}
+fr Pas un diagramme : {}
 
 en A diagram
 fr Un diagramme
@@ -155,15 +155,15 @@ fr Enregistré
 en Editing
 fr Modification
 
-en %d characters
-en+ %d characters
-fr %d caractère
-fr+ %d caractères
+en {} characters
+en+ {} characters
+fr {} caractère
+fr+ {} caractères
 
-en %d lines
-en+ %d lines
-fr %d ligne
-fr+ %d lignes
+en {} lines
+en+ {} lines
+fr {} ligne
+fr+ {} lignes
 
 en  · saved as text
 fr  · enregistré en texte
@@ -177,26 +177,26 @@ fr Annuler
 en The entry's text
 fr Le texte de l'élément
 
-en Copy the %d text as one
-en+ Copy the %d texts as one
-fr Copier le %d texte en un seul
-fr+ Copier les %d textes en un seul
+en Copy the {} text as one
+en+ Copy the {} texts as one
+fr Copier le {} texte en un seul
+fr+ Copier les {} textes en un seul
 
-en Pin or unpin the %d entry
-en+ Pin or unpin the %d entries
-fr Épingler ou désépingler le %d élément
-fr+ Épingler ou désépingler les %d éléments
+en Pin or unpin the {} entry
+en+ Pin or unpin the {} entries
+fr Épingler ou désépingler le {} élément
+fr+ Épingler ou désépingler les {} éléments
 
-en Remove the %d entry
-en+ Remove the %d entries
-fr Supprimer le %d élément
-fr+ Supprimer les %d éléments
+en Remove the {} entry
+en+ Remove the {} entries
+fr Supprimer le {} élément
+fr+ Supprimer les {} éléments
 
 en Open with
 fr Ouvrir avec
 
-en %s (default)
-fr %s (par défaut)
+en {} (default)
+fr {} (par défaut)
 
 en Show in folder
 fr Afficher dans le dossier
@@ -225,22 +225,22 @@ fr L'historique ne peut pas être lu
 en The entry is gone
 fr L'élément n'existe plus
 
-en Copied %d entry
-en+ Copied %d entries
-fr %d élément copié
-fr+ %d éléments copiés
+en Copied {} entry
+en+ Copied {} entries
+fr {} élément copié
+fr+ {} éléments copiés
 
-en Saved %s
-fr %s enregistré
+en Saved {}
+fr {} enregistré
 
-en %s cannot be written
-fr %s ne peut pas être écrit
+en {} cannot be written
+fr {} ne peut pas être écrit
 
 en The entry cannot be written to a file
 fr L'élément ne peut pas être écrit dans un fichier
 
-en No program opens %s
-fr Aucun programme n'ouvre %s
+en No program opens {}
+fr Aucun programme n'ouvre {}
 
 en The program does not start
 fr Le programme ne démarre pas
@@ -443,29 +443,29 @@ fr Aucun élément ne correspond.
 en Reading the text of the image…
 fr Lecture du texte de l'image…
 
-en %d of %d entries
-en+ %d of %d entries
-fr %d sur %d élément
-fr+ %d sur %d éléments
+en {} of {} entries
+en+ {} of {} entries
+fr {} sur {} élément
+fr+ {} sur {} éléments
 
-en %s · %d pinned
-en+ %s · %d pinned
-fr %s · %d épinglé
-fr+ %s · %d épinglés
+en {} · {} pinned
+en+ {} · {} pinned
+fr {} · {} épinglé
+fr+ {} · {} épinglés
 
-en %s, %s: the image is no longer in the history
-fr %s, %s : l'image n'est plus dans l'historique
+en {}, {}: the image is no longer in the history
+fr {}, {} : l'image n'est plus dans l'historique
 
-en %s, %s: no preview for this format
-fr %s, %s : pas d'aperçu pour ce format
+en {}, {}: no preview for this format
+fr {}, {} : pas d'aperçu pour ce format
 
-en %s ago
-fr il y a %s
+en {} ago
+fr il y a {}
 
-en %d type
-en+ %d types
-fr %d format
-fr+ %d formats
+en {} type
+en+ {} types
+fr {} format
+fr+ {} formats
 
 en Show it rendered
 fr Afficher le rendu
@@ -479,17 +479,17 @@ fr Chargement…
 en Loading the image…
 fr Chargement de l'image…
 
-en Only web and mail addresses open: %s
-fr Seules les adresses web et de courriel s'ouvrent : %s
+en Only web and mail addresses open: {}
+fr Seules les adresses web et de courriel s'ouvrent : {}
 
-en %d B
-fr %d o
+en {} B
+fr {} o
 
-en %s KB
-fr %s Ko
+en {} KB
+fr {} Ko
 
-en %s MB
-fr %s Mo
+en {} MB
+fr {} Mo
 
 en copy
 fr copier

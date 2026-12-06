@@ -35,11 +35,12 @@ prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator =
 		image = config.bool_of(p, "capture.image"), files = config.bool_of(p, "capture.files"),
 		ignore_secrets = config.bool_of(p, "capture.ignore_secrets"),
 	}
-	ignore := collections.array_alloc_make(allocator, string, 0)
-	for m in strings.split_alloc(context.temp_allocator, config.string_of(p, "capture.ignore_mimes"), ",") {
-		if t := strings.trim_space(m); t != "" { collections.array_alloc_append(&ignore, strings.clone_or_empty(allocator, t)) }
+	ignore := collections.array_make(string, 0, allocator)
+	raw_mimes, _ := strings.split(config.string_of(p, "capture.ignore_mimes"), ",", context.temp_allocator)
+	for m in raw_mimes {
+		if t := strings.trim_space(m); t != "" { collections.append(&ignore, strings.clone(t, allocator) or_else "") }
 	}
-	s.capture.ignore_mimes = collections.array_alloc_slice(&ignore)
+	s.capture.ignore_mimes = collections.to_slice(&ignore)
 	s.primary = config.bool_of(p, "capture.primary")
 	s.max_bytes = int(config.int_of(p, "capture.size_limit"))
 	s.keep = config.bool_of(p, "clipboard.keep")

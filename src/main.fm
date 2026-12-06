@@ -54,12 +54,12 @@ main :: proc() {
 run :: proc(all_args: []string) -> cli.Exit {
 	// (before anything reads the folders: the settings, the history and the licence of an older papier move once into
 	// the vendor's folder; the log is not open yet, so a failure goes to the standard error)
-	if _, why := platform.user_dirs_move(APP_NAME, APP_FOLDER); why != "" { errf("papier: %s", fmt.value(why)) }
+	if _, why := platform.user_dirs_move(APP_NAME, APP_FOLDER); why != "" { errf("papier: {}", why) }
 	prefs: config.Prefs
 	args_arr, problems := prefs_open(&prefs, all_args)
 	defer config.prefs_destroy(&prefs)
-	for p in collections.array_alloc_slice(&problems) { errf("papier: %s", fmt.value(p)) }
-	args := collections.array_alloc_slice(&args_arr)
+	for p in collections.to_slice(&problems) { errf("papier: {}", p) }
+	args := collections.to_slice(&args_arr)
 	// (--install, --uninstall and --status: no window, whether papier runs or not; --setup is a verb below: the running
 	// papier shows it)
 	if cmd, _ := setup.command_of(args); setup.command_alone(cmd) {
@@ -71,7 +71,7 @@ run :: proc(all_args: []string) -> cli.Exit {
 	case "", "--hidden", "toggle", "--setup":
 		return start(&prefs, verb)
 	case "show", "hide", "quit", "copy", "pin", "unpin", "delete", "clear", "reload":
-		c, ok := command_parse(strings.join(context.temp_allocator, args, " ") or_else "")
+		c, ok := command_parse(strings.join(args, " ", context.temp_allocator) or_else "")
 		if !ok { errs(USAGE); return .Usage }
 		if !command_send(c) { errln("papier: papier does not run (start it with: papier --hidden)"); return .Failed }
 		return .Done
@@ -80,7 +80,7 @@ run :: proc(all_args: []string) -> cli.Exit {
 	case "prefs":   return cmd_prefs(&prefs)
 	case "set":     return cmd_set(&prefs, rest)
 	case "version", "--version":
-		outf("papier %s", fmt.value(APP_VERSION))
+		outf("papier {}", APP_VERSION)
 		return .Done
 	case "help", "-h", "--help":
 		outs(USAGE)
@@ -97,7 +97,7 @@ start :: proc(prefs: ^config.Prefs, verb: string) -> cli.Exit {
 	message := hidden ? instance.MESSAGE_PING : verb == "toggle" ? "toggle" : verb == "--setup" ? "setup" : "show"
 	// (Wayland: the launcher's token goes with it, so the running papier's window gets the keyboard)
 	if token := platform.activation_token_from_env(context.temp_allocator); token != "" && !hidden && !strings.contains_any(token, " \n") {
-		message = fmt.printf_alloc(context.temp_allocator, "%s %s", fmt.value(message), fmt.value(token))
+		message = fmt.temp("{} {}", message, token)
 	}
 	outcome, owner := instance.acquire({name = DAEMON_NAME}, transmute([]u8)message)
 	switch outcome {
@@ -116,13 +116,13 @@ open_store :: proc(prefs: ^config.Prefs, s: ^history.Store) -> bool {
 	#if target.OS == .Windows {
 		// (no watcher in this process: the system's history read here, once)
 		if err := history.system_read_once(classify); err != .None {
-			errf("papier: %s", fmt.value(history.SYSTEM_ERROR_TEXT[err]))
+			errf("papier: {}", history.SYSTEM_ERROR_TEXT[err])
 			return false
 		}
 	}
 	settings := prefs_read(prefs, context.temp_allocator)
 	ok, why := history.open(s, history_dir(settings.persist))
-	if !ok { errf("papier: the history cannot be opened: %s", fmt.value(why)) }
+	if !ok { errf("papier: the history cannot be opened: {}", why) }
 	return ok
 }
 
@@ -136,7 +136,7 @@ cmd_list :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	now := now_ms()
 	entries := history.entries_slice(&s)
 	for e in entries[:min(count, len(entries))] {
-		outf("%d\t%s%s\t%s\t%s", fmt.value(e.id), fmt.value(history.KIND_NAMES[e.kind]), fmt.value(e.pinned ? "*" : ""), fmt.value(timefmt.age(f64(now - e.time_ms))), fmt.value(one_line(e.preview, 100)))
+		outf("{}\t{}{}\t{}\t{}", e.id, history.KIND_NAMES[e.kind], e.pinned ? "*" : "", timefmt.age(f64(now - e.time_ms)), one_line(e.preview, 100))
 	}
 	return .Done
 }
@@ -150,7 +150,7 @@ cmd_get :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	if !open_store(prefs, &s) { return .Failed }
 	defer history.close(&s)
 	at := history.find(&s, id)
-	if at < 0 { errf("papier: no entry %d", fmt.value(id)); return .Failed }
+	if at < 0 { errf("papier: no entry {}", id); return .Failed }
 	e := s.entries.data[at]
 	rep := -1
 	if len(args) > 1 {
@@ -158,7 +158,7 @@ cmd_get :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	} else {
 		for r, i in e.reps { if r.hash == e.key { rep = i; break } }
 	}
-	if rep < 0 { errf("papier: entry %d has no such type", fmt.value(id)); return .Failed }
+	if rep < 0 { errf("papier: entry {} has no such type", id); return .Failed }
 	data := history.blob_read(&s, e.reps[rep].hash, context.temp_allocator)
 	if data == nil { errln("papier: the entry's data is gone"); return .Failed }
 	outs(string(data))
@@ -170,7 +170,7 @@ cmd_prefs :: proc(prefs: ^config.Prefs) -> cli.Exit {
 	for name in config.sorted_names(prefs) {
 		r := config.ref_of(prefs, name)
 		e := config.entry(prefs, r)
-		outf("%s = %s%s\n    %s", fmt.value(name), fmt.value(config.value_string(prefs, r)), fmt.value(config.is_default(prefs, r) ? "" : "   (changed)"), fmt.value(e.def.description))
+		outf("{} = {}{}\n    {}", name, config.value_string(prefs, r), config.is_default(prefs, r) ? "" : "   (changed)", e.def.description)
 	}
 	return .Done
 }
@@ -179,27 +179,27 @@ cmd_prefs :: proc(prefs: ^config.Prefs) -> cli.Exit {
 cmd_set :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	if len(args) != 2 { errs(USAGE); return .Usage }
 	if err := config.set_from_string(prefs, args[0], args[1], .User); err != .None {
-		errf("papier: %s: %s", fmt.value(args[0]), fmt.value(config.set_error_text(err)))
+		errf("papier: {}: {}", args[0], config.set_error_text(err))
 		return .Failed
 	}
 	path := prefs_file()
-	if !config.save_user(prefs, path) { errf("papier: %s cannot be written", fmt.value(path)); return .Failed }
+	if !config.save_user(prefs, path) { errf("papier: {} cannot be written", path); return .Failed }
 	_ = command_send({verb = .Reload})
 	return .Done
 }
 
 // The text on one line: blanks run together, cut after `max_runes` characters with an ellipsis.
 one_line :: proc(text: string, max_runes: int, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.allocator_builder_make(allocator)
+	b := strings.builder_make(0, allocator)
 	n := 0
 	blank := false
 	for c in text {
 		if c == '\n' || c == '\r' || c == '\t' || c == ' ' { blank = true; continue }
-		if blank && b.length > 0 { strings.allocator_builder_append_byte(&b, ' '); n += 1 }
+		if blank && strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ' '); n += 1 }
 		blank = false
-		if n >= max_runes { strings.allocator_builder_append_string(&b, "…"); break }
-		strings.allocator_builder_append_rune(&b, u32(c))
+		if n >= max_runes { strings.builder_write_string(&b, "…"); break }
+		strings.builder_write_rune(&b, c)
 		n += 1
 	}
-	return strings.allocator_builder_to_string(&b)
+	return strings.to_string(&b)
 }

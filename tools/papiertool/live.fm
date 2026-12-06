@@ -31,15 +31,15 @@ Live :: struct {
 }
 
 @(private = "file")
-check :: proc(l: ^Live, ok: bool, what: string, args: ..fmt.Value) {
+check :: proc(l: ^Live, ok: bool, what: string, args: ..any) {
 	l.checks += 1
-	msg := fmt.printf_alloc(context.temp_allocator, what, ..args)
+	msg := fmt.temp(what, ..args)
 	if ok {
-		_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "  ok    %s\n", fmt.value(msg)))
+		fmt.println("  ok    {}", msg)
 		return
 	}
 	l.failures += 1
-	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "  FAIL  %s\n", fmt.value(msg)))
+	fmt.println("  FAIL  {}", msg)
 }
 
 // The window over the DevTools protocol, checked as `what`; a failure says why (the program ended, the port taken...).
@@ -47,8 +47,8 @@ check :: proc(l: ^Live, ok: bool, what: string, args: ..fmt.Value) {
 live_connect :: proc(l: ^Live, what: string) -> (c: cdp.Client, ok: bool) {
 	why: string
 	c, why = toolbox.program_session_connect(&l.session)
-	suffix := why == "" ? "" : fmt.printf_alloc(context.temp_allocator, " (%s)", fmt.value(why))
-	check(l, why == "", "%s%s", fmt.value(what), fmt.value(suffix))
+	suffix := why == "" ? "" : fmt.temp(" ({})", why)
+	check(l, why == "", "{}{}", what, suffix)
 	return c, why == ""
 }
 
@@ -56,8 +56,11 @@ live_connect :: proc(l: ^Live, what: string) -> (c: cdp.Client, ok: bool) {
 @(private = "file")
 entry_of :: proc(list, text: string) -> (fields: []string, ok: bool) {
 	rest := list
-	for line in strings.split_lines_iterator(&rest) {
-		if strings.contains(line, text) { return strings.split_alloc(context.temp_allocator, line, "\t"), true }
+	for line in strings.lines_iterator(&rest) {
+		if strings.contains(line, text) {
+			parts, _ := strings.split(line, "\t", context.temp_allocator)
+			return parts, true
+		}
 	}
 	return
 }
@@ -77,8 +80,8 @@ run_live :: proc(args: []string) -> cli.Exit {
 		}
 	}
 	if no_build {
-		if !os.path_exists(PROGRAM) {
-			_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "papiertool live: %s is not built\n", fmt.value(PROGRAM)))
+		if !os.exists(PROGRAM) {
+			fmt.eprintln("papiertool live: {} is not built", PROGRAM)
 			return .Failed
 		}
 	} else if !papier_build() {
@@ -86,12 +89,12 @@ run_live :: proc(args: []string) -> cli.Exit {
 	}
 	l: Live
 	if why := session_start(&l.session, LIVE_DIR); why != "" {
-		_ = os.write_standard_error(fmt.printf_alloc(context.temp_allocator, "papiertool live: %s\n", fmt.value(why)))
+		fmt.eprintln("papiertool live: {}", why)
 		toolbox.program_session_stop(&l.session)
 		return .Failed
 	}
-	dir := strings.clone_or_empty(context.temp_allocator, l.dir)
-	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "live: papier runs in a headless sway (%s)\n", fmt.value(dir)))
+	dir := strings.clone(l.dir, context.temp_allocator) or_else ""
+	fmt.println("live: papier runs in a headless sway ({})", dir)
 	check(&l, true, "papier --hidden runs and answers")
 	live_clipboard(&l)
 	live_window(&l)
@@ -99,12 +102,12 @@ run_live :: proc(args: []string) -> cli.Exit {
 	live_toggle(&l)
 	live_close(&l)
 	code := toolbox.program_session_stop(&l.session)
-	check(&l, code == 0, "papier quit: it ends, with 0 (%d)", fmt.value(code))
-	log_data, _ := read_file_bytes(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/papier.log", fmt.value(dir)))
-	check(&l, !strings.contains(string(log_data), "error"), "papier wrote no error (%s/papier.log)", fmt.value(dir))
+	check(&l, code == 0, "papier quit: it ends, with 0 ({})", code)
+	log_data, _ := read_file_bytes(context.temp_allocator, fmt.temp("{}/papier.log", dir))
+	check(&l, !strings.contains(string(log_data), "error"), "papier wrote no error ({}/papier.log)", dir)
 	overlay_dir := live_overlay(&l)
-	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "live: %d checks, %d failed\n", fmt.value(l.checks), fmt.value(l.failures)))
-	if !keep && l.failures == 0 { _ = os.remove_tree(dir); _ = os.remove_tree(overlay_dir) }
+	fmt.println("live: {} checks, {} failed", l.checks, l.failures)
+	if !keep && l.failures == 0 { _ = os.remove_all(dir); _ = os.remove_all(overlay_dir) }
 	return toolbox.ended(l.failures == 0)
 }
 
@@ -114,12 +117,12 @@ live_clipboard :: proc(l: ^Live) {
 	TEXT :: "hello from papier live"
 	check(l, copy_and_wait(l, TEXT), "a text copied is in the history")
 	list, _ := run_in(l, PROGRAM, "list", "100")
-	if f, found := entry_of(list, TEXT); found && len(f) > 1 { check(l, f[1] == "text", "its kind is text (%s)", fmt.value(f[1])) }
+	if f, found := entry_of(list, TEXT); found && len(f) > 1 { check(l, f[1] == "text", "its kind is text ({})", f[1]) }
 
 	rich := "rich bold live"
 	check(l, copy_and_wait(l, "<p>rich <b>bold</b> live</p>", "text/html", seen = rich), "HTML copied is in the history, its tags out of the preview")
 	list, _ = run_in(l, PROGRAM, "list", "100")
-	if f, found := entry_of(list, rich); found && len(f) > 1 { check(l, f[1] == "html", "its kind is html (%s)", fmt.value(f[1])) }
+	if f, found := entry_of(list, rich); found && len(f) > 1 { check(l, f[1] == "html", "its kind is html ({})", f[1]) }
 
 	image := "image/png 64 × 64"
 	check(l, copy_and_wait(l, "", "image/png", "assets/logo_64.png", seen = image), "a PNG copied is in the history with its size")
@@ -127,7 +130,7 @@ live_clipboard :: proc(l: ^Live) {
 	file := "/etc/hostname"
 	check(l, copy_and_wait(l, "file:///etc/hostname\r\n", "text/uri-list", seen = file), "a file copied is in the history")
 	list, _ = run_in(l, PROGRAM, "list", "100")
-	if f, found := entry_of(list, file); found && len(f) > 1 { check(l, f[1] == "files", "its kind is files (%s)", fmt.value(f[1])) }
+	if f, found := entry_of(list, file); found && len(f) > 1 { check(l, f[1] == "files", "its kind is files ({})", f[1]) }
 
 	// a password manager's secret, then a marker: once the marker is there, the secret was seen and left out
 	check(l, wl_copy(l, "hunter2-secret", "x-kde-passwordManagerHint"), "wl-copy a secret")
@@ -141,39 +144,39 @@ live_clipboard :: proc(l: ^Live) {
 	check(l, wl_copy(l, TEXT), "wl-copy the first text again")
 	text := TEXT
 	top_is :: proc(list: string, data: rawptr) -> bool {
-		lines := strings.split_alloc(context.temp_allocator, list, "\n")
+		lines, _ := strings.split(list, "\n", context.temp_allocator)
 		return len(lines) > 0 && strings.contains(lines[0], (^string)(data)^)
 	}
 	ok: bool
 	list, ok = wait_list(l, top_is, &text)
 	check(l, ok, "it is first again")
-	check(l, line_count(list) == before, "nothing was added (%d entries, %d before)", fmt.value(line_count(list)), fmt.value(before))
+	check(l, line_count(list) == before, "nothing was added ({} entries, {} before)", line_count(list), before)
 
 	// an entry put back on the clipboard: every type it had
 	if f, found := entry_of(list, image); found && len(f) > 0 {
 		_, code := run_in(l, PROGRAM, "copy", f[0])
-		check(l, code == 0, "papier copy %s", fmt.value(f[0]))
-		deadline := time.tick_add(os.tick_now(), SESSION_WAIT)
+		check(l, code == 0, "papier copy {}", f[0])
+		deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 		types := ""
-		for time.tick_diff(os.tick_now(), deadline) > 0 {
+		for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 			types, _ = run_in(l, "wl-paste", "-l")
 			if strings.contains(types, "image/png") { break }
-			threads.sleep_milliseconds(SESSION_POLL_MS)
+			threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 		}
 		check(l, strings.contains(types, "image/png"), "the clipboard offers image/png")
 		png, _ := run_in(l, "wl-paste", "-t", "image/png")
 		want, _ := read_file_bytes(context.temp_allocator, "assets/logo_64.png")
-		check(l, png == string(want), "its bytes are the file's (%d bytes)", fmt.value(len(png)))
+		check(l, png == string(want), "its bytes are the file's ({} bytes)", len(png))
 	}
 
 	// the clipboard emptied (its owner quit): papier puts the last entry back
 	_, _ = run_in(l, "wl-copy", "--clear")
-	deadline := time.tick_add(os.tick_now(), SESSION_WAIT)
+	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 	types := ""
-	for time.tick_diff(os.tick_now(), deadline) > 0 {
+	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		types, _ = run_in(l, "wl-paste", "-l")
 		if strings.trim_space(types) != "" { break }
-		threads.sleep_milliseconds(SESSION_POLL_MS)
+		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 	check(l, strings.trim_space(types) != "", "an emptied clipboard gets the last entry back")
 }
@@ -214,7 +217,7 @@ live_window :: proc(l: ^Live) {
 	c, ok := live_connect(l, "the window serves the DevTools protocol")
 	if !ok { return }
 	check(l, cdp.wait_for(&c, "hello from papier live", SESSION_WAIT), "the window lists the history")
-	check(l, cdp.shot(&c, fmt.printf_alloc(context.temp_allocator, "%s/window.png", fmt.value(l.dir))), "a picture of the window")
+	check(l, cdp.shot(&c, fmt.temp("{}/window.png", l.dir)), "a picture of the window")
 	check(l, cdp.type_text(&c, "bold"), "type in the search")
 	check(l, cdp.wait_for(&c, "hello from papier live", SESSION_WAIT, gone = true), "the search leaves the other entries out")
 	check(l, cdp.wait_for(&c, "rich bold live", SESSION_WAIT), "and keeps the match")
@@ -242,8 +245,8 @@ live_window :: proc(l: ^Live) {
 	check(l, found && len(f) > 1 && f[1] == "text", "the history has it, as text")
 
 	// a theme chosen in the settings: saved, its folder made when it is not there, and still chosen after the reload
-	cfg := fmt.printf_alloc(context.temp_allocator, "%s/config/FromentSoftware/Papier", fmt.value(l.dir))
-	_ = os.remove_tree(cfg)
+	cfg := fmt.temp("{}/config/FromentSoftware/Papier", l.dir)
+	_ = os.remove_all(cfg)
 	check(l, cdp.key(&c, "ctrl+,"), "Ctrl+,")
 	check(l, cdp.wait_for(&c, "Appearance", SESSION_WAIT), "the settings open")
 	check(l, cdp.key(&c, "ctrl+k"), "Ctrl+K in the settings")
@@ -258,18 +261,18 @@ live_window :: proc(l: ^Live) {
 	check(l, cdp.wait_for(&c, "Graphite", SESSION_WAIT), "the settings show the themes")
 	check(l, cdp.click_text(&c, "Graphite"), "click Graphite's card")
 	saved := false
-	saved_by := time.tick_add(os.tick_now(), SESSION_WAIT)
-	for !saved && time.tick_diff(os.tick_now(), saved_by) > 0 {
-		if data, rok := read_file_bytes(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/prefs", fmt.value(cfg))); rok && strings.contains(string(data), "appearance.theme\tGraphite") { saved = true; break }
-		threads.sleep_milliseconds(SESSION_POLL_MS)
+	saved_by := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+	for !saved && time.monotonic_diff(time.monotonic_now(), saved_by) > 0 {
+		if data, rok := read_file_bytes(context.temp_allocator, fmt.temp("{}/prefs", cfg)); rok && strings.contains(string(data), "appearance.theme\tGraphite") { saved = true; break }
+		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
-	check(l, saved, "the theme is in %s/prefs", fmt.value(cfg))
+	check(l, saved, "the theme is in {}/prefs", cfg)
 	prefs := ""
-	deadline := time.tick_add(os.tick_now(), SESSION_WAIT)
-	for time.tick_diff(os.tick_now(), deadline) > 0 {
+	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		prefs, _ = run_in(l, PROGRAM, "prefs")
 		if strings.contains(prefs, "appearance.theme = Graphite") { break }
-		threads.sleep_milliseconds(SESSION_POLL_MS)
+		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 	check(l, strings.contains(prefs, "appearance.theme = Graphite"), "papier prefs: appearance.theme is Graphite after the reload")
 	check(l, cdp.key(&c, "ctrl+,"), "Ctrl+, again")
@@ -287,23 +290,23 @@ live_window :: proc(l: ^Live) {
 		out, pcode := run_in(l, "wl-paste", "-n")
 		got = out
 		if pcode == 0 && out == EDITED { pasted = true; break }
-		threads.sleep_milliseconds(100)
+		threads.sleep(100 * time.Millisecond)
 	}
-	check(l, pasted, "it is on the clipboard (%q)", fmt.value(got[:min(len(got), 60)]))
+	check(l, pasted, "it is on the clipboard ({:q})", got[:min(len(got), 60)])
 	check(l, wait_papier_window(l, mapped = false, focused = false), "the window hides")
 	plog, _ := read_file_bytes(context.temp_allocator, l.log)
-	check(l, !strings.contains(string(plog), "press keys"), "papier pressed the paste keys (%s/papier.log)", fmt.value(l.dir))
+	check(l, !strings.contains(string(plog), "press keys"), "papier pressed the paste keys ({}/papier.log)", l.dir)
 	cdp.close(&c)
 
 	for round in 1 ..= 3 {
 		_, hcode := run_in(l, PROGRAM, "hide")
-		check(l, hcode == 0, "round %d: papier hide", fmt.value(round))
+		check(l, hcode == 0, "round {}: papier hide", round)
 		_, scode := run_in(l, PROGRAM, "show")
-		check(l, scode == 0, "round %d: papier show", fmt.value(round))
-		rc, rok := live_connect(l, fmt.printf_alloc(context.temp_allocator, "round %d: the DevTools server takes a connection", fmt.value(round)))
+		check(l, scode == 0, "round {}: papier show", round)
+		rc, rok := live_connect(l, fmt.temp("round {}: the DevTools server takes a connection", round))
 		if !rok { continue }
-		asked := os.tick_now()
-		check(l, cdp.wait_for(&rc, "hello from papier live", SESSION_WAIT), "round %d: a frame of the window again (%.0f ms)", fmt.value(round), fmt.value(time.duration_milliseconds(os.tick_since(asked))))
+		asked := time.monotonic_now()
+		check(l, cdp.wait_for(&rc, "hello from papier live", SESSION_WAIT), "round {}: a frame of the window again ({:.0f} ms)", round, time.duration_milliseconds(time.monotonic_since(asked)))
 		cdp.close(&rc)
 	}
 }
@@ -313,10 +316,10 @@ live_window :: proc(l: ^Live) {
 @(private = "file")
 live_preview :: proc(l: ^Live) {
 	TOP :: "Long preview top"
-	b := strings.allocator_builder_make(context.temp_allocator)
-	strings.allocator_builder_append_string(&b, "# " + TOP + "\n\n- an item of the list\n- another item\n\n")
-	for i in 1 ..= 80 { fmt.printf_builder(&b, "Paragraph %d of the long preview, a line of text to make it tall.\n\n", fmt.value(i)) }
-	check(l, copy_and_wait(l, strings.allocator_builder_to_string(&b), seen = TOP), "a long Markdown text is in the history")
+	b := strings.builder_make(0, context.temp_allocator)
+	strings.builder_write_string(&b, "# " + TOP + "\n\n- an item of the list\n- another item\n\n")
+	for i in 1 ..= 80 { _, _ = fmt.write(&b, "Paragraph {} of the long preview, a line of text to make it tall.\n\n", i) }
+	check(l, copy_and_wait(l, strings.to_string(&b), seen = TOP), "a long Markdown text is in the history")
 	_, code := run_in(l, PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	c, ok := live_connect(l, "the window serves the DevTools protocol")
@@ -329,7 +332,7 @@ live_preview :: proc(l: ^Live) {
 	at, shown := wait_preview(&c, TOP, left)
 	check(l, shown, "its heading is in the preview, rendered")
 	if !shown { return }
-	_, wheeled := cdp.call(&c, "Input.dispatchMouseEvent", fmt.printf_alloc(context.temp_allocator, `{"type":"mouseWheel","x":%v,"y":%v,"deltaX":0,"deltaY":100}`, fmt.value(at.x + at.w * 0.5), fmt.value(at.y + at.h + 120)))
+	_, wheeled := cdp.call(&c, "Input.dispatchMouseEvent", fmt.temp(`{{"type":"mouseWheel","x":{},"y":{},"deltaX":0,"deltaY":100}}`, at.x + at.w * 0.5, at.y + at.h + 120))
 	check(l, wheeled, "a notch of the wheel over the preview")
 	check(l, wait_preview_up(&c, TOP, left, at.y), "the preview scrolls: its heading goes up")
 	now, _ := preview_of(&c, TOP, left)
@@ -349,10 +352,10 @@ preview_of :: proc(c: ^cdp.Client, text: string, left: f64) -> (at: cdp.Box, fou
 // Until the preview shows `text`, at most SESSION_WAIT.
 @(private = "file")
 wait_preview :: proc(c: ^cdp.Client, text: string, left: f64) -> (at: cdp.Box, ok: bool) {
-	deadline := time.tick_add(os.tick_now(), SESSION_WAIT)
-	for time.tick_diff(os.tick_now(), deadline) > 0 {
+	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		if at, ok = preview_of(c, text, left); ok { return }
-		threads.sleep_milliseconds(SESSION_POLL_MS)
+		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 	return
 }
@@ -361,14 +364,14 @@ wait_preview :: proc(c: ^cdp.Client, text: string, left: f64) -> (at: cdp.Box, o
 // SESSION_WAIT.
 @(private = "file")
 wait_preview_up :: proc(c: ^cdp.Client, text: string, left, from: f64) -> bool {
-	deadline := time.tick_add(os.tick_now(), SESSION_WAIT)
-	for time.tick_diff(os.tick_now(), deadline) > 0 {
+	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		at, found := preview_of(c, text, left)
 		if !found || at.y < from - 0.5 {
 			_, _ = cdp.wait_idle(c, SESSION_WAIT)
 			return true
 		}
-		threads.sleep_milliseconds(SESSION_POLL_MS)
+		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 	return false
 }
@@ -416,27 +419,27 @@ live_overlay :: proc(l: ^Live) -> (dir: string) {
 	OTHER :: "another entry of the overlay"
 	o: toolbox.Program_Session
 	if why := session_start(&o, LIVE_OVERLAY_DIR, {"window.overlay\ttrue"}); why != "" {
-		check(l, false, "overlay: papier --hidden runs (%s)", fmt.value(why))
+		check(l, false, "overlay: papier --hidden runs ({})", why)
 		toolbox.program_session_stop(&o)
 		return LIVE_OVERLAY_DIR
 	}
-	dir = strings.clone_or_empty(context.temp_allocator, o.dir)
-	_ = os.write_standard_output(fmt.printf_alloc(context.temp_allocator, "live: papier with window.overlay (%s)\n", fmt.value(dir)))
+	dir = strings.clone(o.dir, context.temp_allocator) or_else ""
+	fmt.println("live: papier with window.overlay ({})", dir)
 	check(l, copy_and_wait(&o, TEXT), "overlay: a text copied is in the history")
 	check(l, copy_and_wait(&o, OTHER), "overlay: another one")
 	_, code := run_in(&o, PROGRAM, "show")
 	check(l, code == 0, "overlay: papier show")
 	c, why := toolbox.program_session_connect(&o)
-	suffix := why == "" ? "" : fmt.printf_alloc(context.temp_allocator, " (%s)", fmt.value(why))
-	check(l, why == "", "overlay: the window serves the DevTools protocol%s", fmt.value(suffix))
+	suffix := why == "" ? "" : fmt.temp(" ({})", why)
+	check(l, why == "", "overlay: the window serves the DevTools protocol{}", suffix)
 	if why == "" {
 		check(l, cdp.wait_for(&c, TEXT, SESSION_WAIT), "overlay: the window lists the history")
 		mapped, _ := papier_window(&o)
 		check(l, !mapped, "overlay: no window in sway's tree (a layer surface)")
 		width, height, _ := cdp.window_size(&c)
 		ow, oh := output_size(&o)
-		check(l, ow > 0 && int(width) == ow && int(height) == oh, "overlay: it covers the output (%.0f×%.0f, the output %d×%d)", fmt.value(width), fmt.value(height), fmt.value(ow), fmt.value(oh))
-		check(l, cdp.shot(&c, fmt.printf_alloc(context.temp_allocator, "%s/overlay.png", fmt.value(dir))), "overlay: a picture of it")
+		check(l, ow > 0 && int(width) == ow && int(height) == oh, "overlay: it covers the output ({:.0f}×{:.0f}, the output {}×{})", width, height, ow, oh)
+		check(l, cdp.shot(&c, fmt.temp("{}/overlay.png", dir)), "overlay: a picture of it")
 		check(l, cdp.type_text(&c, "another"), "overlay: type in the search, with no click first")
 		check(l, cdp.wait_for(&c, TEXT, SESSION_WAIT, gone = true), "overlay: the search leaves the other entry out")
 		pressed := cdp.send(&c, "Input.dispatchMouseEvent", `{"type":"mousePressed","x":4,"y":4,"button":"left","clickCount":1}`)
@@ -452,12 +455,12 @@ live_overlay :: proc(l: ^Live) -> (dir: string) {
 		check(l, cdp.wait_for(&c2, TEXT, SESSION_WAIT), "overlay: the click had hidden it: the show is a new look, its search empty")
 		cdp.close(&c2)
 	} else {
-		check(l, false, "overlay: the DevTools server after the click (%s)", fmt.value(why2))
+		check(l, false, "overlay: the DevTools server after the click ({})", why2)
 	}
 	code = toolbox.program_session_stop(&o)
-	check(l, code == 0, "overlay: papier quit: it ends, with 0 (%d)", fmt.value(code))
-	log_data, _ := read_file_bytes(context.temp_allocator, fmt.printf_alloc(context.temp_allocator, "%s/papier.log", fmt.value(dir)))
-	check(l, !strings.contains(string(log_data), "error") && !strings.contains(string(log_data), "no overlay window"), "overlay: papier wrote no error, and had its overlay (%s/papier.log)", fmt.value(dir))
+	check(l, code == 0, "overlay: papier quit: it ends, with 0 ({})", code)
+	log_data, _ := read_file_bytes(context.temp_allocator, fmt.temp("{}/papier.log", dir))
+	check(l, !strings.contains(string(log_data), "error") && !strings.contains(string(log_data), "no overlay window"), "overlay: papier wrote no error, and had its overlay ({}/papier.log)", dir)
 	return
 }
 
@@ -466,10 +469,10 @@ live_overlay :: proc(l: ^Live) -> (dir: string) {
 output_size :: proc(s: ^toolbox.Program_Session) -> (w, h: int) {
 	out, code := run_in(s, "swaymsg", "-r", "-t", "get_outputs")
 	if code != 0 { return }
-	v, err := json.parse_value(context.temp_allocator, transmute([]u8)out)
+	v, err := json.parse(out, allocator = context.temp_allocator)
 	if err.kind != .None { return }
 	list, ok := v.(json.Array)
-	if !ok || list.count == 0 { return }
+	if !ok || json.array_len(&list) == 0 { return }
 	items := json.array_slice(&list)
 	o, ok2 := items[0].(json.Object)
 	if !ok2 { return }
@@ -485,8 +488,8 @@ output_size :: proc(s: ^toolbox.Program_Session) -> (w, h: int) {
 // `papier toggle` started by sway, which gives it an activation token. Its homes are the session's, not the person's.
 @(private = "file")
 sway_toggle :: proc(l: ^Live) -> bool {
-	cwd, _ := os.get_working_directory(context.temp_allocator)
-	command := fmt.printf_alloc(context.temp_allocator, "exec env XDG_CONFIG_HOME=%s/config XDG_DATA_HOME=%s/data XDG_STATE_HOME=%s/state %s/%s toggle", fmt.value(l.dir), fmt.value(l.dir), fmt.value(l.dir), fmt.value(cwd), fmt.value(PROGRAM))
+	cwd, _ := os.working_directory(context.temp_allocator)
+	command := fmt.temp("exec env XDG_CONFIG_HOME={}/config XDG_DATA_HOME={}/data XDG_STATE_HOME={}/state {}/{} toggle", l.dir, l.dir, l.dir, cwd, PROGRAM)
 	_, code := run_in(l, "swaymsg", command)
 	return code == 0
 }
@@ -494,11 +497,11 @@ sway_toggle :: proc(l: ^Live) -> bool {
 // Until sway's tree has papier's window (`mapped`) with the keyboard or not (`focused`), at most SESSION_WAIT.
 @(private = "file")
 wait_papier_window :: proc(l: ^Live, mapped, focused: bool) -> bool {
-	deadline := time.tick_add(os.tick_now(), SESSION_WAIT)
-	for time.tick_diff(os.tick_now(), deadline) > 0 {
+	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		m, f := papier_window(l)
 		if m == mapped && (!mapped || f == focused) { return true }
-		threads.sleep_milliseconds(SESSION_POLL_MS)
+		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 	return false
 }
@@ -508,7 +511,7 @@ wait_papier_window :: proc(l: ^Live, mapped, focused: bool) -> bool {
 papier_window :: proc(s: ^toolbox.Program_Session) -> (mapped, focused: bool) {
 	out, code := run_in(s, "swaymsg", "-r", "-t", "get_tree")
 	if code != 0 { return }
-	tree, err := json.parse_value(context.temp_allocator, transmute([]u8)out)
+	tree, err := json.parse(out, allocator = context.temp_allocator)
 	if err.kind != .None { return }
 	sway_walk(tree, &mapped, &focused)
 	return

@@ -6,6 +6,7 @@ fmt :: #import "std:format"
 #import "std:log"
 #import "std:memory"
 #import "std:os"
+time :: #import "std:temporal"
 #import "std:testing"
 #import "std:threads"
 #import "trame:fsx"
@@ -23,19 +24,19 @@ the_slow_worker_says_what_it_can :: proc(t: ^testing.T) {
 	known := false
 	for _ in 0 ..< 1000 {
 		if known, _ = slow_ocr_state(&s); known { break }
-		threads.sleep_milliseconds(5)
+		threads.sleep(5 * time.Millisecond)
 	}
 	testing.expect(t, known, "the worker says whether OCR is there")
 
 	path := "/nonexistent/papier-test/missing.png"
 	key := file_thumb_key(path)
 	slow_want_file_thumbs(&s, {{key, path}})
-	got := collections.array_alloc_make(context.allocator, Thumb, 0)
-	defer { for &m in collections.array_alloc_slice(&got) { thumb_free(&m) }; collections.array_alloc_destroy(&got) }
+	got := collections.array_make(Thumb, 0, context.allocator)
+	defer { for &m in collections.to_slice(&got) { thumb_free(&m) }; collections.destroy(&got) }
 	for _ in 0 ..< 1000 {
-		collections.array_alloc_append_slice(&got, slow_take_file_thumbs(&s))
+		collections.append_slice(&got, slow_take_file_thumbs(&s))
 		if got.count > 0 { break }
-		threads.sleep_milliseconds(5)
+		threads.sleep(5 * time.Millisecond)
 	}
 	testing.expect_value(t, got.count, 1)
 	if got.count == 1 { testing.expect(t, got.data[0].hash == key && !got.data[0].ok, "a missing file: no thumbnail, said") }
@@ -45,7 +46,7 @@ the_slow_worker_says_what_it_can :: proc(t: ^testing.T) {
 // (the test passes either way, with a log line).
 @(test)
 an_image_is_read_on_the_slow_worker :: proc(t: ^testing.T) {
-	dir := fmt.printf_alloc(context.temp_allocator, "%s/papier_test_slow_%d", fmt.value(fsx.temp_dir(context.temp_allocator)), fmt.value(os.get_pid()))
+	dir := fmt.temp("{}/papier_test_slow_{}", fsx.temp_dir(context.temp_allocator), os.pid())
 	fsx.remove_tree(dir)
 	defer fsx.remove_tree(dir)
 	store: history.Store
@@ -53,7 +54,7 @@ an_image_is_read_on_the_slow_worker :: proc(t: ^testing.T) {
 	testing.expect(t, open_ok)
 	defer history.close(&store)
 	SIDE :: 64
-	white := memory.allocator_make_slice(context.temp_allocator, u8, SIDE * SIDE * 4)
+	white, _ := memory.make_slice(u8, SIDE * SIDE * 4, context.temp_allocator)
 	for &b in white { b = 255 }
 	picture := png.encode(white, SIDE, SIDE, allocator = context.temp_allocator)
 	_, _ = history.add(&store, {{"image/png", picture}}, 0, .Image, "", 1)
@@ -67,7 +68,7 @@ an_image_is_read_on_the_slow_worker :: proc(t: ^testing.T) {
 	// (a reading takes a second or more: the bound is long, the wait ends as soon as it comes)
 	for _ in 0 ..< 3000 {
 		if d, ok = slow_take_ocr(&s); ok { break }
-		threads.sleep_milliseconds(5)
+		threads.sleep(5 * time.Millisecond)
 	}
 	defer ocr_done_free(&d)
 	testing.expect(t, ok, "the reading ends")
@@ -75,7 +76,7 @@ an_image_is_read_on_the_slow_worker :: proc(t: ^testing.T) {
 	testing.expect_value(t, d.id, u64(9))
 	testing.expect(t, !d.unreadable, "the picture is read")
 	if _, available := slow_ocr_state(&s); !available {
-		log.info(fmt.printf_alloc(context.temp_allocator, "no OCR engine or language on this system: %s", fmt.value(ocr.error_text(d.err))))
+		log.infof("no OCR engine or language on this system: {}", ocr.error_text(d.err))
 		testing.expect(t, d.err != .None, "without an engine, an error")
 		return
 	}

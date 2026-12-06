@@ -35,10 +35,10 @@ Thumb_Texture :: struct {
 @(private = "file")
 thumbs_ensure :: proc(t: ^Thumbs) {
 	if t.ready { return }
-	t.kept = collections.map_alloc_make(context.allocator, u64, Thumb_Texture, 0)
-	t.failed = collections.map_alloc_make(context.allocator, u64, bool, 0)
-	t.asks = collections.array_alloc_make(context.allocator, Thumb_Ask, 0)
-	t.file_asks = collections.array_alloc_make(context.allocator, File_Thumb_Ask, 0)
+	t.kept = collections.map_make(u64, Thumb_Texture, 0, context.allocator)
+	t.failed = collections.map_make(u64, bool, 0, context.allocator)
+	t.asks = collections.array_make(Thumb_Ask, 0, context.allocator)
+	t.file_asks = collections.array_make(File_Thumb_Ask, 0, context.allocator)
 	t.ready = true
 }
 
@@ -46,10 +46,10 @@ thumbs_destroy :: proc(app: ^App) {
 	t := &app.thumbs
 	if !t.ready { return }
 	for entry in t.kept.entries { if entry.state == .Occupied { render.destroy_texture(&app.shared.r, entry.value.tex) } }
-	collections.map_alloc_destroy(&t.kept)
-	collections.map_alloc_destroy(&t.failed)
-	collections.array_alloc_destroy(&t.asks)
-	collections.array_alloc_destroy(&t.file_asks)
+	collections.destroy(&t.kept)
+	collections.destroy(&t.failed)
+	collections.destroy(&t.asks)
+	collections.destroy(&t.file_asks)
 	t^ = {}
 }
 
@@ -63,8 +63,8 @@ image_rep :: proc(e: ^history.Entry) -> int {
 thumbs_begin :: proc(app: ^App) {
 	thumbs_ensure(&app.thumbs)
 	app.thumbs.build += 1
-	collections.array_alloc_clear(&app.thumbs.asks)
-	collections.array_alloc_clear(&app.thumbs.file_asks)
+	collections.clear(&app.thumbs.asks)
+	collections.clear(&app.thumbs.file_asks)
 }
 
 // Whether an entry's row can show a thumbnail: an image, a copied file.
@@ -90,19 +90,19 @@ thumb_mark :: proc(app: ^App, e: ^history.Entry, width: f32) -> bool {
 	}
 	t := &app.thumbs
 	thumbs_ensure(t)
-	if k, ok := collections.map_alloc_get_ptr(&t.kept, key); ok {
+	if k := collections.get_ptr(&t.kept, key); k != nil {
 		k.shown = t.build
-		d := memory.allocator_new(context.temp_allocator, Thumb_Draw)
+		d, _ := memory.new(Thumb_Draw, context.temp_allocator)
 		d^ = {k.tex, k.size}
 		ui.next({width = ui.px(width), height = ui.pct(1)})
 		ui.custom("thumb", thumb_draw, d)
 		return true
 	}
-	if collections.map_alloc_get_or_zero(&t.failed, key) { return false }
+	if collections.has(&t.failed, key) { return false }
 	if e.kind == .Image {
-		collections.array_alloc_append(&t.asks, Thumb_Ask{key, app.list.dir, e.reps[at].mime})
+		collections.append(&t.asks, Thumb_Ask{key, app.list.dir, e.reps[at].mime})
 	} else {
-		collections.array_alloc_append(&t.file_asks, File_Thumb_Ask{key, path})
+		collections.append(&t.file_asks, File_Thumb_Ask{key, path})
 	}
 	return false
 }
@@ -110,8 +110,8 @@ thumb_mark :: proc(app: ^App, e: ^history.Entry, width: f32) -> bool {
 // At the end of the list's build: the rows in view that want a thumbnail, to the decoder and to the slow worker.
 thumbs_end :: proc(app: ^App) {
 	if !app.thumbs.ready { return }
-	decoder_want_thumbs(&app.decoder, collections.array_alloc_slice(&app.thumbs.asks))
-	slow_want_file_thumbs(&app.slow, collections.array_alloc_slice(&app.thumbs.file_asks))
+	decoder_want_thumbs(&app.decoder, collections.to_slice(&app.thumbs.asks))
+	slow_want_file_thumbs(&app.slow, collections.to_slice(&app.thumbs.file_asks))
 }
 
 // What the decoder and the slow worker made: textures, the least lately shown let go past THUMBS_KEPT. True when one
@@ -119,18 +119,18 @@ thumbs_end :: proc(app: ^App) {
 thumbs_take :: proc(app: ^App) -> bool {
 	images := decoder_take_thumbs(&app.decoder)
 	files := slow_take_file_thumbs(&app.slow)
-	made := collections.array_alloc_make(context.temp_allocator, Thumb, len(images) + len(files))
-	collections.array_alloc_append_slice(&made, images)
-	collections.array_alloc_append_slice(&made, files)
+	made := collections.array_make(Thumb, len(images) + len(files), context.temp_allocator)
+	collections.append_slice(&made, images)
+	collections.append_slice(&made, files)
 	t := &app.thumbs
 	if made.count > 0 { thumbs_ensure(t) }
-	for &m in collections.array_alloc_slice(&made) {
+	for &m in collections.to_slice(&made) {
 		defer thumb_free(&m)
-		if !m.ok { collections.map_alloc_set(&t.failed, m.hash, true); continue }
-		if collections.map_alloc_has(&t.kept, m.hash) { continue }
+		if !m.ok { collections.set(&t.failed, m.hash, true); continue }
+		if collections.has(&t.kept, m.hash) { continue }
 		tex := render.create_texture_rgba(&app.shared.r, m.size.x, m.size.y)
 		render.update_texture_rgba(&app.shared.r, tex, 0, 0, m.size.x, m.size.y, m.rgba)
-		collections.map_alloc_set(&t.kept, m.hash, Thumb_Texture{tex, {f32(m.size.x), f32(m.size.y)}, t.build})
+		collections.set(&t.kept, m.hash, Thumb_Texture{tex, {f32(m.size.x), f32(m.size.y)}, t.build})
 	}
 	for t.kept.count > THUMBS_KEPT {
 		oldest: u64
@@ -138,8 +138,8 @@ thumbs_take :: proc(app: ^App) -> bool {
 		for entry in t.kept.entries {
 			if entry.state == .Occupied && entry.value.shown < least { least, oldest = entry.value.shown, entry.key }
 		}
-		if k, ok := collections.map_alloc_get(&t.kept, oldest); ok { render.destroy_texture(&app.shared.r, k.tex) }
-		collections.map_alloc_delete_key(&t.kept, oldest)
+		if k, ok := collections.get(&t.kept, oldest); ok { render.destroy_texture(&app.shared.r, k.tex) }
+		collections.remove(&t.kept, oldest)
 	}
 	return made.count > 0
 }

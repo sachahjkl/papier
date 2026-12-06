@@ -65,28 +65,28 @@ Settings :: struct {
 }
 
 prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator) or_else ""
 }
 
 // The user's own themes, beside the preferences (prefs_page.Themes_File).
 themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
 }
 
 // Where the window's state is (state.fm): the user's state folder, "window".
 state_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/window"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/window"}, allocator) or_else ""
 }
 
 // Where the palette remembers what the user chose (gui_toolkit's usage memory, its keys `<source>:<id>`): the user's
 // state folder, "palette_choices.txt".
 palette_choices_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, allocator) or_else ""
 }
 
 // Where the views remember how the user shows each dialog (gui_toolkit's views): the user's state folder, "views.txt".
 views_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate(allocator, []string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}) or_else ""
+	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}, allocator) or_else ""
 }
 
 // The registry with the user's file and `args`' --pref read in. Returns the arguments that are not preferences.
@@ -100,14 +100,14 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, descriptions: Allocator = c
 	prefs_page.changelog_register(p)   // (the version last started: What's new after an update)
 	_, file_problems := config.load_file(p, prefs_file(), .User)
 	rest, problems = config.apply_args(p, args, context.temp_allocator)
-	collections.array_alloc_append_slice(&problems, collections.array_alloc_slice(&file_problems))
+	collections.append_slice(&problems, collections.to_slice(&file_problems))
 	return
 }
 
 prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -> (s: Settings) {
 	s.close_on_copy = config.bool_of(p, "window.close_on_copy")
 	s.paste_on_select = config.bool_of(p, "paste.on_select")
-	s.paste_keys = strings.clone_or_empty(allocator, config.string_of(p, "paste.keys"))
+	s.paste_keys = strings.clone(config.string_of(p, "paste.keys"), allocator) or_else ""
 	s.look = prefs_page.appearance_read(p, allocator)
 	s.system_title = config.bool_of(p, prefs_page.SYSTEM_TITLE_PREF)
 	s.size = {int(config.int_of(p, "window.width")), int(config.int_of(p, "window.height"))}
@@ -117,10 +117,10 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 }
 
 settings_free :: proc(s: ^Settings) {
-	for m in s.capture.ignore_mimes { memory.allocator_free_string(context.allocator, m) }
-	memory.allocator_free_slice(context.allocator, s.capture.ignore_mimes)
+	for m in s.capture.ignore_mimes { memory.free(m, context.allocator) }
+	memory.free(s.capture.ignore_mimes, context.allocator)
 	prefs_page.appearance_destroy(&s.look)
-	memory.allocator_free_string(context.allocator, s.shortcut)
-	memory.allocator_free_string(context.allocator, s.paste_keys)
+	memory.free(s.shortcut, context.allocator)
+	memory.free(s.paste_keys, context.allocator)
 	s^ = {}
 }

@@ -357,6 +357,7 @@ build_window :: proc(app: ^App, em: f32) {
 		page := ui.build_box({.Draw_Background}, "###page")
 		if ui.parent(page) { build_page(app, em) }
 		entry_menu_build(app, em)
+		about_modal_build(app)
 		setup_build(app)
 	}
 }
@@ -364,7 +365,7 @@ build_window :: proc(app: ^App, em: f32) {
 // Whether one of papier's views is open, in whatever presentation.
 @(private = "file")
 views_open :: proc(app: ^App) -> bool {
-	return ui.palette_is_open(&app.palette) || ui.shortcuts_sheet_is_open(&app.sheet) || ui.view_is_open(&app.views, QR_VIEW) ||
+	return app.about_open || ui.palette_is_open(&app.palette) || ui.shortcuts_sheet_is_open(&app.sheet) || ui.view_is_open(&app.views, QR_VIEW) ||
 		prefs_page.install_open_now(&app.install)
 }
 

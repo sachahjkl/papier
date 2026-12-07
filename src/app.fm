@@ -118,6 +118,7 @@ App :: struct {
 	menu:             Entry_Menu,                // the entry's menu (entry_menu.fm)
 	edit:             Edit,                      // the edit view (edit.fm)
 	settings_open:    bool,                      // the settings in place of the history (settings_view.fm)
+	about_open:       bool,                      // the shared About modal (actions.fm)
 	settings_page:    prefs_page.Page,
 	sel_rect:         ui.Rect,                   // the selected row, as last built (where the Menu key opens the menu)
 	room:             f32,                       // the page's width at this build (the window's, but what views docked at a side take), logical pixels
@@ -408,6 +409,7 @@ app_show :: proc(app: ^App) {
 	if !app.visible || app.hide_due {
 		edit_end(app)
 		app.settings_open = false   // (a new look is at the history, not at what was open when it hid)
+		app.about_open = false
 		app.menu.close_due = true   // (closed at the next build: the interface is only touched from inside one)
 		ui.line_edit_clear(&app.search)
 		memory.free(app.query, context.allocator)

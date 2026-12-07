@@ -27,7 +27,7 @@ every_action_has_an_id :: proc(t: ^testing.T) {
 // dialog (window_keys). The live run opens the palette from the settings and from the edit view.
 @(test)
 the_window_actions_are_marked :: proc(t: ^testing.T) {
-	win_actions := [4]Action{.Settings, .Shortcuts, .Hide, .Quit}
+	win_actions := [5]Action{.Settings, .Shortcuts, .About, .Hide, .Quit}
 	for a in win_actions {
 		testing.expectf(t, ACTIONS[a].scope == .Window, "{} is the window's", ACTIONS[a].id)
 	}

@@ -85,6 +85,9 @@ fr Rechercher des mises à jour
 en Keyboard shortcuts
 fr Raccourcis clavier
 
+en About Papier
+fr À propos de Papier
+
 en Hide the window
 fr Masquer la fenêtre
 
@@ -104,6 +107,9 @@ fr Contenu du code QR copié
 
 en Papier's keys
 fr Les touches de Papier
+
+en Repository
+fr Dépôt
 
 en The preferences cannot be written
 fr Les réglages ne peuvent pas être enregistrés

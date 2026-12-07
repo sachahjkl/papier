@@ -3,6 +3,16 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.46.0] - 2026-12-07 06:11
+
+### Added
+- **Shared About modal.** Added About Papier (`Shift+F1` and command palette) using the toolkit's About modal with version, licence, links, diagnostics, and What's new.
+
+### Changed
+- **Shared Open with, Mermaid diagrams, and update restart.** Entry menus now show application icons and "Choose an application…", Mermaid diagrams follow the diagram theme setting and scroll horizontally when wide, and update restarts relaunch the path captured at startup.
+- **Formula v0.8.0 and Trame v0.383.0**: Updated the Formula toolchain to v0.8.0 and the Trame UI toolkit to v0.383.0.
+- **Formula and Trame runtime**: Papier is now built in Formula on Trame (`ext/gui_toolkit`), keeping all features, CLI commands, SQLite history, Wayland and Windows backends, and unit tests.
+
 ## [0.45.1] - 2026-12-03 10:42
 
 ### Removed
@@ -647,6 +657,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.46.0]: https://github.com/sachahjkl/papier/releases/tag/v0.46.0
 [0.45.1]: https://github.com/sachahjkl/papier/releases/tag/v0.45.1
 [0.45.0]: https://github.com/sachahjkl/papier/releases/tag/v0.45.0
 [0.44.1]: https://github.com/sachahjkl/papier/releases/tag/v0.44.1

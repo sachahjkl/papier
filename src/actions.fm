@@ -200,7 +200,7 @@ actions_keys :: proc(app: ^App) {
 	}
 }
 
-// The palette is the toolkit's (gui_toolkit's src/md/features/palette.md): its commands source lists the actions, and
+// The palette is the toolkit's (trame's src/md/features/palette.md): its commands source lists the actions, and
 // beside them the views' moves; prefs_page's settings source lists the settings (`:`). Papier fills no other prefix:
 // its history is the window itself, searched in its title bar. The toolkit runs the choices of its own sources.
 Palette_State :: struct {

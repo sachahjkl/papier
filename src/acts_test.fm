@@ -1,7 +1,7 @@
 #module papier
 
 // A button that runs an action states its act name ("command:<id>"): the palette's Shift+Enter on that action comes to
-// it (gui_toolkit's src/md/features/everything-palette.md, go to). A button that is not the action states none.
+// it (trame's src/md/features/everything-palette.md, go to). A button that is not the action states none.
 
 #import "std:memory"
 #import "std:os"

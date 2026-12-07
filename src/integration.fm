@@ -3,7 +3,7 @@
 // papier on the user's desktop (trame:desktop): a launcher in the application menu with its icons, the program on the PATH
 // (Windows: with papier.com beside papier.exe, its console launcher: the toolkit's build makes and embeds it; Linux: a
 // link in ~/.local/bin), and the start with the session, hidden in the notification area. The install puts them in
-// place for the installed copy (setup_view.fm: its dialog, the settings' Installation page, papier --install).
+// place for the installed copy (its dialog, the settings' Installation page, papier --install).
 
 #import "std:os"
 #import "std:sync"

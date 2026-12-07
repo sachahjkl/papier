@@ -11,7 +11,7 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-555" alt="MIT"></a>
 </p>
 
-One small native program, written in [Formula](https://github.com/sachahjkl/formula) on [Trame](https://github.com/sachahjkl/gui_toolkit).
+One small native program, written in [Formula](https://github.com/sachahjkl/formula) on [Trame](https://github.com/sachahjkl/trame).
 
 ![papier's window](docs/screenshots/main.png)
 
@@ -119,4 +119,4 @@ headless sway), `shots`, `logo`, `package`, `ship`, `site`. See [docs/developmen
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Icons: [Lucide](https://lucide.dev), ISC, see
-[gui_toolkit's src/lucide/LICENSE.txt](https://github.com/sachahjkl/gui_toolkit/blob/master/src/lucide/LICENSE.txt).
+[trame's src/lucide/LICENSE.txt](https://github.com/sachahjkl/trame/blob/master/src/lucide/LICENSE.txt).

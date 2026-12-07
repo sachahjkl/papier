@@ -2,7 +2,7 @@
 
 // The thumbnails of the list: an image's row shows a small picture of it in place of its kind's mark, so a scroll tells
 // the images apart; a copied file's row shows the system's thumbnail of its first file. The decoder makes the images'
-// (decoder.fm), the slow worker the files' (slow.fm: a thumbnailer may take seconds), for the rows in view; the
+//, the slow worker the files' (a thumbnailer may take seconds), for the rows in view; the
 // window keeps their textures by their key (an image's hash, a path's hash), at most THUMBS_KEPT, the ones least lately
 // shown going first.
 

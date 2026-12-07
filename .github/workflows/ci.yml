@@ -73,7 +73,7 @@ jobs:
           nix develop --command sh -c '
             set -e
             mkdir -p build
-            formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/papiertool -o build/papiertool.o
+            formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o
             cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool
             rm -f build/papiertool.o
             ./build/papiertool check
@@ -106,7 +106,7 @@ jobs:
 
   # Windows: formula check, the unit tests (the system's clipboard history, turned on for the runner's user, read and
   # changed through the Windows Runtime), a release build of the windows subsystem, the archive.
-  # trame build_native auto-fetches gui_toolkit's verified prebuilt trame-native-windows-x64.zip (no Cargo build).
+  # trame build_native auto-fetches trame's verified prebuilt trame-native-windows-x64.zip (no Cargo build).
   windows:
     name: Windows x64
     runs-on: windows-2025
@@ -116,17 +116,17 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ./ext/gui_toolkit/.github/actions/setup-formula
+      - uses: ./ext/trame/.github/actions/setup-formula
 
       - name: Restore D3D12 runtime cache
         id: cache-d3d12
         uses: actions/cache/restore@v6
         with:
           path: |
-            ext/gui_toolkit/build/D3D12
-            ext/gui_toolkit/build/d3d10warp.dll
-            ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
+            ext/trame/build/D3D12
+            ext/trame/build/d3d10warp.dll
+            ext/trame/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/trame/tools/trame/d3d12_runtime.fm') }}
 
       - name: The clipboard history on
         shell: pwsh
@@ -143,7 +143,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force build | Out-Null
-          formula build --emit-obj --target windows --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/papiertool -o build/papiertool.obj
+          formula build --emit-obj --target windows --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.obj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           lld-link build/papiertool.obj kernel32.lib user32.lib advapi32.lib shell32.lib ws2_32.lib bcrypt.lib ole32.lib winhttp.lib /SUBSYSTEM:CONSOLE /OUT:build/papiertool.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -159,10 +159,10 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: |
-            ext/gui_toolkit/build/D3D12
-            ext/gui_toolkit/build/d3d10warp.dll
-            ext/gui_toolkit/build/LICENSE-WARP.txt
-          key: d3d12-windows-v1-${{ hashFiles('ext/gui_toolkit/tools/trame/d3d12_runtime.fm') }}
+            ext/trame/build/D3D12
+            ext/trame/build/d3d10warp.dll
+            ext/trame/build/LICENSE-WARP.txt
+          key: d3d12-windows-v1-${{ hashFiles('ext/trame/tools/trame/d3d12_runtime.fm') }}
 
       - uses: actions/upload-artifact@v4
         if: always()

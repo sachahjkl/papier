@@ -17,7 +17,7 @@ for `papiertool live`.
 Every step is a command of `tools/papiertool`. `./build.sh` is its shortcut for `build`.
 
 ```sh
-formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/papiertool -o build/papiertool.o
+formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o
 cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f build/papiertool.o
 ./build/papiertool help
 ```
@@ -32,7 +32,7 @@ cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f bu
 | `shots [--out folder]` | the pictures of the README and the site, the program's own frames |
 | `logo` | `assets/logo*.png`, drawn by the toolkit's paint package |
 | `package [version]` | `build/dist`: the archive of a release build and its SHA-256, the program alone and, with `$UPDATE_SIGNING_KEY`, its signed update manifest |
-| `update <...>` | papier's update key and manifests: `keygen`, `pubkey`, `manifest`, `verify` (gui_toolkit's `toolbox.update_command`) |
+| `update <...>` | papier's update key and manifests: `keygen`, `pubkey`, `manifest`, `verify` (trame's `toolbox.update_command`) |
 | `notes <version>` | the changelog's section of that version |
 | `ship <patch\|minor\|major\|x.y.z> [--dry-run]` | a release: see below |
 | `site build <site> <out>`, `site check`, `site card` | the site's pages, their check in a real browser, the card a shared link shows |
@@ -41,7 +41,7 @@ cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f bu
 `toolbox.formula_check`, adding SQLite to what they build and link on Linux. `live` and `shots` run papier in the
 toolkit's program session (`toolbox.Program_Session`, `tools/papiertool/session.fm`).
 
-`TRAME=<folder>` builds against another checkout of gui_toolkit.
+`TRAME=<folder>` builds against another checkout of trame.
 
 ## Drive the window
 
@@ -50,7 +50,7 @@ tree, clicks, types and takes pictures, and Chrome's DevTools inspect it.
 
 ```sh
 TRAME_DEVTOOLS=9222 build/papier
-./ext/gui_toolkit/build/trame cdp --port 9222 tree , shot window.png
+./ext/trame/build/trame cdp --port 9222 tree , shot window.png
 ```
 
 ## A change
@@ -58,7 +58,7 @@ TRAME_DEVTOOLS=9222 build/papier
 - Comments and commit messages are in English. Comments say why.
 - A setting is a `config.Def` in `src/settings.fm`, with its line in [configuration.md](configuration.md) (a test checks
   it).
-- What another program could use goes in gui_toolkit, generic, with its documentation, its test and its changelog
+- What another program could use goes in trame, generic, with its documentation, its test and its changelog
   fragment; papier then points to the toolkit's new tag.
 - Write what changed as one fragment in `changelog.d/` ([its README](../changelog.d/README.md)). Do not edit
   `CHANGELOG.md`: two branches then never change the same lines.

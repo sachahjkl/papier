@@ -2,7 +2,7 @@
 #module papiertool
 
 // shots: the pictures of the README, the documentation and the site, the program's own frames (over the DevTools protocol,
-// session.fm): a history of made-up entries (never the person's clipboard), then the window as each picture shows it.
+// the session module: a history of made-up entries (never the person's clipboard), then the window as each picture shows it.
 //
 //   papiertool shots [--out folder]      (default: docs/screenshots, copied to site/img)
 

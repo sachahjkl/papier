@@ -3,7 +3,7 @@
 #module papier
 
 // The preferences of a system papier does not watch yet (macOS): nothing is recorded, so no setting of the capture
-// applies; only the history's place is needed, for the store (history/store_unix.fm).
+// applies; only the history's place is needed, for the store.
 
 #import "std:os"
 config :: #import "trame:config"

@@ -1,5 +1,5 @@
 // What papier's licence is to the toolkit's licence package (trame:licence, docs/licence.md): its name in the payload, its
-// key's tag, what its signatures cover, its file and its editions. The program checks with it (licence.fm), papiertool
+// key's tag, what its signatures cover, its file and its editions. The program checks with it, papiertool
 // signs and checks with it (`papiertool licence`), and the licence Worker has the same values (its products/papier.jsonc).
 #module licence
 

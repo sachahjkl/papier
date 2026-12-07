@@ -3,7 +3,7 @@
 // The preferences: one registry (trame:config) for the daemon and the picker. The user's file is
 // $XDG_CONFIG_HOME/FromentSoftware/Papier/prefs (`papier set <name> <value>` writes it); `--pref name=value` overrides it for one run.
 // The look, the text, the scrolling, the input, the delays, the rendering, the updates and the messages are the toolkit's
-// standard settings (prefs_page.standard_register, gui_toolkit docs/settings.md); papier adds its own after them.
+// standard settings (prefs_page.standard_register, trame docs/settings.md); papier adds its own after them.
 
 #import "std:collections"
 #import "std:memory"
@@ -18,7 +18,7 @@ prefs_page :: #import "trame:prefs_page"
 APP_NAME :: "papier"
 // The name a person reads: the window, the tray, the menus, the texts. APP_NAME stays the technical name.
 APP_TITLE :: "Papier"
-// papier's folders (settings, history, state, logs, licence): its vendor's folder, then its own (gui_toolkit's
+// papier's folders (settings, history, state, logs, licence): its vendor's folder, then its own (trame's
 // src/md/features/folders.md). The runtime folder keeps APP_NAME: an old and a new copy still meet on its socket.
 APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 
@@ -32,7 +32,7 @@ standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 	return d
 }
 
-// The preferences of every system; each system adds its own (settings_linux.fm, settings_windows.fm). Their words
+// The preferences of every system; each system adds its own. Their words
 // are registered in English, before the language is known: the settings page translates them where it shows them
 // (i18n.later marks them for the catalogue). The titles are the ones the names make, written out to be translated.
 PREF_DEFS := [5]config.Def{
@@ -73,18 +73,18 @@ themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
 	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
 }
 
-// Where the window's state is (state.fm): the user's state folder, "window".
+// Where the window's state is: the user's state folder, "window".
 state_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
 	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/window"}, allocator) or_else ""
 }
 
-// Where the palette remembers what the user chose (gui_toolkit's usage memory, its keys `<source>:<id>`): the user's
+// Where the palette remembers what the user chose (trame's usage memory, its keys `<source>:<id>`): the user's
 // state folder, "palette_choices.txt".
 palette_choices_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
 	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, allocator) or_else ""
 }
 
-// Where the views remember how the user shows each dialog (gui_toolkit's views): the user's state folder, "views.txt".
+// Where the views remember how the user shows each dialog (trame's views): the user's state folder, "views.txt".
 views_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
 	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}, allocator) or_else ""
 }

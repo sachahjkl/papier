@@ -1,7 +1,7 @@
 // papier: a clipboard manager for Linux (Wayland) and Windows, on Trame.
 //
 // One process for the session keeps the history and lives in the notification area; its window comes up in a few
-// milliseconds (app.fm). A start of `papier` when it runs hands it a command and ends.
+// milliseconds. A start of `papier` when it runs hands it a command and ends.
 #module papier
 
 #import "base:target"

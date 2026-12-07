@@ -27,7 +27,7 @@ Store :: struct {
 	version: u64,                      // the snapshot's version they were read at
 }
 
-// What makes an entry of the bytes of an item (capture.fm's classify): its kind, the representation that makes its
+// What makes an entry of the bytes of an item (the classification module): its kind, the representation that makes its
 // key, its preview. ok = false: nothing papier shows.
 Classify :: proc(reps: []Rep_Data, allocator: Allocator = context.temp_allocator) -> (kind: Kind, main: int, preview: string, ok: bool)
 

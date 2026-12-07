@@ -21,7 +21,7 @@ date. These rules keep what the window shows consistent.
 
 ## The list beside the preview
 
-The list is the toolkit's foldable side panel (`ui.Side_Panel`, gui_toolkit's `src/md/features/side-panels.md`), at
+The list is the toolkit's foldable side panel (`ui.Side_Panel`, trame's `src/md/features/side-panels.md`), at
 the left of the preview. `build_body` in `view.fm` builds it.
 
 - **The rule is the toolkit's.** Open, the list is its remembered width (48 % of the window at first, 220 px at
@@ -69,7 +69,7 @@ the left of the preview. `build_body` in `view.fm` builds it.
 
 ## Several entries
 
-The list's selection is the toolkit's `Item_Selection` (gui_toolkit's `src/md/features/selection.md`): clicks with
+The list's selection is the toolkit's `Item_Selection` (trame's `src/md/features/selection.md`): clicks with
 Ctrl, Shift and Ctrl+Shift, and the keys the search leaves to the list (`move_keys` in `view.fm`). Each key gives the
 row it goes to; `item_selection_move` gives its modifiers their meaning.
 

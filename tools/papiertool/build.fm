@@ -126,8 +126,8 @@ papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 	defs := toolbox.project_defines(p, target.OS, linked = true, lucide = lucide)
 	if mode == .Release {
 		for d in defs {
-			if strings.contains(d, "GT_ELEVATED_UNRESTRICTED") {
-				fmt.eprintln("build: a release never carries GT_ELEVATED_UNRESTRICTED")
+			if strings.contains(d, "TRAME_ELEVATED_UNRESTRICTED") {
+				fmt.eprintln("build: a release never carries TRAME_ELEVATED_UNRESTRICTED")
 				return false
 			}
 		}
@@ -252,8 +252,8 @@ papier_check :: proc() -> bool {
 		if cl.run({"check"}) != .Done { return false }
 	}
 	// 2. Scopes (against Trame's src)
-	gt_src := fmt.temp("{}/src", toolbox.toolkit_dir(p))
-	if !toolbox.check_scopes("src", gt_src) { return false }
+	trame_src := fmt.temp("{}/src", toolbox.toolkit_dir(p))
+	if !toolbox.check_scopes("src", trame_src) { return false }
 	// 3. Translations
 	if !catalogues_check(I18N) { return false }
 	// 4. Flake toolkit pin

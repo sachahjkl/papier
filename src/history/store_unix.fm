@@ -15,7 +15,7 @@
 //
 // A copy whose key is already there moves that entry to the top instead of adding a second one.
 //
-// The history of papier 0.4 and before (a text index and a directory of blobs) is imported at open (import.fm).
+// The history of papier 0.4 and before (a text index and a directory of blobs) is imported at open.
 
 #import "std:collections"
 fmt :: #import "std:format"

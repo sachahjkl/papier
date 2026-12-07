@@ -1,7 +1,7 @@
 #+build linux
 #module papier
 
-// The watcher on Linux (watcher.fm): it watches the clipboard, writes the history, serves what goes back on the
+// The watcher on Linux: it watches the clipboard, writes the history, serves what goes back on the
 // clipboard, and takes the commands of other processes (the instance socket) and of the window (a queue). It sleeps in
 // one poll on the Wayland connection, the socket and an eventfd: 0 % CPU at rest. It is the history's only writer.
 

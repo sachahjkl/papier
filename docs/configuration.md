@@ -26,16 +26,16 @@ text and fonts (`appearance.text.*`), the window (`window.system_title`, `window
 (`update.auto`, `update.channel`, `update.base_url`), the messages (`general.messages`, `general.language`) and your
 keys and aliases of the commands (`keys.custom`, `keys.aliases`: set from the command palette, Ctrl+Enter and
 Alt+Enter on a command) are the
-settings that every program of gui_toolkit has. Its
-[docs/settings.md](https://github.com/sachahjkl/gui_toolkit/blob/main/docs/settings.md) lists each with its default.
+settings that every program of trame has. Its
+[docs/settings.md](https://github.com/sachahjkl/trame/blob/main/docs/settings.md) lists each with its default.
 Papier's defaults: the theme `Papier`, the text size 14 px, its own title bar (`window.system_title` off).
 
-`appearance.theme` is `Papier`, a theme of gui_toolkit by its name (Midnight, Graphite, Nord, Dracula, Gruvbox, Tokyo
+`appearance.theme` is `Papier`, a theme of trame by its name (Midnight, Graphite, Nord, Dracula, Gruvbox, Tokyo
 Night, Catppuccin, Rosé Pine, Kanagawa, One Dark, Solarized…), or one of your own: Settings > Appearance links to
 `$XDG_CONFIG_HOME/FromentSoftware/Papier/themes.txt`, made with a commented guide at the first click and read again each time it is saved.
 
 `appearance.text.ui_font`, `appearance.text.mono_font` (the text of the entries) and `appearance.text.prose_font` (a
-Markdown entry's text) apply at once, in every window: gui_toolkit loads the family and swaps it in. Papier reads
+Markdown entry's text) apply at once, in every window: trame loads the family and swaps it in. Papier reads
 `appearance.text.emoji_font` at the start. `general.menu` and `general.autostart` (on by default) put the installed
 copy in the application menu and start it with the session; Settings > General shows them once this copy is the
 installed one.

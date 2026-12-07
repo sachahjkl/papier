@@ -5,8 +5,8 @@
 // (show, hide, quit) goes back to it through `asked`, in order, and a wake of its window.
 //
 //   Linux    it watches the clipboard (Wayland's data control), writes papier's own history, serves what goes back on
-//            the clipboard (watcher_linux.fm).
-//   Windows  it reads the system's clipboard history and asks the system for its changes (watcher_windows.fm).
+// the clipboard.
+// Windows it reads the system's clipboard history and asks the system for its changes.
 
 #import "std:collections"
 #import "std:memory"
@@ -28,7 +28,7 @@ Request :: enum u8 {
 }
 
 Watcher :: struct {
-	using system:      Watcher_System,           // what the system's side keeps (watcher_linux.fm, watcher_windows.fm)
+	using system:      Watcher_System,           // what the system's side keeps
 	settings:          Settings,                 // the watcher's own copy
 	owner:             instance.Owner,
 	window:            ^platform.Window,         // woken when there is something for it (platform.wake is thread-safe)

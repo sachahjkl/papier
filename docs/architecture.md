@@ -1,7 +1,7 @@
 # Architecture
 
-Papier is one program in [Formula](https://github.com/sachahjkl/formula) on [Trame](https://github.com/sachahjkl/gui_toolkit) (the
-`ext/gui_toolkit` submodule, collections `trame` and `vendor`). This page says how its parts fit. The reasons behind them (the
+Papier is one program in [Formula](https://github.com/sachahjkl/formula) on [Trame](https://github.com/sachahjkl/trame) (the
+`ext/trame` submodule, collections `trame` and `vendor`). This page says how its parts fit. The reasons behind them (the
 decisions, the refused alternatives, the subtle points) are in [src/md](../src/md/README.md).
 
 ## One process, its threads
@@ -75,7 +75,7 @@ virtual list: it builds the rows in view, whatever the length of the history.
 
 ## Updates (src/updates.fm)
 
-gui_toolkit's `update.Updater` runs on a thread of its own, started and followed by `prefs_page.updates_start` and
+trame's `update.Updater` runs on a thread of its own, started and followed by `prefs_page.updates_start` and
 `updates_follow`: the installed copy checks the manifest of the latest release 20 seconds after its start and then once
 a day, downloads the program it names, checks its size and SHA-256 against the manifest, whose Ed25519 signature it
 checked first, and puts it in place of the running program. The thread wakes the loop; the loop reads the state at each
@@ -104,4 +104,4 @@ sells them, and the site's shop pages come from the toolkit's templates at each 
 - `papiertool live`: the real program in a sway with no screen; copies of each kind through wl-clipboard, a secret, a
   copy again, an entry put back byte for byte, the clipboard emptied, the window read, searched, hidden and shown over
   the DevTools protocol.
-- gui_toolkit's own desktop tests cover the hide and the show of a window with its renderer, and the loop's rest.
+- trame's own desktop tests cover the hide and the show of a window with its renderer, and the loop's rest.

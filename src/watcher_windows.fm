@@ -1,7 +1,7 @@
 #+build windows
 #module papier
 
-// The watcher on Windows (watcher.fm): the system keeps the history; the watcher reads it (history.system_refresh)
+// The watcher on Windows: the system keeps the history; the watcher reads it (history.system_refresh)
 // when the system says it changed and when the window shows (the system answers the program in the foreground only),
 // and asks the system for what the window wants (copy, remove, clear). Its thread is the Windows Runtime's (a
 // single-threaded apartment: the clipboard's statics refuse the other) and the instance's (its message window): it sleeps

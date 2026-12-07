@@ -11,9 +11,9 @@
 //   Alt+1 .. Alt+9          the same for the first nine entries shown
 //   Ctrl+P                  pin or unpin (pinned entries stay whatever the limits)
 //   Shift+Delete            remove the entry
-//   Ctrl+E                  edit the entry (edit.fm)
-//   Ctrl+O, Ctrl+S          open it, save it as a file (entry_menu.fm)
-//   a right click, Menu, Shift+F10    the entry's menu (entry_menu.fm)
+// Ctrl+E edit the entry
+// Ctrl+O, Ctrl+S open it, save it as a file
+// a right click, Menu, Shift+F10 the entry's menu
 //   Escape                  clear the search, else hide
 
 #import "std:collections"
@@ -82,7 +82,7 @@ View :: struct {
 	tex:      render.Texture,
 	size:     [2]int,
 	has_tex:  bool,
-	loading:  bool,                        // its picture is being decoded (decoder.fm)
+	loading:  bool,                        // its picture is being decoded
 	preview:  ui.Preview,                  // its picture's zoom and pan (fits again with each entry: view_clear)
 	image:    int,                         // the representation of the picture, in the entry's reps
 	qr:       string,                      // the text of a QR code in its picture ("" none; the decoder's heap)

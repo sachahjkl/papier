@@ -1,7 +1,7 @@
 # The command palette
 
-The palette is gui_toolkit's, the same in every program: its sources, its prefixes, its keys and its usage memory are
-the toolkit's ([gui_toolkit's palette intent](../../../ext/gui_toolkit/src/md/features/palette.md)). Papier gives it its
+The palette is trame's, the same in every program: its sources, its prefixes, its keys and its usage memory are
+the toolkit's ([trame's palette intent](../../../ext/trame/src/md/features/palette.md)). Papier gives it its
 data only (`src/actions.fm`).
 
 ## What papier fills
@@ -28,7 +28,7 @@ data only (`src/actions.fm`).
   action's id is its `Command.id` (`clear_history`, the enum's name in lower case, written out): it never follows the
   label or the language. The memory was keyed by the English label before the ids: it was lost once, accepted. A test
   checks the ids (`ui.command_ids_check`).
-- **The person's keys and aliases are the toolkit's** (`ui.Keymap`, its intent in gui_toolkit's
+- **The person's keys and aliases are the toolkit's** (`ui.Keymap`, its intent in trame's
   `src/md/features/keymap.md`): one `app.keymap`, the actions' ids known before the first frame, the window reading it
   (`ui.keymap_use`), `keys.custom` and `keys.aliases` read and written by `standard_watch`, shown on the Keys page.
   Ctrl+Enter and Alt+Enter in the palette are the toolkit's.

@@ -1,12 +1,12 @@
 // papiertool: the project's machinery, one program, whatever the shell.
 //
-//   formula build --emit-obj --collection trame=ext/gui_toolkit/src --collection vendor=ext/gui_toolkit/vendor tools/papiertool -o build/papiertool.o
+//   formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o
 //   cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f build/papiertool.o
 //   ./build/papiertool <command>
 //   (build.sh and build.bat are its shortcuts for `build`)
 //
 // What it needs is on the path: git, formula, cc, ar (SQLite), cargo (the toolkit's native library), tar; gh for what
-// is published. TRAME=<folder>: another checkout of gui_toolkit (its root, not its src).
+// is published. TRAME=<folder>: another checkout of trame (its root, not its src).
 #module papiertool
 
 #import "base:target"
@@ -47,7 +47,7 @@ project :: proc() -> toolbox.Project {
 	}
 }
 
-// The `licence` and `paddle` commands: papier's licence (src/licence.fm), its development pair, its Paddle catalogue.
+// The `licence` and `paddle` commands: papier's licence, its development pair, its Paddle catalogue.
 LICENCE_TOOL :: toolbox.Licence_Tool{
 	product  = papier_licence.PRODUCT,
 	// (the development pair's private key, public on purpose: "papier-dev-licence-test-seed-01!")
@@ -61,17 +61,17 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 #if target.OS == .Windows {
 	RELEASE_FILES := [5][2]string{
 		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
-		{"ext/gui_toolkit/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
+		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{"ext/trame/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
 	}
 } else {
 	RELEASE_FILES := [4][2]string{
 		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-		{"ext/gui_toolkit/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
+		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
 	}
 }
 
-// papier's texts, from its code, into i18n/<language>.txt (the program embeds them: src/app.fm).
+// papier's texts, from its code, into i18n/<language>.txt (the program embeds them: the main application module).
 I18N_DIRS := [1]string{"src"}
 I18N := toolbox.I18n_Catalogues{dirs = I18N_DIRS[:], folder = "i18n"}
 

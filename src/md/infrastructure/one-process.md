@@ -7,7 +7,7 @@ So papier is one process that starts with the session (`papier --hidden`) and ne
 
 - A hidden window keeps the GPU device, the fonts and the history in memory: `papier toggle` shows it in a few
   milliseconds (a new surface and its first configure, then a frame).
-- gui_toolkit's `host_hide` / `host_show` do this. On Wayland the surface and its role go at the hide and new ones come
+- trame's `host_hide` / `host_show` do this. On Wayland the surface and its role go at the hide and new ones come
   at the show, so no state of the last frames waits in the compositor.
 
 ## The compositor's close

@@ -2,7 +2,7 @@
 
 // The menu of an entry: a right click on its row, or the Menu key / Shift+F10 on the selected one. What it does:
 //
-// Its items are the actions of actions.fm (their labels, keys and icons). With several entries selected, it offers what
+// Its items are the actions of the action module (their labels, keys and icons). With several entries selected, it offers what
 // acts on all of them: copy their texts as one, pin, remove.
 //
 //   Copy                 Enter         the entry back on the clipboard
@@ -16,7 +16,7 @@
 //   Remove               Shift+Del
 //
 // An entry that is not a file is written to a file of its own to be opened (open_dir): a program needs a path. What
-// reads the entry's bytes, writes a file or starts a program is a job of the reader (reader.fm); its message comes back
+// reads the entry's bytes, writes a file or starts a program is a job of the reader; its message comes back
 // to the status bar.
 
 #import "base:target"
@@ -110,7 +110,7 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 	}
 }
 
-// A line of the menu: an action, its keys and its icon from the table (actions.fm), greyed when it cannot act.
+// A line of the menu: an action, its keys and its icon from the table, greyed when it cannot act.
 @(private = "file")
 item :: proc(app: ^App, a: Action, label: string = "") {
 	c := ACTIONS[a]

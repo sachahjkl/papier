@@ -8,7 +8,7 @@ prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 
 // The search field always has the keyboard: a key that types text would go to it and never run its action, while the
-// entry's menu shows it. No action has one (gui_toolkit's src/md/features/commands.md).
+// entry's menu shows it. No action has one (trame's src/md/features/commands.md).
 @(test)
 no_action_key_types_text :: proc(t: ^testing.T) {
 	got := ui.command_typing_keys(slice.enumerated_array(&ACTIONS))

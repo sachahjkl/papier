@@ -1,7 +1,7 @@
 #module papier
 
-// The running papier: one process for the session. Its watcher thread keeps the history (watcher.fm); its window lists
-// it (view.fm) and is hidden rather than closed, so that it comes back in a few milliseconds: no new process, device,
+// The running papier: one process for the session. Its watcher thread keeps the history; its window lists
+// it and is hidden rather than closed, so that it comes back in a few milliseconds: no new process, device,
 // fonts or history to read. A second `papier` hands "show" to this one over the instance socket and ends.
 //
 // The window's loop: visible, the host's frames; hidden, a wait on the window (a wake of the watcher, the tray) with no
@@ -57,21 +57,21 @@ FRAMES_AT_SHOW :: 4
 App :: struct {
 	shared:           host.Shared,
 	main:             host.Host,
-	icons:            font.Font_Id,              // Lucide (icons.fm)
+	icons:            font.Font_Id,              // Lucide
 	mono:             font.Font_Id,              // papier's own face of a text entry (Standard_Targets.faces; drawn: ui.mono_font())
 	prefs:            config.Prefs,
 	prefs_writer:     config.User_Writer,        // the preferences file, written off the window's thread when they change
 	prefs_path:       string,                    // the preferences file, at the settings' foot (owned)
 	standard:         prefs_page.Standard_Watch, // the toolkit's standard settings, applied as they change
 	themes_file:      prefs_page.Themes_File,    // papier's themes, then the user's own (themes.txt beside the preferences)
-	licence:          prefs_page.Licence,        // licence.fm: the settings' Licence page
+	licence:          prefs_page.Licence,        // the licence page: the settings' Licence page
 	settings:         Settings,
 	announcer:        ui.Announcer,              // where "Copied", "Saved"... are said (general.messages)
 	crash_bar:        crash_bar.Bar,             // the last session's crash, said in a bar at the top of the window
 	save_id:          u64,                       // the entry a Save as dialog is open for (entry_save_as)
 	watcher:          Watcher,
-	decoder:          Decoder,                   // the pictures of the preview (decoder.fm)
-	slow:             Slow,                      // the text of an image, the thumbnails of files (slow.fm)
+	decoder:          Decoder,                   // the pictures of the preview
+	slow:             Slow,                      // the text of an image, the thumbnails of files
 	ocr_offered:      bool,                      // the slow worker said the system reads text (OCR)
 	markdown_source:  bool,                      // Markdown is shown as its source, not rendered (the session's choice)
 	ocr_reading:      u64,                       // the image whose text is being read (0: none; app_ocr_follow)
@@ -82,13 +82,13 @@ App :: struct {
 	visible:          bool,
 	hide_due:         bool,                      // app_hide was asked: the window goes after this frame
 	quit:             bool,
-	remembered:       Window_State,              // the list's width and fold (state.fm)
+	remembered:       Window_State,              // the list's width and fold
 	state_due:        bool,                      // the build changed `remembered`: the loop writes it after the frame
 	list_width:       f32,                       // the list's width in this build, frame pixels (its rail's when folded)
 	placement:        prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
 	overlay:          bool,                      // the window is an overlay (window.overlay, and the compositor has the layer shell)
 
-	// the history, as the reader reads it (the watcher writes it): the window's thread touches no file (reader.fm)
+	// the history, as the reader reads it (the watcher writes it): the window's thread touches no file
 	reader:           Reader,
 	list:             History_List,              // the list shown (the reader's heap)
 	list_next:        History_List,              // a newer list, while it waits for the view of the newest query (has_list_next)
@@ -108,27 +108,27 @@ App :: struct {
 	ids_version:      u64,                       // moves each time `ids` changes (the list compares no ids then)
 	view:             View,
 	loaded:           Loaded_Entry,              // the reader's last answer for the selected entry (the reader's heap)
-	diagrams:         markdown.Diagrams,         // Mermaid diagrams in Markdown entries, laid out on chores (view.fm)
-	drag:             Drag_Out,                  // an entry dragged out of the list (drag.fm)
-	thumbs:           Thumbs,                    // the list's thumbnails (thumbs.fm)
+	diagrams:         markdown.Diagrams,         // Mermaid diagrams in Markdown entries, laid out on chores
+	drag:             Drag_Out,                  // an entry dragged out of the list
+	thumbs:           Thumbs,                    // the list's thumbnails
 	views:            ui.Views,                  // the dialogs, wherever the user puts them, and how each was last shown (views.txt)
-	palette:          ui.Command_Palette,        // Ctrl+K: the toolkit's, over the actions and the settings (actions.fm)
+	palette:          ui.Command_Palette,        // Ctrl+K: the toolkit's, over the actions and the settings
 	palette_state:    Palette_State,             // what papier gives it
 	sheet:            ui.Shortcuts_Sheet,        // F1: the sheet of the keys
 	keymap:           ui.Keymap,                 // the person's keys and aliases (keys.custom, keys.aliases), set from the palette
-	qr:               Qr_View,                   // an entry as a QR code (qr.fm)
-	menu:             Entry_Menu,                // the entry's menu (entry_menu.fm)
-	edit:             Edit,                      // the edit view (edit.fm)
-	settings_open:    bool,                      // the settings in place of the history (settings_view.fm)
-	about_open:       bool,                      // the shared About modal (actions.fm)
+	qr:               Qr_View,                   // an entry as a QR code
+	menu:             Entry_Menu,                // the entry's menu
+	edit:             Edit,                      // the edit view
+	settings_open:    bool,                      // the settings in place of the history
+	about_open:       bool,                      // the shared About modal
 	settings_page:    prefs_page.Page,
 	sel_rect:         ui.Rect,                   // the selected row, as last built (where the Menu key opens the menu)
 	room:             f32,                       // the page's width at this build (the window's, but what views docked at a side take), logical pixels
-	install:          prefs_page.Install,        // the install: its offer, its dialog, the settings' page (setup_view.fm)
+	install:          prefs_page.Install,        // the install: its offer, its dialog, the settings' page
 	changelog:        prefs_page.Changelog,      // What's new: CHANGELOG.md on a page of the settings, said once after an update
 	logo_made:        bool,                      // the install's logo and vendor mark are made (setup_logo; kept in `install`)
 	start:            ^host.Program_Start,       // its restart_after_exit starts this program again once it has ended
-	updates:          prefs_page.Updates,        // updates.fm
+	updates:          prefs_page.Updates,        // program updates handling
 	hotkey_held:      bool,                      // Windows: window.shortcut is registered
 	shortcut_problem: string,                    // why it is not (owned; "": it is)
 	status:           string,                    // a message for the status bar (owned), until status_until (ui clock, ms)
@@ -167,7 +167,7 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	app.ids_version = 1   // (0 would tell the list to compare the ids)
 
 	platform.set_app_id(APP_NAME)
-	platform.dragdrop_thread_init()   // (Windows: OLE, for an entry dragged out: drag.fm)
+	platform.dragdrop_thread_init()   // (Windows: OLE, for an entry dragged out: the drag module)
 	if !app_open_window(app) {
 		log.error("papier: no window")
 		return .Failed
@@ -556,7 +556,7 @@ app_hide_now :: proc(app: ^App) {
 }
 
 // What the window remembers: its place and size (the toolkit's window.placement, written with the preferences), the
-// list's width and fold (state.fm).
+// list's width and fold.
 @(private = "file")
 app_remember :: proc(app: ^App) {
 	win := app.main.win
@@ -750,7 +750,7 @@ THEME_PAPIER :: ui.Theme_Def{"Papier",
 		{0x8a7a62ff, 0x3d6a9eff, 0x6b56a3ff, 0x2f8f46ff, 0xc98a10ff, 0xd93d42ff, 0x2f7c86ff, 0xa64a72ff}},
 	.Both, nil, false, 0, {}}
 
-// The themes the window can show: papier's, then the toolkit's (gui_toolkit docs/themes.md).
+// The themes the window can show: papier's, then the toolkit's (trame docs/themes.md).
 @(private = "file") themes_cache: []ui.Theme_Def
 
 themes :: proc() -> []ui.Theme_Def {

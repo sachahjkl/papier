@@ -1,7 +1,7 @@
 #+build linux
 #module papiertool
 
-// live: the real program against a real compositor that nobody sees (session.fm), and what a person does through
+// live: the real program against a real compositor that nobody sees, and what a person does through
 // wl-clipboard and over the DevTools protocol: copies of each kind, a secret, a copy of an entry already there, an entry
 // put back, the clipboard emptied, the window shown, searched, hidden and shown again. Each wait is for a condition, with
 // a bound.

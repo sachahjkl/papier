@@ -1,7 +1,7 @@
 #module papier
 
 // What the window remembers from one run to the next that the toolkit does not: the list's width and its fold. (Its
-// place, its size and whether it is maximized are the toolkit's window.placement, app.fm.) Lines of text in the
+// place, its size and whether it is maximized are the toolkit's window placement and application settings. Lines of text in the
 // user's state folder (state_path), written by the reader when the window hides, when papier quits and when the fold or
 // the width changes (state_write). It is read at start, before the window exists.
 

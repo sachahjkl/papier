@@ -55,7 +55,7 @@ full beside the list.
 An image fits the preview first: the wheel zooms around the pointer, a drag moves it, a double click shows its pixels
 and fits it again, and the bar in its corner zooms out, in, to its pixels or to what fits.
 
-The preview shows what a text is. Papier finds it from the text itself (gui_toolkit's `syntax.guess`) and names it in
+The preview shows what a text is. Papier finds it from the text itself (trame's `syntax.guess`) and names it in
 the entry's header:
 
 - **Code** (the shell, Python, SQL, Odin, Go, Rust, C, JavaScript, PowerShell, JSON and more) is shown in colours, its
@@ -108,7 +108,7 @@ entry, the one the preview shows.
 
 ![The command palette](screenshots/palette.png)
 
-Ctrl+K (or Ctrl+Shift+P) opens the palette, the same as in the other programs made with gui_toolkit. With nothing
+Ctrl+K (or Ctrl+Shift+P) opens the palette, the same as in the other programs made with trame. With nothing
 typed, it lists what you chose most recently, then every action of papier under its group: the entry's, the
 selection's, the filters', papier's own (the settings, the setup, a check for updates, the sheet of the keys, restart,
 quit). Type to search the actions, the settings and the moves of the dialogs together; Enter runs the first.

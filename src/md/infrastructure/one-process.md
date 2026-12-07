@@ -58,5 +58,6 @@ toggle, reload, quit). Both are in order: a hide then a show that come between t
 
 ## Updates
 
-Once a new program is in place, papier ends as soon as its window is hidden, and the new one starts hidden
-(`--hidden`): the person never sees the switch.
+Once a new program is in place, papier ends as soon as its window is hidden, and `host.restart_after_exit` starts the
+executable path captured at start hidden (`--hidden`) in `host.program_end`, after the session ends: the person never
+sees the switch.

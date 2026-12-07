@@ -135,6 +135,8 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	// a Markdown text: its diagram drawn, its table
 	_ = cdp.type_text(&c, "release plan")
 	_ = cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT, gone = true)
+	_ = cdp.wait_for(&c, "What goes out", SESSION_WAIT)
+	_ = cdp.wait_for(&c, "flowchart LR", SESSION_WAIT, gone = true)
 	shot(&c, out, "markdown", &failed)
 	_ = cdp.key(&c, "Escape")   // (the search, cleared)
 	_ = cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT)

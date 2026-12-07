@@ -237,7 +237,7 @@ remove_entry :: proc(app: ^App, id: u64) {
 @(private = "file")
 view_keys :: proc(app: ^App) {
 	window_keys(app)
-	if ui.views_hold_keys(&app.views) { return }   // (a dialog has the keyboard)
+	if ui.views_hold_keys(&app.views) || app.menu.open_with.choosing { return }   // (a dialog has the keyboard)
 	if app.settings_open { settings_keys(app); return }
 	if app.edit.active { edit_keys(app); return }
 	// (the moves of the selection, the keyboard in the search: each key gives the row it goes to, the toolkit's
@@ -365,7 +365,7 @@ build_window :: proc(app: ^App, em: f32) {
 // Whether one of papier's views is open, in whatever presentation.
 @(private = "file")
 views_open :: proc(app: ^App) -> bool {
-	return app.about_open || ui.palette_is_open(&app.palette) || ui.shortcuts_sheet_is_open(&app.sheet) || ui.view_is_open(&app.views, QR_VIEW) ||
+	return app.about_open || app.menu.open_with.choosing || ui.palette_is_open(&app.palette) || ui.shortcuts_sheet_is_open(&app.sheet) || ui.view_is_open(&app.views, QR_VIEW) ||
 		prefs_page.install_open_now(&app.install)
 }
 
@@ -914,14 +914,8 @@ build_markdown :: proc(app: ^App, l: ^Loaded_Entry, em: f32) {
 			ui.space(ui.SPACE_3)
 			ui.next({width = ui.fill(), height = ui.children_sum()})
 			if ui.column() {
-				// (this frame's room, from the window: the box's own width is the last frame's; the pane less its sides
-				// and the scroll bar)
-				u := ui.frame_new(Markdown_User)
-				u^ = {app = app, loaded = l, width = app.room * ui.scale() - app.list_width - em * (ui.SPACE_3 * 2 + 1)}
 				// (prose and mono 0: the families the user chose, else papier's: the toolkit's text faces)
-				u.cfg = markdown.View_Options{user = u, link = markdown_link}
-				cfg := u.cfg
-				cfg.code = markdown_code
+				cfg := markdown.View_Options{user = app, link = markdown_link, diagrams = &app.diagrams, code = markdown_code}
 				markdown.view(l.markdown, fmt.temp("md{}", l.id), l.source, cfg)
 			}
 			ui.space(ui.SPACE_3)
@@ -930,11 +924,39 @@ build_markdown :: proc(app: ^App, l: ^Loaded_Entry, em: f32) {
 	}
 }
 
+// A fenced block of the Markdown shown: a Mermaid diagram (laid out on a chore by trame:markdown), or its code.
+// A block that is no diagram shows mermaid's reason above its code.
+@(private = "file")
+markdown_code :: proc(user: rawptr, id: string, c: markdown.Code) {
+	app := (^App)(user)
+	cfg := markdown.View_Options{user = app, link = markdown_link, diagrams = &app.diagrams}
+	if !markdown.is_mermaid(c.lang) || !c.closed { markdown.code_block(id, c, cfg); return }
+	d := markdown.diagram_of(&app.diagrams, c.text)
+	if d != nil && !d.pending && d.why != "" {
+		if ui.tags("warn") {
+			ui.next({width = ui.fill(), text_pad = 0})
+			msg := fmt.temp(i18n.tr("Not a diagram: {}"), first_line(d.why))
+			ui.paragraph(fmt.temp("{}###{}_why", msg, id))
+		}
+		ui.space(ui.LINE_GAP)
+		markdown.code_block(id, c, cfg)
+		return
+	}
+	markdown.diagram_block(id, c, cfg)
+}
+
+@(private = "file")
+first_line :: proc(s: string) -> string {
+	t := strings.trim_space(s)
+	if i := strings.index_byte(t, '\n'); i >= 0 { t = strings.trim_space(t[:i]) }
+	return t
+}
+
 // A link of the Markdown shown: a web or mail address goes to the browser through the reader (it starts a program);
 // anything else is not handed to the system (a copied text's link is the text's author's).
 @(private = "file")
 markdown_link :: proc(user: rawptr, url: string) {
-	app := (^Markdown_User)(user).app
+	app := (^App)(user)
 	target := strings.trim_space(url)
 	if !is_address(target) && !strings.has_prefix(target, "mailto:") {
 		say(app, i18n.tr("Only web and mail addresses open: {}"), one_line(target, 60))

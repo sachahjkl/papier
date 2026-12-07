@@ -7,11 +7,7 @@
 // this one gives way to it as soon as its window is hidden: the new one starts hidden, in the notification area. A copy
 // from the Nix store is left to Nix.
 
-fmt :: #import "std:format"
-#import "std:memory"
-#import "std:strings"
 #import "trame:host"
-process :: #import "trame:process"
 prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
 
@@ -29,9 +25,9 @@ app_updates_follow :: proc(app: ^App) {
 // The program starts again once this one has ended (it holds the single instance until then): an update put in place,
 // or Restart asked. `hidden`: in the notification area (an update, while the window was hidden).
 app_restart :: proc(app: ^App, hidden: bool = true) {
-	memory.free(app.launch_after, context.allocator)
-	app.launch_after = strings.clone(process.executable_path(), context.allocator) or_else ""
-	app.launch_hidden = hidden
+	if app.start != nil {
+		host.restart_after_exit(app.start, hidden ? []string{"--hidden"} : nil)
+	}
 	app.quit = true
 }
 

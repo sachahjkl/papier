@@ -67,7 +67,6 @@ Loaded_Entry :: struct {
 	has_code:  bool,
 	source:    string,            // Markdown: the text as it is (the doc reads it in place: it must not move)
 	markdown:  ^markdown.Doc,     // Markdown: `source` read into its blocks (heap)
-	diagrams:  []Diagram,         // Markdown: its ```mermaid blocks, laid out (heap)
 	diff:      ^diff.Doc,         // Diff: the patch read into its lines (heap)
 	text:      string,            // the whole text (what the edit view and the drag take)
 	qr:        string,            // what its QR code holds ("" none: no text, or too long)
@@ -83,7 +82,6 @@ Job_Kind :: enum u8 {
 	Open,          // id: an address in the browser, else the entry as a file, with its program
 	Open_With,     // id, handler: the entry as a file, with that program
 	Reveal,        // path: a copied file in the file manager
-	Handlers,      // id, path: the programs that open a file of that name ("Open with")
 	Drag,          // id: what a drag of the entry carries
 	Join,          // ids: the texts of several entries as one
 	Write,         // path, data: a file of the window (its state)
@@ -109,7 +107,6 @@ Job_Done :: struct {
 	message:  string,               // for the status bar ("" none)
 	text:     string,               // Join
 	drag:     platform.Drag_Data,   // Drag
-	handlers: []desktop.Handler,    // Handlers
 	prefs:    config.Prefs,         // Read_Prefs (ok: read)
 }
 
@@ -339,11 +336,6 @@ loaded_free :: proc(l: ^Loaded_Entry) {
 	memory.free(l.view_text, heap)
 	memory.free(l.text, heap)
 	memory.free(l.qr, heap)
-	if l.diagrams != nil {
-		ctx := context
-		ctx.allocator = heap   // (made on the reader's heap)
-		push_context ctx { diagrams_free(l.diagrams) }
-	}
 	if l.markdown != nil {
 		markdown.doc_destroy(l.markdown)   // (its memory is its `alloc`: the heap)
 		memory.free(l.markdown, heap)
@@ -365,7 +357,6 @@ job_done_free :: proc(d: ^Job_Done) {
 	memory.free(d.message, heap)
 	memory.free(d.text, heap)
 	drag_data_free(&d.drag)
-	if d.handlers != nil { desktop.handlers_destroy(d.handlers, heap) }
 	if d.ok && d.kind == .Read_Prefs { config.prefs_destroy(&d.prefs) }
 	d^ = {}
 }
@@ -647,8 +638,7 @@ reader_load_entry :: proc(r: ^Reader, id, key: u64) -> (out: Loaded_Entry) {
 }
 
 // The preview's form of a text, from syntax.guess's answer, and what it needs made here, once, off the window's thread:
-// a Markdown doc read from its own copy of the text (its diagrams laid out), a diff read into its lines with its files'
-// language.
+// a Markdown doc read from its own copy of the text, a diff read into its lines with its files' language.
 @(private = "file")
 preview_form :: proc(out: ^Loaded_Entry, text: string) {
 	lang, found := syntax.guess(text)
@@ -661,7 +651,6 @@ preview_form :: proc(out: ^Loaded_Entry, text: string) {
 		out.markdown, _ = memory.new(markdown.Doc, context.allocator)
 		out.markdown.alloc = context.allocator   // (the reader's heap: the window frees it, and fills its caches, there too)
 		markdown.read(out.markdown, out.source)
-		out.diagrams = diagrams_make(out.markdown)
 	case "diff":
 		out.form = .Diff
 		out.diff, _ = memory.new(diff.Doc, context.allocator)
@@ -742,10 +731,6 @@ reader_run_job :: proc(r: ^Reader, j: ^Job) -> (d: Job_Done) {
 		d.ok = fsx.write_atomic(j.path, j.data)
 	case .Read_Prefs:
 		_, _ = prefs_open(&d.prefs, nil)
-		d.ok = true
-	case .Handlers:
-		// (the type is in the name: the file need not be written for its applications to be found)
-		d.handlers = desktop.handlers_for_file(j.path)
 		d.ok = true
 	case .Open_Url:
 		d.ok = platform.open_url(j.text)

@@ -137,12 +137,6 @@ fr+ Texte de l'image copié ({} lignes)
 en Show the history
 fr Afficher l'historique
 
-en Not a diagram: {}
-fr Pas un diagramme : {}
-
-en A diagram
-fr Un diagramme
-
 en The entry cannot be dragged here
 fr L'élément ne peut pas être déposé ici
 
@@ -200,9 +194,6 @@ fr+ Supprimer les {} éléments
 
 en Open with
 fr Ouvrir avec
-
-en {} (default)
-fr {} (par défaut)
 
 en Show in folder
 fr Afficher dans le dossier
@@ -484,6 +475,9 @@ fr Chargement…
 
 en Loading the image…
 fr Chargement de l'image…
+
+en Not a diagram: {}
+fr Pas un diagramme : {}
 
 en Only web and mail addresses open: {}
 fr Seules les adresses web et de courriel s'ouvrent : {}

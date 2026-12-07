@@ -25,11 +25,12 @@ crash_bar :: #import "trame:crash_bar"
 i18n :: #import "trame:i18n"
 instance :: #import "trame:instance"
 lucide :: #import "trame:lucide"
+markdown :: #import "trame:markdown"
+mermaid :: #import "trame:mermaid"
 ocr :: #import "trame:ocr"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:render"
-setup :: #import "trame:setup"
 #import "trame:ui"
 papier_update :: #import "update"
 
@@ -107,6 +108,7 @@ App :: struct {
 	ids_version:      u64,                       // moves each time `ids` changes (the list compares no ids then)
 	view:             View,
 	loaded:           Loaded_Entry,              // the reader's last answer for the selected entry (the reader's heap)
+	diagrams:         markdown.Diagrams,         // Mermaid diagrams in Markdown entries, laid out on chores (view.fm)
 	drag:             Drag_Out,                  // an entry dragged out of the list (drag.fm)
 	thumbs:           Thumbs,                    // the list's thumbnails (thumbs.fm)
 	views:            ui.Views,                  // the dialogs, wherever the user puts them, and how each was last shown (views.txt)
@@ -125,8 +127,7 @@ App :: struct {
 	install:          prefs_page.Install,        // the install: its offer, its dialog, the settings' page (setup_view.fm)
 	changelog:        prefs_page.Changelog,      // What's new: CHANGELOG.md on a page of the settings, said once after an update
 	logo_made:        bool,                      // the install's logo and vendor mark are made (setup_logo; kept in `install`)
-	launch_after:     string,                    // this program again after an update, started once this one has ended (owned; "": none)
-	launch_hidden:    bool,                      // and in the notification area (an update: updates.fm)
+	start:            ^host.Program_Start,       // its restart_after_exit starts this program again once it has ended
 	updates:          prefs_page.Updates,        // updates.fm
 	hotkey_held:      bool,                      // Windows: window.shortcut is registered
 	shortcut_problem: string,                    // why it is not (owned; "": it is)
@@ -146,6 +147,8 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	defer host.program_end(&p)   // (each return of this procedure is a clean end)
 	app, _ := memory.new(App, context.allocator)
 	defer memory.free(app, context.allocator)
+	app.start = &p
+	app.diagrams = markdown.Diagrams{layout = mermaid.layout}
 	crash_bar.init(&app.crash_bar, p.last_crash)
 	app.prefs = prefs^
 	prefs^ = {}
@@ -274,6 +277,8 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	view_clear(app)
 	thumbs_destroy(app)
 	setup_logo_destroy(app)
+	entry_menu_free(&app.menu)   // (its applications' icons are this renderer's: before the window goes)
+	markdown.diagrams_destroy(&app.diagrams)
 	// (a Save as dialog's answer comes to the window's state: the chores end before it does)
 	ui.chores_stop()
 	prefs_page.install_end(&app.install)   // (its thread waited for, before the window's State goes)
@@ -284,14 +289,8 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	host.host_close(h)
 	// (the instance is let go (watcher_stop): the installed copy the install's dialog opened is the running papier now)
 	prefs_page.install_launch(&app.install)
-	launch, launch_hidden := app.launch_after, app.launch_hidden
-	app.launch_after = ""
 	exit := app.exit
 	app_free(app)
-	if launch != "" {
-		if !setup.launch(launch, launch_hidden ? []string{"--hidden"} : nil) { log.errorf("papier: {} does not start", launch) }
-		memory.free(launch, context.allocator)
-	}
 	return exit
 }
 
@@ -332,10 +331,8 @@ app_free :: proc(app: ^App) {
 	ui.palette_destroy(&app.palette)
 	ui.shortcuts_sheet_destroy(&app.sheet)
 	qr_destroy(app)
-	entry_menu_free(&app.menu)
 	ui.text_edit_destroy(&app.edit.area)
 	prefs_page.destroy(&app.settings_page)
-	memory.free(app.launch_after, context.allocator)
 	memory.free(app.shortcut_problem, context.allocator)
 	settings_free(&app.settings)
 	prefs_page.standard_unwatch(&app.standard)
@@ -636,7 +633,6 @@ ocr_offered :: proc(app: ^App) -> bool { return app.ocr_offered }
 app_job_done :: proc(app: ^App, d: ^Job_Done) {
 	#partial switch d.kind {
 	case .Drag:     drag_arrived(app, d)
-	case .Handlers: entry_menu_handlers(app, d)
 	case .Read_Prefs:
 		if d.ok {
 			// (the watch is the old registry's: let go before it goes, then made on the new one, which applies its values)

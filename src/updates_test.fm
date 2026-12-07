@@ -1,0 +1,27 @@
+#module papier
+
+#import "std:testing"
+host :: #import "trame:host"
+
+// app_restart schedules a restart on host.Program_Start (with --hidden for a background update, no args for an
+// interactive restart) and asks the loop to quit.
+@(test)
+restart_uses_program_start :: proc(t: ^testing.T) {
+	p := host.Program_Start{allocator = context.allocator}
+	defer host.program_end(&p)
+	app := App{start = &p}
+
+	app_restart(&app, hidden = true)
+	testing.expect(t, app.quit, "restart quits the loop")
+	testing.expect(t, p.restart, "restart schedules program_end relaunch")
+	testing.expect_value(t, len(p.restart_args), 1)
+	if len(p.restart_args) == 1 { testing.expect_value(t, p.restart_args[0], "--hidden") }
+
+	app.quit = false
+	app_restart(&app, hidden = false)
+	testing.expect(t, app.quit, "interactive restart quits the loop")
+	testing.expect(t, p.restart, "interactive restart keeps relaunch scheduled")
+	testing.expect_value(t, len(p.restart_args), 0)
+	// Clear restart so program_end does not try to launch an empty executable path in this test.
+	p.restart = false
+}

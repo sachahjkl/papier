@@ -9,7 +9,7 @@
 //   Copy as plain text                 its text only, without its rich text (rich text only)
 //   Edit…                Ctrl+E        the edit view (text and rich text)
 //   Open                 Ctrl+O        an address in the browser, a file with its program, the rest as a file of its type
-//   Open with  ▸                       the applications the system knows for its type (trame:desktop's Open with)
+//   Open with  ▸                       the applications the system knows for its type, with their icons (ui.Open_With)
 //   Show in folder                     a copied file in the file manager
 //   Save as…             Ctrl+S        its bytes into a file the user names
 //   Pin / Unpin          Ctrl+P
@@ -21,11 +21,11 @@
 
 #import "base:target"
 fmt :: #import "std:format"
-#import "std:os"
 #import "std:strings"
 desktop :: #import "trame:desktop"
 #import "trame:fsx"
 i18n :: #import "trame:i18n"
+lucide :: #import "trame:lucide"
 #import "trame:platform"
 #import "trame:ui"
 #import "history"
@@ -37,37 +37,41 @@ MENU_WIDTH_EM :: 16
 ENTRY_MENU :: "papier_entry_menu"
 
 Entry_Menu :: struct {
-	id:        u64,                 // the entry it was opened on
-	handlers:  []desktop.Handler,   // "Open with": asked of the reader when the menu opened (its heap; nil until they come)
-	close_due: bool,                // a new look at the history (app_show): the menu closes at the next build
+	id:        u64,          // the entry it was opened on
+	open_with: ui.Open_With, // "Open with": the entry's applications and their icons, read on a chore when the menu opens
+	close_due: bool,         // a new look at the history (app_show): the menu closes at the next build
 }
 
 // Opens the menu of entry `e` at `pos` (window pixels).
 entry_menu_open :: proc(app: ^App, e: ^history.Entry, pos: ui.Vec2, from_keyboard: bool = false) {
 	m := &app.menu
-	entry_menu_free(m)
 	m.id, m.close_due = e.id, false
-	// (the system's lists of applications are files: the reader reads them, the submenu fills when they come)
-	reader_job(&app.reader, {kind = .Handlers, id = e.id, path = entry_file_name(e)})
+	m.open_with.on_chosen, m.open_with.user = entry_menu_open_with_chosen, app
+	// (the system's lists of applications and their icons are read on a chore: the submenu fills when they come)
+	ui.open_with_ask(&m.open_with, &app.main.state, entry_file_name(e))
 	ui.menu_open(ENTRY_MENU, pos, from_keyboard = from_keyboard)
 }
 
-// The applications for the entry the menu is open on, from the reader; let go when the menu moved on.
-entry_menu_handlers :: proc(app: ^App, done: ^Job_Done) {
-	m := &app.menu
-	if done.id != m.id || m.handlers != nil { return }
-	m.handlers, done.handlers = done.handlers, nil
+// The application chosen in the "Choose an application…" chooser: the reader writes the entry to a file and starts it.
+@(private = "file")
+entry_menu_open_with_chosen :: proc(user: rawptr, _: string, h: desktop.Handler) {
+	app := (^App)(user)
+	if app.menu.id == 0 { return }
+	reader_job(&app.reader, {kind = .Open_With, id = app.menu.id, handler = h.id})
 }
 
 entry_menu_free :: proc(m: ^Entry_Menu) {
-	if m.handlers != nil { desktop.handlers_destroy(m.handlers, os.heap_allocator()) }
-	m.handlers = nil
+	ui.open_with_destroy(&m.open_with)
 }
 
 // The menu, when it is open (built at the end of the window's build).
 entry_menu_build :: proc(app: ^App, em: f32) {
 	m := &app.menu
-	if m.close_due { ui.menu_close(); m.close_due = false }
+	if m.close_due {
+		ui.menu_close()
+		m.open_with.choosing = false
+		m.close_due = false
+	}
 	if ui.menu(ENTRY_MENU, em * MENU_WIDTH_EM) {
 		// (the menu is the selected entry's: it opens on it, and goes when the entry does)
 		e := selected(app)
@@ -91,10 +95,9 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 		if action_enabled(app, .Toggle_Markdown_Source) { item(app, .Toggle_Markdown_Source) }
 		ui.menu_separator()
 		item(app, .Open)
-		if ui.menu_submenu(i18n.tr("Open with"), disabled = len(m.handlers) == 0) {
-			for h in m.handlers {
-				label := h.default ? fmt.temp(i18n.tr("{} (default)"), h.name) : h.name
-				if ui.menu_item(label).clicked { entry_open_with(app, e, h.id) }
+		if ui.menu_submenu(i18n.tr("Open with"), icon = lucide.APP_WINDOW, icon_font = ui.lucide_icons()) {
+			if ui.open_with_items(&m.open_with, "ow") {
+				if h, ok := ui.open_with_chosen(&m.open_with); ok { entry_open_with(app, e, h.id) }
 			}
 		}
 		if e.kind == .Files {

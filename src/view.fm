@@ -733,7 +733,7 @@ view_decoded :: proc(app: ^App) -> bool {
 		if e != nil && e.id == p.id && app.view.image < len(e.reps) {
 			r := e.reps[app.view.image]
 			msg := p.missing ? i18n.tr("{}, {}: the image is no longer in the history") : i18n.tr("{}, {}: no preview for this format")
-			app.view.text = fmt.to_string(msg, r.mime, size_text(r.size))
+			app.view.text = fmt.to_string(msg, r.mime, timefmt.size(i64(r.size)))
 		}
 		return true
 	}
@@ -775,7 +775,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 				age := timefmt.age(f64(now_ms() - e.time_ms))
 				if age != "now" { age = fmt.temp(i18n.tr("{} ago"), age) }   // ("now": less than a minute)
 				types := fmt.temp(i18n.tr(len(e.reps), "{} type", "{} types"), len(e.reps))
-				ui.label(fmt.temp("{}{} · {} · {}###meta", lang, size_text(history.entry_size(e^)), types, age))
+				ui.label(fmt.temp("{}{} · {} · {}###meta", lang, timefmt.size(i64(history.entry_size(e^))), types, age))
 			}
 		}
 		// (Copy, Pin and Remove act on the entries selected, these buttons on the entry shown: they are the action only
@@ -951,15 +951,6 @@ build_diff :: proc(app: ^App, l: ^Loaded_Entry, em: f32) {
 	if l.has_code { o.language = l.code }
 	ui.next({width = ui.fill(), height = ui.fill()})
 	diff.view(fmt.temp("###diff{}", l.id), l.diff, .Stacked, o)
-}
-
-size_text :: proc(n: int, allocator: Allocator = context.temp_allocator) -> string {
-	switch {
-	case n < 1024:        return fmt.to_string(i18n.tr("{} B"), n, allocator = allocator)
-	// (the number with the language's decimal mark: "1,5 Ko" in French)
-	case n < 1024 * 1024: return fmt.to_string(i18n.tr("{} KB"), i18n.decimal(f64(n) / 1024, 1), allocator = allocator)
-	}
-	return fmt.to_string(i18n.tr("{} MB"), i18n.decimal(f64(n) / (1024 * 1024), 1), allocator = allocator)
 }
 
 // A hint of the status bar: a key, named as the keyboards of the language print it (ui.chord_text), and what it does

@@ -488,15 +488,6 @@ fr Chargement de l'image…
 en Only web and mail addresses open: {}
 fr Seules les adresses web et de courriel s'ouvrent : {}
 
-en {} B
-fr {} o
-
-en {} KB
-fr {} Ko
-
-en {} MB
-fr {} Mo
-
 en copy
 fr copier
 

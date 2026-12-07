@@ -26,20 +26,12 @@ LIVE_DIR :: "build/live"
 @(private = "file")
 Live :: struct {
 	using session: toolbox.Program_Session,
-	failures:      int,
-	checks:        int,
+	checks:        toolbox.Checks,
 }
 
 @(private = "file")
 check :: proc(l: ^Live, ok: bool, what: string, args: ..any) {
-	l.checks += 1
-	msg := fmt.temp(what, ..args)
-	if ok {
-		fmt.println("  ok    {}", msg)
-		return
-	}
-	l.failures += 1
-	fmt.println("  FAIL  {}", msg)
+	_ = toolbox.check(&l.checks, ok, what, ..args)
 }
 
 // The window over the DevTools protocol, checked as `what`; a failure says why (the program ended, the port taken...).
@@ -106,9 +98,9 @@ run_live :: proc(args: []string) -> cli.Exit {
 	log_data, _ := read_file_bytes(context.temp_allocator, fmt.temp("{}/papier.log", dir))
 	check(&l, !strings.contains(string(log_data), "error"), "papier wrote no error ({}/papier.log)", dir)
 	overlay_dir := live_overlay(&l)
-	fmt.println("live: {} checks, {} failed", l.checks, l.failures)
-	if !keep && l.failures == 0 { _ = os.remove_all(dir); _ = os.remove_all(overlay_dir) }
-	return toolbox.ended(l.failures == 0)
+	exit := toolbox.checks_report(&l.checks, "live")
+	if !keep && exit == .Done { _ = os.remove_all(dir); _ = os.remove_all(overlay_dir) }
+	return exit
 }
 
 // Copies of each kind and what papier makes of them.

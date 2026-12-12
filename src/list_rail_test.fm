@@ -155,6 +155,33 @@ an_opening_while_narrow_holds_until_the_next_crossing :: proc(t: ^testing.T) {
 }
 
 @(test)
+image_transforms_belong_to_the_selected_entry :: proc(t: ^testing.T) {
+	r: Rail_Test
+	s := rail_start(t, &r)
+	defer rail_end(&r)
+	app := r.app
+	// The layout session has no renderer. Supply the decoded size without a GPU texture.
+	selected(app).kind = .Image
+	app.view.size = {800, 400}
+	app.view.has_tex = true
+	defer app.view.has_tex = false
+	session.frames(s, 3)
+	session.click(s, "search")
+	session.wheel(s, session.center(session.get(s, "image")), {0, -1})
+	session.key(s, .R, {.Ctrl})
+	testing.expect_value(t, app.query, "")
+	testing.expect_value(t, app.view.preview.turns, 1)
+	testing.expect(t, app.view.preview.preview.zoom > 1, "rotation keeps the wheel zoom")
+	session.key(s, .R, {.Ctrl, .Shift})
+	testing.expect_value(t, app.view.preview.turns, 0)
+	session.key(s, .R, {.Ctrl})
+	app.view.has_tex = false
+	session.key(s, .Down)
+	testing.expect_value(t, selected_id(app), u64(102))
+	testing.expect(t, app.view.preview == {}, "another entry starts fitted and upright")
+}
+
+@(test)
 the_rails_selection_moves_with_up_and_down :: proc(t: ^testing.T) {
 	r: Rail_Test
 	s := rail_start(t, &r)

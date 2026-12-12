@@ -54,6 +54,8 @@ full beside the list.
 
 An image fits the preview first: the wheel zooms around the pointer, a drag moves it, a double click shows its pixels
 and fits it again, and the bar in its corner zooms out, in, to its pixels or to what fits.
+Press Ctrl+R to rotate the preview clockwise by 90°, or Ctrl+Shift+R to rotate it counterclockwise.
+Copy and Save as use the original image. Selecting another entry resets rotation and zoom.
 
 The preview shows what a text is. Papier finds it from the text itself (trame's `syntax.guess`) and names it in
 the entry's header:

@@ -54,6 +54,9 @@ the left of the preview. `build_body` in `view.fm` builds it.
 - An edit asked meanwhile begins when they come: the edit view needs the whole text, not the preview.
 - An image is decoded by the decoder; the newest selection wins, and the window makes one texture when the decoder wakes
   it. The decoder reads the picture for a QR code too, and gives its text with the picture.
+- The selected entry owns one `ui.Image_View`. Rotation, zoom and pan affect only its texture on screen.
+  Copy and Save as read the original entry. Changing entries clears the transform with the texture.
+  Ctrl+R and Ctrl+Shift+R turn the preview because plain letters belong to the search.
 - A text, Markdown or code scrolls in a `scroll_y` box. What it holds is sized by its children (`children_sum`): papier's
   base style gives a box a control's height, and content cut to it never overflows the box, which then does not scroll.
 - What a text is (plain, code, Markdown, a diff) is `syntax.guess`'s answer, given by the reader with the text. A text

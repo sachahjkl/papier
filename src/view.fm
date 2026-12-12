@@ -83,7 +83,7 @@ View :: struct {
 	size:     [2]int,
 	has_tex:  bool,
 	loading:  bool,                        // its picture is being decoded
-	preview:  ui.Preview,                  // its picture's zoom and pan (fits again with each entry: view_clear)
+	preview:  ui.Image_View,               // rotation, zoom and pan belong to this entry only
 	image:    int,                         // the representation of the picture, in the entry's reps
 	qr:       string,                      // the text of a QR code in its picture ("" none; the decoder's heap)
 	asked_at: f64,                         // when its content was asked (ui clock, ms): "Loading…" only for a slow answer
@@ -820,12 +820,19 @@ build_view_body :: proc(app: ^App, em: f32) {
 	}
 	ui.next({width = ui.fill(), height = ui.fill()})
 	if app.view.has_tex {
-		// (Trame's preview: the wheel zooms, a drag moves it, a double click shows its pixels; its bar in the corner)
-		ui.next({width = ui.fill(), height = ui.fill()})
-		res := ui.preview_image("###image", &app.view.preview, app.view.tex, {f32(app.view.size.x), f32(app.view.size.y)}, {buttons = true, radius = 6})
+		v := &app.view
+		// Plain letters belong to the search, even after a click on the picture.
+		if !views_open(app) && !ui.views_hold_keys(&app.views) {
+			if ui.key_press(.R, {.Ctrl}) { v.preview.turns = (v.preview.turns + 1) % 4 }
+			if ui.key_press(.R, {.Ctrl, .Shift}) { v.preview.turns = (v.preview.turns + 3) % 4 }
+		}
+		layer := ui.Image_Layer{user = &v.tex, paint = proc(dc: ^draw.Context, dst: ui.Rect, user: rawptr) {
+			draw.image(dc, (^render.Texture)(user)^, dst, radius = 6)
+		}}
+		res := ui.image_view("###image", &v.preview, {f32(v.size.x), f32(v.size.y)}, layer, o = {buttons = true, no_keys = true})
 		// (a right click on the picture: the entry's menu, where what can be done with an image is found: its text, a code's
 		// content, saving it)
-		if res.box != nil && ui.signal(res.box).right_clicked { entry_menu_open(app, e, ui.mouse_pos()) }
+		if box := res.preview.box; box != nil && ui.signal(box).right_clicked { entry_menu_open(app, e, ui.mouse_pos()) }
 		return
 	}
 	// (a picture: decoded, or why it is not; anything else: the reader's answer)

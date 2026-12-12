@@ -101,18 +101,6 @@ check_cmd :: proc(_: []string) -> cli.Exit {
 	return toolbox.ended(papier_check())
 }
 
-@(private = "file")
-windows_res_compile :: proc(p: toolbox.Project) -> string {
-	#if target.OS == .Windows {
-		rc := toolbox.windows_resource_path(p)
-		if !os.exists(rc) { return "" }
-		res := fmt.temp("{}/{}.res", toolbox.WINDOWS_RESOURCE_DIR, p.name)
-		if toolbox.run({"rc", "/nologo", "/fo", res, rc}, {echo = true}) { return res }
-		if toolbox.run({"llvm-rc", "/fo", res, rc}, {echo = true}) { return res }
-	}
-	return ""
-}
-
 papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 	p := project()
 	mode := release ? toolbox.Build_Mode.Release : toolbox.Build_Mode.Debug
@@ -132,6 +120,12 @@ papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 			}
 		}
 	}
+	win_id: toolbox.Windows_Identity
+	#if target.OS == .Windows {
+		why: string
+		win_id, why = toolbox.windows_identity(p)
+		if why != "" { fmt.eprintln("build: {}", why); return false }
+	}
 	opts := toolbox.Formula_Build_Options{
 		pkg              = "src",
 		out              = PROGRAM,
@@ -143,7 +137,7 @@ papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 		link_fontconfig  = target.OS == .Linux,
 		windows_gui      = mode != .Debug && target.OS == .Windows,
 		windows_system32 = target.OS == .Windows,
-		windows_res      = windows_res_compile(p),
+		windows_identity = win_id,
 		extra_libs       = sqlite_libs(),
 	}
 	if !toolbox.formula_build_exe(opts, {echo = true}) { return false }

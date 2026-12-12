@@ -1,6 +1,6 @@
 // papiertool: the project's machinery, one program, whatever the shell.
 //
-//   formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o
+//   formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o
 //   cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f build/papiertool.o
 //   ./build/papiertool <command>
 //   (build.sh and build.bat are its shortcuts for `build`)
@@ -11,7 +11,7 @@
 
 #import "base:target"
 #import "std:collections"
-#import "std:os"
+fmt :: #import "std:format"
 changelog :: #import "trame:changelog"
 cli :: #import "trame:cli"
 release :: #import "trame:release"
@@ -56,29 +56,23 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 	paddle   = {name = "Papier User License", description = "A personal, perpetual licence of Papier, the clipboard history.", amounts = "supporter=1500", currency = "EUR"},
 }
 
-// What goes beside the program in a release's archive: the file, and its name there (the icons' licence is the
-// toolkit's; on Windows, the Agility SDK licence accompanies the embedded D3D12 runtime).
-#if target.OS == .Windows {
-	RELEASE_FILES := [5][2]string{
-		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
-		{"ext/trame/build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"},
-	}
-} else {
-	RELEASE_FILES := [4][2]string{
-		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-		{"ext/trame/src/lucide/LICENSE.txt", "LUCIDE-LICENSE.txt"},
-	}
-}
-
 // papier's texts, from its code, into i18n/<language>.txt (the program embeds them: the main application module).
 I18N_DIRS := [1]string{"src"}
 I18N := toolbox.I18n_Catalogues{dirs = I18N_DIRS[:], folder = "i18n"}
 
 commands :: proc() -> []toolbox.Command {
 	p := project()
+	// Keep the licences with the same toolkit and runtime that built the executable.
+	files := collections.array_make([2]string, 6, context.temp_allocator)
+	collections.append_slice(&files, [][2]string{
+		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+		{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
+	})
+	#if target.OS == .Windows {
+		collections.append(&files, [2]string{"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
+	}
 	r := release.commands({
-		project = p, dist = "build/dist", files = RELEASE_FILES[:],
+		project = p, dist = "build/dist", files = collections.to_slice(&files),
 		check = proc() -> cli.Exit { return toolbox.ended(papier_check()) },
 		update = papier_update.PRODUCT,
 	})

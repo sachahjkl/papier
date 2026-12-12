@@ -406,7 +406,8 @@ live_close :: proc(l: ^Live) {
 // window.overlay: a session of its own, papier started with the overlay.
 @(private = "file")
 live_overlay :: proc(l: ^Live) -> (dir: string) {
-	LIVE_OVERLAY_DIR :: LIVE_DIR + "-overlay"
+	// Keep the runtime directory short enough for the Unix socket in a nested checkout.
+	LIVE_OVERLAY_DIR :: "build/layer"
 	TEXT :: "hello from the overlay"
 	OTHER :: "another entry of the overlay"
 	o: toolbox.Program_Session

@@ -7,9 +7,13 @@ Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/
 
 ## Build and test
 
+Keep Trame read-only. Use `TRAME` to select its root. The default is `ext/trame`.
+Use the application’s `build/` directory for generated files and the Windows runtime.
+
 Every step is a command of `tools/papiertool` (`help` lists them). Build it once:
 
-    formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o && cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f build/papiertool.o
+    mkdir -p build
+    formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o && cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f build/papiertool.o
 
 - `./build/papiertool build [release]` builds `build/papier` (`build.sh` / `build.bat` are shortcuts).
 - `./build/papiertool check`: the changelog fragments and the roadmap, the scopes, the catalogues, the flake pin, `formula check` (Linux, Windows, and this tool), the unit tests, and a release build. `live`: the real program in a headless sway.

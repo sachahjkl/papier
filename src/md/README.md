@@ -7,6 +7,9 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
 
 ## Overview
 
+- Nix reads Trame directly from the store. Trame writes native libraries and Windows runtime files to the application’s
+  `build/` directory. This keeps the toolkit read-only and lets Windows tests load WARP beside their executables.
+
 - One process starts with the session and never closes its window: it hides it. A second `papier` sends its command
   over the instance socket and ends.
 - The watcher thread holds the clipboard (`src/wlclip`, Wayland data-control) and is the only writer of the history (one

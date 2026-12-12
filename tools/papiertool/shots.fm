@@ -6,7 +6,6 @@
 //
 //   papiertool shots [--out folder]      (default: docs/screenshots, copied to site/img)
 
-#import "std:collections"
 fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
@@ -119,9 +118,9 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	// a setting chosen with Shift+Enter, go to: the settings, on it (Enter would change it in the palette itself)
 	_ = cdp.key(&c, "shift+Enter")
 	if !cdp.wait_name(&c, "palette_top", SESSION_WAIT, gone = true) { _ = os.write_standard_error("papiertool shots: the palette did not close on its setting\n"); failed = true }
-	if !cdp.wait_for(&c, "The colours of Papier's windows", SESSION_WAIT) { _ = os.write_standard_error("papiertool shots: the palette's setting did not open the settings\n"); failed = true }
+	if !cdp.wait_for(&c, "Graphite", SESSION_WAIT) { _ = os.write_standard_error("papiertool shots: the palette's setting did not open the settings\n"); failed = true }
 	_ = cdp.key(&c, "ctrl+,")
-	_ = cdp.wait_for(&c, "The colours of Papier's windows", SESSION_WAIT, gone = true)
+	_ = cdp.wait_for(&c, "Graphite", SESSION_WAIT, gone = true)
 	if !cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT) { _ = os.write_standard_error("papiertool shots: the list is not back after the settings\n"); failed = true }
 	// the address as a QR code
 	_ = cdp.type_text(&c, "github")
@@ -136,16 +135,16 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	_ = cdp.type_text(&c, "release plan")
 	_ = cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT, gone = true)
 	_ = cdp.wait_for(&c, "What goes out", SESSION_WAIT)
-	_ = cdp.wait_for(&c, "flowchart LR", SESSION_WAIT, gone = true)
+	// The list keeps the Mermaid source in its preview. Wait for the first sample's third block instead.
+	if !cdp.wait_name(&c, "md1_b2_diagram", SESSION_WAIT) { fmt.eprintln("papiertool shots: missing diagram"); failed = true }
 	shot(&c, out, "markdown", &failed)
 	_ = cdp.key(&c, "Escape")   // (the search, cleared)
 	_ = cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT)
 	// the settings
 	_ = cdp.key(&c, "ctrl+,")
-	_ = cdp.wait_for(&c, "The language of the interface", SESSION_WAIT)   // (the first page, General: the palette's jump is gone)
 	_ = cdp.wait_for(&c, "Appearance", SESSION_WAIT)
 	_ = cdp.click_text(&c, "Appearance")
-	_ = cdp.wait_for(&c, "Light or dark", SESSION_WAIT)
+	if !cdp.wait_for(&c, "Graphite", SESSION_WAIT) { fmt.eprintln("papiertool shots: missing themes"); failed = true }
 	shot(&c, out, "settings", &failed)
 	_ = cdp.key(&c, "ctrl+,")
 	cdp.close(&c)

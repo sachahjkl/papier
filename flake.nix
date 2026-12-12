@@ -12,8 +12,9 @@
     # (trame docs/toolbox.md, "The flake's toolkit"). Keeping it as a flake lets us reuse its
     # prebuilt `formula` and `native` (libtrame_native.a) derivations directly from https://cache.froment.software.
     trame = {
-      url = "github:sachahjkl/trame/0f08893c2909a7f990199b8380d8d4c25491fd11";
+      url = "github:sachahjkl/trame/eabf98cdcf2fe934207477c1fc266f657babe780";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.git-hooks.follows = "git-hooks";
     };
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2611";
     git-hooks = {
@@ -82,13 +83,7 @@
           ./flake.nix
         ]) (lib.fileset.maybeMissing ./src/md);
       };
-      # (the toolkit from its input, where the submodule goes; trame build_native reuses TRAME_NATIVE_PREBUILT directly)
-      postUnpack = ''
-        mkdir -p $sourceRoot/ext
-        cp -r ${trame} $sourceRoot/ext/trame
-        chmod -R u+w $sourceRoot/ext/trame
-      '';
-
+      TRAME = trame;
       TRAME_NATIVE_PREBUILT = trameNative;
 
       nativeBuildInputs = [formula pkgs.clang pkgs.lld pkgs.autoPatchelfHook pkgs.copyDesktopItems pkgs.makeWrapper];
@@ -100,9 +95,9 @@
       buildPhase = ''
         runHook preBuild
         mkdir -p build
-        formula build --emit-obj \
-          --collection trame=ext/trame/src \
-          --collection vendor=ext/trame/vendor \
+        formula build --emit obj \
+          --collection trame=$TRAME/src \
+          --collection vendor=$TRAME/vendor \
           tools/papiertool -o build/papiertool.o
         cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool
         rm -f build/papiertool.o
@@ -133,7 +128,7 @@
           install -Dm644 assets/logo_$size.png "$out/share/icons/hicolor/''${size}x''${size}/apps/papier.png"
         done
         install -Dm644 -t $out/share/doc/papier LICENSE README.md CHANGELOG.md
-        install -Dm644 ext/trame/src/lucide/LICENSE.txt $out/share/doc/papier/LUCIDE-LICENSE.txt
+        install -Dm644 $TRAME/src/lucide/LICENSE.txt $out/share/doc/papier/LUCIDE-LICENSE.txt
         runHook postInstall
       '';
 
@@ -182,6 +177,7 @@
         + ''
           export TRAME_NATIVE_PREBUILT=${trameNative}
           export LD_LIBRARY_PATH=${lib.makeLibraryPath runtime}
+          export XDG_DATA_DIRS="${pkgs.mesa}/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
           export TESSDATA_PREFIX=${tessdata}
           export TRAME_TEST_LAVAPIPE=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
         '';

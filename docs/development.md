@@ -17,7 +17,8 @@ for `papiertool live`.
 Every step is a command of `tools/papiertool`. `./build.sh` is its shortcut for `build`.
 
 ```sh
-formula build --emit-obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o
+mkdir -p build
+formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o
 cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f build/papiertool.o
 ./build/papiertool help
 ```
@@ -50,7 +51,7 @@ tree, clicks, types and takes pictures, and Chrome's DevTools inspect it.
 
 ```sh
 TRAME_DEVTOOLS=9222 build/papier
-./ext/trame/build/trame cdp --port 9222 tree , shot window.png
+./build/trame cdp --port 9222 tree , shot window.png
 ```
 
 ## A change

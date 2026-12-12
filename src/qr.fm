@@ -44,7 +44,9 @@ qr_text :: proc(app: ^App, e: ^history.Entry) -> string {
 // Once, at start-up, on the program's Views.
 qr_register :: proc(app: ^App) {
 	app.qr.app = app
-	ui.view_register(&app.views, QR_VIEW, qr_view, ui.View_Options{title = i18n.later("QR code"), icon = lucide.QR_CODE, width_em = QR_MIN_EM + QR_MARGIN_EM * 2})
+	ui.view_register(&app.views, QR_VIEW, qr_view, ui.View_Options{title = i18n.later("QR code"), icon = lucide.QR_CODE,
+		panel = {size_em = {QR_MIN_EM + QR_MARGIN_EM * 2, 0}},
+		dialog = {width_em = QR_MIN_EM + QR_MARGIN_EM * 2}})
 }
 
 qr_open :: proc(app: ^App, e: ^history.Entry) {

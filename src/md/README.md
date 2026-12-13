@@ -43,6 +43,9 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
 - A copy from papier's own source is not recorded again; an empty selection gets the last entry back.
 - At rest every thread sleeps: 0 % CPU, hidden or shown (the caret's blink aside).
 
+On a tag push, publication requires the master CI run for the same commit.
+The Linux package also runs tests in Debian, where the shipped binary links against the target glibc.
+
 ## File Index
 
 - [infrastructure/one-process.md](infrastructure/one-process.md): why one resident process that hides its window, the

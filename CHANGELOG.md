@@ -3,6 +3,12 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.47.1] - 2026-12-14 09:51
+
+### Fixed
+- **Automatic resizing on Wayland.** The window redraws at the new size when the compositor resizes it without pointer input.
+- **Tray menu in Waybar.** Right-click the tray icon to see the menu labels and separators.
+
 ## [0.47.0] - 2026-12-12 23:13
 
 ### Added
@@ -665,6 +671,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.47.1]: https://github.com/sachahjkl/papier/releases/tag/v0.47.1
 [0.47.0]: https://github.com/sachahjkl/papier/releases/tag/v0.47.0
 [0.46.0]: https://github.com/sachahjkl/papier/releases/tag/v0.46.0
 [0.45.1]: https://github.com/sachahjkl/papier/releases/tag/v0.45.1

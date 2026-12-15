@@ -13,16 +13,16 @@ cdp :: #import "trame:cdp"
 cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
-SHOTS_DIR     :: "build/shots"
-SHOTS_OUT     :: "docs/screenshots"
-SHOTS_SITE    :: "site/img"
+SHOTS_DIR :: "build/shots"
+SHOTS_OUT :: "docs/screenshots"
+SHOTS_SITE :: "site/img"
 
 // What is copied, oldest first (the last one is on top of the list).
 @(private = "file")
 Sample :: struct { text, mime, file, seen: string }
 
 @(private = "file")
-SAMPLES := [9]Sample{
+SAMPLES := [9]Sample {
 	// (the oldest: a Markdown text with a diagram and a table, the "markdown" picture)
 	{text = "# Release plan\n\nWhat goes out with **0.2**.\n\n```mermaid\nflowchart LR\n    A[Fragments] --> B[Changelog]\n    B --> C[Release]\n    C --> D[Site]\n    C --> E[Updates]\n```\n\n| Step | Who | When |\n|---|---|---|\n| Changelog | the tool | at the release |\n| Pictures | shots | before it |\n| Site | site build | after it |\n", seen = "# Release plan"},
 	{text = "SELECT name, email FROM users\nWHERE created_at > now() - interval '7 days'\nORDER BY created_at DESC;", seen = "SELECT name, email"},
@@ -47,19 +47,22 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	if !papier_build(release = true) { return .Failed }
 	s: toolbox.Program_Session
 	defer toolbox.program_session_stop(&s)
-	if why := session_start(&s, SHOTS_DIR, {"appearance.mode\tdark"}); why != "" {
+	if why := session_start(&s, SHOTS_DIR, { "appearance.mode\tdark" }); why != "" {
 		fmt.eprintln("papiertool shots: {}", why)
 		return .Failed
 	}
+
 	for x in SAMPLES {
 		if !copy_and_wait(&s, x.text, x.mime, x.file, x.seen) {
 			fmt.eprintln("papiertool shots: {:q} did not reach the history", x.seen)
 			return .Failed
 		}
 	}
+
 	// the address pinned
 	list, _ := run_in(&s, PROGRAM, "list", "100")
-	rest := list
+	rest    := list
+
 	for line in strings.lines_iterator(&rest) {
 		if strings.contains(line, "github.com/sachahjkl/papier") {
 			parts, _ := strings.split(line, "\t", context.temp_allocator)
@@ -67,8 +70,8 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		}
 	}
 
-	_ = os.make_directory_all(out)
-	_, _ = run_in(&s, PROGRAM, "show")
+	_       = os.make_directory_all(out)
+	_, _    = run_in(&s, PROGRAM, "show")
 	c, why := toolbox.program_session_connect(&s)
 	if why != "" {
 		fmt.eprintln("papiertool shots: {}", why)
@@ -77,7 +80,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	defer cdp.close(&c)
 	failed := false
 	shot :: proc(c: ^cdp.Client, out, name: string, failed: ^bool) {
-		_, _ = cdp.wait_idle(c, SESSION_WAIT)
+		_, _  = cdp.wait_idle(c, SESSION_WAIT)
 		path := fmt.temp("{}/{}.png", out, name)
 		if cdp.shot(c, path) {
 			fmt.println("wrote {}", path)
@@ -88,16 +91,16 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	_ = cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT)
 	shot(&c, out, "main", &failed)
 	_ = cdp.key(&c, "Tab")
-	_ = cdp.key(&c, "Tab")   // Images
+	_ = cdp.key(&c, "Tab") // Images
 	_ = cdp.wait_for(&c, "image/png 256 × 256", SESSION_WAIT)
 	shot(&c, out, "images", &failed)
 	_ = cdp.key(&c, "shift+Tab")
-	_ = cdp.key(&c, "shift+Tab")   // All
+	_ = cdp.key(&c, "shift+Tab") // All
 	_ = cdp.type_text(&c, "release")
 	_ = cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT, gone = true)
 	shot(&c, out, "search", &failed)
 	// the entry's menu, then the edit view, on the first entry
-	_ = cdp.key(&c, "Escape")   // (the search, cleared)
+	_ = cdp.key(&c, "Escape") // (the search, cleared)
 	_ = cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT)
 	_ = cdp.key(&c, "ContextMenu")
 	_ = cdp.wait_for(&c, "Open with", SESSION_WAIT)
@@ -111,7 +114,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	_ = cdp.wait_for(&c, "Editing", SESSION_WAIT, gone = true)
 	// the command palette, searched
 	_ = cdp.key(&c, "ctrl+k")
-	_ = cdp.wait_for(&c, "Copy as plain text", SESSION_WAIT)   // (papier's commands come first in the list)
+	_ = cdp.wait_for(&c, "Copy as plain text", SESSION_WAIT) // (papier's commands come first in the list)
 	_ = cdp.type_text(&c, "theme")
 	_ = cdp.wait_for(&c, "Show every entry", SESSION_WAIT, gone = true)
 	shot(&c, out, "palette", &failed)
@@ -129,7 +132,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	if !cdp.wait_name(&c, "qr_code", SESSION_WAIT) { _ = os.write_standard_error("papiertool shots: the QR code did not show\n"); failed = true }
 	shot(&c, out, "qr", &failed)
 	_ = cdp.key(&c, "Escape")
-	_ = cdp.key(&c, "Escape")   // (the search, cleared)
+	_ = cdp.key(&c, "Escape") // (the search, cleared)
 	_ = cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT)
 	// a Markdown text: its diagram drawn, its table
 	_ = cdp.type_text(&c, "release plan")
@@ -138,7 +141,7 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	// The list keeps the Mermaid source in its preview. Wait for the first sample's third block instead.
 	if !cdp.wait_name(&c, "md1_b2_diagram", SESSION_WAIT) { fmt.eprintln("papiertool shots: missing diagram"); failed = true }
 	shot(&c, out, "markdown", &failed)
-	_ = cdp.key(&c, "Escape")   // (the search, cleared)
+	_ = cdp.key(&c, "Escape") // (the search, cleared)
 	_ = cdp.wait_for(&c, "proc fibonacci", SESSION_WAIT)
 	// the settings
 	_ = cdp.key(&c, "ctrl+,")
@@ -165,9 +168,11 @@ run_shots :: proc(args: []string) -> cli.Exit {
 	// the site shows the same pictures (not pictures written elsewhere: --out leaves the site as it is)
 	if out != SHOTS_OUT { return .Done }
 	_ = os.make_directory_all(SHOTS_SITE)
-	for name in ([]string{"main", "images", "search", "menu", "edit", "palette", "qr", "markdown", "settings", "light"}) {
+
+	for name in ([]string { "main", "images", "search", "menu", "edit", "palette", "qr", "markdown", "settings", "light" }) {
 		data, ok := read_file_bytes(context.temp_allocator, fmt.temp("{}/{}.png", out, name))
 		if ok { _ = os.write_entire_file(fmt.temp("{}/{}.png", SHOTS_SITE, name), data) }
 	}
+
 	return .Done
 }

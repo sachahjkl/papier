@@ -22,22 +22,26 @@ the_slow_worker_says_what_it_can :: proc(t: ^testing.T) {
 	slow_start(&s, nil)
 	defer slow_stop(&s)
 	known := false
-	for _ in 0 ..< 1000 {
+
+	for _ in 0..<1000 {
 		if known, _ = slow_ocr_state(&s); known { break }
 		threads.sleep(5 * time.Millisecond)
 	}
+
 	testing.expect(t, known, "the worker says whether OCR is there")
 
 	path := "/nonexistent/papier-test/missing.png"
-	key := file_thumb_key(path)
+	key  := file_thumb_key(path)
 	slow_want_file_thumbs(&s, {{key, path}})
 	got := collections.array_make(Thumb, 0, context.allocator)
 	defer { for &m in collections.to_slice(&got) { thumb_free(&m) }; collections.destroy(&got) }
-	for _ in 0 ..< 1000 {
+
+	for _ in 0..<1000 {
 		collections.append_slice(&got, slow_take_file_thumbs(&s))
 		if got.count > 0 { break }
 		threads.sleep(5 * time.Millisecond)
 	}
+
 	testing.expect_value(t, got.count, 1)
 	if got.count == 1 { testing.expect(t, got.data[0].hash == key && !got.data[0].ok, "a missing file: no thumbnail, said") }
 }
@@ -55,9 +59,11 @@ an_image_is_read_on_the_slow_worker :: proc(t: ^testing.T) {
 	defer history.close(&store)
 	SIDE :: 64
 	white, _ := memory.make_slice(u8, SIDE * SIDE * 4, context.temp_allocator)
+
 	for &b in white { b = 255 }
+
 	picture := png.encode(white, SIDE, SIDE, allocator = context.temp_allocator)
-	_, _ = history.add(&store, {{"image/png", picture}}, 0, .Image, "", 1)
+	_, _     = history.add(&store, {{"image/png", picture}}, 0, .Image, "", 1)
 
 	s: Slow
 	slow_start(&s, nil)
@@ -65,11 +71,13 @@ an_image_is_read_on_the_slow_worker :: proc(t: ^testing.T) {
 	slow_ocr(&s, 9, dir, history.hash_bytes(picture), "image/png")
 	d: Ocr_Done
 	ok := false
+
 	// (a reading takes a second or more: the bound is long, the wait ends as soon as it comes)
-	for _ in 0 ..< 3000 {
+	for _ in 0..<3000 {
 		if d, ok = slow_take_ocr(&s); ok { break }
 		threads.sleep(5 * time.Millisecond)
 	}
+
 	defer ocr_done_free(&d)
 	testing.expect(t, ok, "the reading ends")
 	if !ok { return }

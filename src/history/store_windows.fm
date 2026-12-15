@@ -22,9 +22,9 @@
 winrt :: #import "trame:winrt"
 
 Store :: struct {
-	dir:     string,                   // "" (the decoder's asks name it; the system has one history)
+	dir:     string, // "" (the decoder's asks name it; the system has one history)
 	entries: collections.Array(Entry), // newest first
-	version: u64,                      // the snapshot's version they were read at
+	version: u64, // the snapshot's version they were read at
 }
 
 // What makes an entry of the bytes of an item (the classification module): its kind, the representation that makes its
@@ -34,22 +34,22 @@ Classify :: proc(reps: []Rep_Data, allocator: Allocator = context.temp_allocator
 @(private = "file")
 Snapshot :: struct {
 	mutex:   sync.Mutex,
-	entries: collections.Array(Entry),      // owned
-	blobs:   collections.Map(u64, []u8),    // owned
+	entries: collections.Array(Entry), // owned
+	blobs:   collections.Map(u64, []u8), // owned
 	version: u64,
 }
 
 // The watcher thread's own: the statics, the items as the system gives them, the ids given.
 @(private = "file")
 System :: struct {
-	statics:      rawptr,                   // IClipboardStatics2
-	token:        i64,                      // the HistoryChanged handler's
-	items:        collections.Map(u64, rawptr), // IClipboardHistoryItem, by entry id
-	ids:          collections.Map(string, u64), // entry id, by the system's id of the item (keys owned)
-	next_id:      u64,
-	classify:     Classify,
-	failure:      winrt.HRESULT,            // what the last call that failed answered (system_failure)
-	changed:      proc(user: rawptr),       // system_start's: the system's history changed
+	statics:  rawptr, // IClipboardStatics2
+	token:    i64, // the HistoryChanged handler's
+	items:    collections.Map(u64, rawptr), // IClipboardHistoryItem, by entry id
+	ids:      collections.Map(string, u64), // entry id, by the system's id of the item (keys owned)
+	next_id:  u64,
+	classify: Classify,
+	failure:  winrt.HRESULT, // what the last call that failed answered (system_failure)
+	changed:  proc(user: rawptr), // system_start's: the system's history changed
 	changed_user: rawptr,
 }
 
@@ -78,7 +78,9 @@ reload :: proc(s: ^Store) {
 	clear_entries(s)
 	sync.lock(&snapshot.mutex)
 	defer sync.unlock(&snapshot.mutex)
+
 	for e in collections.to_slice(&snapshot.entries) { collections.append(&s.entries, entry_clone(e)) }
+
 	s.version = snapshot.version
 }
 
@@ -114,12 +116,12 @@ search :: proc(s: ^Store, words: []string, allocator: Allocator = context.temp_a
 // Why the system did not answer.
 System_Error :: enum u8 { None, No_Runtime, Disabled, Access_Denied, Failed }
 
-SYSTEM_ERROR_TEXT := [System_Error]string{
-	.None          = "",
-	.No_Runtime    = "the Windows Runtime's clipboard is not there (Windows 10 1809 or later has it)",
-	.Disabled      = "the clipboard history is off (Settings > System > Clipboard > Clipboard history)",
+SYSTEM_ERROR_TEXT := [System_Error]string {
+	.None = "",
+	.No_Runtime = "the Windows Runtime's clipboard is not there (Windows 10 1809 or later has it)",
+	.Disabled = "the clipboard history is off (Settings > System > Clipboard > Clipboard history)",
 	.Access_Denied = "Windows lets only the program in the foreground read the clipboard history",
-	.Failed        = "the clipboard history cannot be read",
+	.Failed = "the clipboard history cannot be read",
 }
 
 // Joins the system's history, on the thread that will call the other system_* procedures: `changed(user)` runs (on a
@@ -128,8 +130,8 @@ system_start :: proc(classify: Classify, changed: proc(user: rawptr), user: rawp
 	// (the clipboard's statics refuse the multithreaded apartment: RO_E_UNSUPPORTED_FROM_MTA)
 	if hr := winrt.init(.Single); !winrt.ok(hr) { system.failure = hr; return .No_Runtime }
 	system.classify = classify
-	system.items = collections.map_make(u64, rawptr, 0, context.allocator)
-	system.ids = collections.map_make(string, u64, 0, context.allocator)
+	system.items    = collections.map_make(u64, rawptr, 0, context.allocator)
+	system.ids      = collections.map_make(string, u64, 0, context.allocator)
 	hr: winrt.HRESULT
 	system.statics, hr = winrt.factory(CLASS_CLIPBOARD, IID_IClipboardStatics2)
 	if !winrt.ok(hr) || system.statics == nil { system.failure = hr; return .No_Runtime }
@@ -138,7 +140,7 @@ system_start :: proc(classify: Classify, changed: proc(user: rawptr), user: rawp
 		on_change :: proc(user: rawptr, sender: rawptr, args: rawptr) { system.changed(system.changed_user) }
 		h := winrt.event_handler_make(winrt.event_handler_iid(SIG_HISTORY_CHANGED_ARGS), on_change, nil)
 		statics(system.statics).add_HistoryChanged(system.statics, h, &system.token)
-		winrt.release(h)   // (the system keeps its own reference until the remove)
+		winrt.release(h) // (the system keeps its own reference until the remove)
 	}
 	return .None
 }
@@ -148,9 +150,13 @@ system_stop :: proc() {
 		if system.token != 0 { statics(system.statics).remove_HistoryChanged(system.statics, system.token) }
 		winrt.release(system.statics)
 	}
+
 	for entry in system.items.entries { if entry.state == .Occupied { winrt.release(entry.value) } }
+
 	collections.destroy(&system.items)
+
 	for entry in system.ids.entries { if entry.state == .Occupied { memory.free(entry.key, context.allocator) } }
+
 	collections.destroy(&system.ids)
 	system = {}
 	sync.lock(&snapshot.mutex)
@@ -185,23 +191,26 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 	rv.get_Status(result, &status)
 	switch status {
 	case ITEMS_ACCESS_DENIED: return false, .Access_Denied
-	case ITEMS_DISABLED:      return false, .Disabled
+	case ITEMS_DISABLED: return false, .Disabled
 	}
 	list: rawptr
 	if !winrt.ok(rv.get_Items(result, &list)) { return false, .Failed }
 	defer winrt.release(list)
 
 	entries := collections.array_make(Entry, 0, context.allocator)
-	blobs := collections.map_make(u64, []u8, 0, context.allocator)
-	items := collections.map_make(u64, rawptr, 0, context.allocator)
+	blobs   := collections.map_make(u64, []u8, 0, context.allocator)
+	items   := collections.map_make(u64, rawptr, 0, context.allocator)
 	// the bytes already read, by entry id (an item's bytes do not change)
 	known := collections.map_make(u64, int, 0, context.temp_allocator)
 	{
 		sync.lock(&snapshot.mutex)
+
 		for e, i in collections.to_slice(&snapshot.entries) { collections.set(&known, e.id, i) }
+
 		sync.unlock(&snapshot.mutex)
 	}
-	for i in 0 ..< winrt.vector_size(list) {
+
+	for i in 0..<winrt.vector_size(list) {
 		item: rawptr
 		if !winrt.ok(winrt.vector_at(list, i, &item)) || item == nil { continue }
 		iv := winrt.vtable(item, IClipboardHistoryItem_Vtbl)
@@ -218,6 +227,7 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 		if at, ok := collections.get(&known, id); ok {
 			sync.lock(&snapshot.mutex)
 			e := snapshot.entries.data[at]
+
 			for r in e.reps {
 				if !collections.has(&blobs, r.hash) {
 					if raw, rok := collections.get(&snapshot.blobs, r.hash); rok {
@@ -225,6 +235,7 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 					}
 				}
 			}
+
 			collections.append(&entries, entry_clone(e))
 			sync.unlock(&snapshot.mutex)
 		} else if e, read := item_read(item, id, &blobs); read {
@@ -235,9 +246,11 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 		}
 		collections.set(&items, id, item)
 	}
+
 	slice.sort_by(collections.to_slice(&entries), proc(a, b: Entry) -> bool { return a.time_ms > b.time_ms || (a.time_ms == b.time_ms && a.id > b.id) })
 
 	for entry in system.items.entries { if entry.state == .Occupied { winrt.release(entry.value) } }
+
 	collections.destroy(&system.items)
 	system.items = items
 	sync.lock(&snapshot.mutex)
@@ -264,7 +277,7 @@ system_copy :: proc(id: u64) -> bool {
 	if !ok || system.statics == nil { return false }
 	status: i32
 	if !winrt.ok(statics(system.statics).SetHistoryItemAsContent(system.statics, item, &status)) { return false }
-	return status == 0   // (SetHistoryItemAsContentStatus.Success)
+	return status == 0 // (SetHistoryItemAsContentStatus.Success)
 }
 
 // Removes the entry `id` from the system's history.
@@ -292,15 +305,20 @@ system_read_once :: proc(classify: Classify) -> System_Error {
 @(private = "file")
 snapshot_clear :: proc() {
 	for &e in collections.to_slice(&snapshot.entries) { entry_free(&e) }
+
 	collections.clear(&snapshot.entries)
+
 	for entry in snapshot.blobs.entries { if entry.state == .Occupied { memory.free(entry.value, context.allocator) } }
+
 	collections.clear(&snapshot.blobs)
 }
 
 @(private = "file")
 same_entries :: proc(a, b: []Entry) -> bool {
 	if len(a) != len(b) { return false }
+
 	for e, i in a { if e.id != b[i].id || e.time_ms != b[i].time_ms { return false } }
+
 	return true
 }
 
@@ -317,13 +335,14 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 
 	formats := collections.map_make(string, bool, 0, context.temp_allocator)
 	if list: rawptr; winrt.ok(dv.get_AvailableFormats(view, &list)) {
-		for i in 0 ..< winrt.vector_size(list) {
+		for i in 0..<winrt.vector_size(list) {
 			h: winrt.HSTRING
 			if winrt.ok(winrt.vector_at(list, i, &h)) {
 				collections.set(&formats, winrt.string_read(h, context.temp_allocator), true)
 				winrt.string_delete(h)
 			}
 		}
+
 		winrt.release(list)
 	}
 	reps := collections.array_make(Rep_Data, 0, context.temp_allocator)
@@ -332,7 +351,7 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 		op: rawptr
 		h: winrt.HSTRING
 		if winrt.ok(dv.GetTextAsync(view, &op)) && winrt.ok(winrt.await(op, string_handler, &h)) {
-			collections.append(&reps, Rep_Data{"text/plain;charset=utf-8", transmute([]u8)winrt.string_read(h, context.temp_allocator)})
+			collections.append(&reps, Rep_Data {"text/plain;charset=utf-8", transmute([]u8) winrt.string_read(h, context.temp_allocator)})
 			winrt.string_delete(h)
 		}
 	}
@@ -341,26 +360,28 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 		h: winrt.HSTRING
 		if winrt.ok(dv.GetHtmlFormatAsync(view, &op)) && winrt.ok(winrt.await(op, string_handler, &h)) {
 			block := winrt.string_read(h, context.temp_allocator)
-			collections.append(&reps, Rep_Data{"text/html", transmute([]u8)platform.html_format_fragment(block)})
+			collections.append(&reps, Rep_Data {"text/html", transmute([]u8) platform.html_format_fragment(block)})
 			winrt.string_delete(h)
 		}
 	}
 	if collections.has(&formats, FORMAT_BITMAP) {
-		if data := bitmap_read(view); data != nil { collections.append(&reps, Rep_Data{image_mime(data), data}) }
+		if data := bitmap_read(view); data != nil { collections.append(&reps, Rep_Data { image_mime(data), data }) }
 	}
 	if collections.has(&formats, FORMAT_STORAGE_ITEMS) {
-		if list := storage_paths(view); list != "" { collections.append(&reps, Rep_Data{"text/uri-list", transmute([]u8)list}) }
+		if list := storage_paths(view); list != "" { collections.append(&reps, Rep_Data { "text/uri-list", transmute([]u8) list }) }
 	}
 	if reps.count == 0 || system.classify == nil { return }
 	kind, main, preview, classified := system.classify(collections.to_slice(&reps))
 	if !classified { return }
 	out, _ := memory.make_slice(Rep, reps.count, context.allocator)
+
 	for r, i in collections.to_slice(&reps) {
 		h := hash_bytes(r.data)
 		if !collections.has(blobs, h) { collections.set(blobs, h, slice.clone(r.data, context.allocator) or_else nil) }
 		out[i] = {strings.clone(r.mime, context.allocator) or_else "", h, len(r.data)}
 	}
-	return Entry{
+
+	return Entry {
 		id = id, time_ms = (stamp - WINDOWS_TO_UNIX_100NS) / 10_000, kind = kind, key = out[main].hash,
 		preview = strings.clone(clip_preview(preview), context.allocator) or_else "", reps = out,
 	}, true
@@ -391,12 +412,14 @@ stream_read_all :: proc(stream: rawptr) -> []u8 {
 	defer winrt.release(com)
 	out := collections.array_make(u8, 0, context.temp_allocator)
 	buf: [64 * 1024]u8
+
 	for {
 		n: u32
 		hr := (^^IStream_Vtbl)(com)^.Read(com, &buf[0], len(buf), &n)
 		if n > 0 { collections.append_slice(&out, buf[:n]) }
 		if !winrt.ok(hr) || n == 0 || hr == S_FALSE { break }
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -409,20 +432,22 @@ storage_paths :: proc(view: rawptr) -> string {
 	if !winrt.ok(winrt.await(op, handler_iid_storage_items(), &list)) || list == nil { return "" }
 	defer winrt.release(list)
 	b := strings.builder_make(0, context.temp_allocator)
-	for i in 0 ..< winrt.vector_size(list) {
+
+	for i in 0..<winrt.vector_size(list) {
 		item: rawptr
 		if !winrt.ok(winrt.vector_at(list, i, &item)) || item == nil { continue }
 		h: winrt.HSTRING
 		if winrt.ok(winrt.vtable(item, IStorageItem_Vtbl).get_Path(item, &h)) {
 			path, _ := strings.replace_all(winrt.string_read(h, context.temp_allocator), "\\", "/", context.temp_allocator)
 			if path != "" {
-				strings.builder_write_string(&b, platform.file_uri(strings.concatenate([]string{"/", path}, context.temp_allocator) or_else ""))
+				strings.builder_write_string(&b, platform.file_uri(strings.concatenate([]string {"/", path}, context.temp_allocator) or_else ""))
 				strings.builder_write_string(&b, "\r\n")
 			}
 			winrt.string_delete(h)
 		}
 		winrt.release(item)
 	}
+
 	return strings.to_string(&b)
 }
 
@@ -431,9 +456,9 @@ storage_paths :: proc(view: rawptr) -> string {
 image_mime :: proc(b: []u8) -> string {
 	switch {
 	case len(b) >= 8 && string(b[:8]) == "\x89PNG\r\n\x1a\n": return "image/png"
-	case len(b) >= 3 && string(b[:3]) == "\xff\xd8\xff":       return "image/jpeg"
-	case len(b) >= 2 && string(b[:2]) == "BM":                 return "image/bmp"
-	case len(b) >= 6 && string(b[:6]) == "GIF89a":             return "image/gif"
+	case len(b) >= 3 && string(b[:3]) == "\xff\xd8\xff": return "image/jpeg"
+	case len(b) >= 2 && string(b[:2]) == "BM": return "image/bmp"
+	case len(b) >= 6 && string(b[:6]) == "GIF89a": return "image/gif"
 	}
 	return "image/png"
 }
@@ -443,27 +468,27 @@ image_mime :: proc(b: []u8) -> string {
 
 @(private = "file") CLASS_CLIPBOARD :: "Windows.ApplicationModel.DataTransfer.Clipboard"
 
-@(private = "file") FORMAT_TEXT          :: "Text"
-@(private = "file") FORMAT_HTML          :: "HTML Format"
-@(private = "file") FORMAT_BITMAP        :: "Bitmap"
+@(private = "file") FORMAT_TEXT :: "Text"
+@(private = "file") FORMAT_HTML :: "HTML Format"
+@(private = "file") FORMAT_BITMAP :: "Bitmap"
 @(private = "file") FORMAT_STORAGE_ITEMS :: "Shell IDList Array"
 
 // ClipboardHistoryItemsResultStatus
 @(private = "file") ITEMS_ACCESS_DENIED :: 1
-@(private = "file") ITEMS_DISABLED      :: 2
+@(private = "file") ITEMS_DISABLED :: 2
 
 // From 1601-01-01 (DateTime's start) to 1970-01-01, in 100 ns.
 @(private = "file") WINDOWS_TO_UNIX_100NS :: 116_444_736_000_000_000
 
 @(private = "file") S_FALSE :: winrt.HRESULT(1)
 
-@(private = "file") IID_IClipboardStatics2           :: winrt.GUID{0xd2ac1b6a, 0xd29f, 0x554b, {0xb3, 0x03, 0xf0, 0x45, 0x23, 0x45, 0xfe, 0x02}}
-@(private = "file") IID_IClipboardHistoryItemsResult :: winrt.GUID{0xe6dfdee6, 0x0ee2, 0x52e3, {0x85, 0x2b, 0xf2, 0x95, 0xdb, 0x65, 0x93, 0x9a}}
-@(private = "file") IID_IClipboardHistoryChangedEventArgs :: winrt.GUID{0xc0be453f, 0x8ea2, 0x53ce, {0x9a, 0xba, 0x8d, 0x22, 0x12, 0x57, 0x34, 0x52}}
-@(private = "file") IID_IRandomAccessStreamReference :: winrt.GUID{0x33ee3134, 0x1dd6, 0x4e3a, {0x80, 0x67, 0xd1, 0xc1, 0x62, 0xe8, 0x64, 0x2b}}
-@(private = "file") IID_IRandomAccessStreamWithContentType :: winrt.GUID{0xcc254827, 0x4b3d, 0x438f, {0x92, 0x32, 0x10, 0xc7, 0x6b, 0xc7, 0xe0, 0x38}}
-@(private = "file") IID_IStorageItem                 :: winrt.GUID{0x4207a996, 0xca2f, 0x42f7, {0xbd, 0xe8, 0x8b, 0x10, 0x45, 0x7a, 0x7f, 0x30}}
-@(private = "file") IID_IStream                      :: winrt.GUID{0x0000000c, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
+@(private = "file") IID_IClipboardStatics2 :: winrt.GUID {0xd2ac1b6a, 0xd29f, 0x554b, {0xb3, 0x03, 0xf0, 0x45, 0x23, 0x45, 0xfe, 0x02}}
+@(private = "file") IID_IClipboardHistoryItemsResult :: winrt.GUID {0xe6dfdee6, 0x0ee2, 0x52e3, {0x85, 0x2b, 0xf2, 0x95, 0xdb, 0x65, 0x93, 0x9a}}
+@(private = "file") IID_IClipboardHistoryChangedEventArgs :: winrt.GUID {0xc0be453f, 0x8ea2, 0x53ce, {0x9a, 0xba, 0x8d, 0x22, 0x12, 0x57, 0x34, 0x52}}
+@(private = "file") IID_IRandomAccessStreamReference :: winrt.GUID {0x33ee3134, 0x1dd6, 0x4e3a, {0x80, 0x67, 0xd1, 0xc1, 0x62, 0xe8, 0x64, 0x2b}}
+@(private = "file") IID_IRandomAccessStreamWithContentType :: winrt.GUID {0xcc254827, 0x4b3d, 0x438f, {0x92, 0x32, 0x10, 0xc7, 0x6b, 0xc7, 0xe0, 0x38}}
+@(private = "file") IID_IStorageItem :: winrt.GUID {0x4207a996, 0xca2f, 0x42f7, {0xbd, 0xe8, 0x8b, 0x10, 0x45, 0x7a, 0x7f, 0x30}}
+@(private = "file") IID_IStream :: winrt.GUID {0x0000000c, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
 
 @(private = "file") SIG_HISTORY_CHANGED_ARGS :: "rc(Windows.ApplicationModel.DataTransfer.ClipboardHistoryChangedEventArgs;{c0be453f-8ea2-53ce-9aba-8d2212573452})"
 
@@ -474,16 +499,19 @@ handler_iid_items :: proc() -> winrt.GUID {
 	_, h := winrt.async_iids(winrt.sig_class("Windows.ApplicationModel.DataTransfer.ClipboardHistoryItemsResult", IID_IClipboardHistoryItemsResult))
 	return h
 }
+
 @(private = "file")
 handler_iid_stream_reference :: proc() -> winrt.GUID {
 	_, h := winrt.async_iids(winrt.sig_class("Windows.Storage.Streams.RandomAccessStreamReference", IID_IRandomAccessStreamReference))
 	return h
 }
+
 @(private = "file")
 handler_iid_stream :: proc() -> winrt.GUID {
 	_, h := winrt.async_iids(winrt.sig_interface(IID_IRandomAccessStreamWithContentType))
 	return h
 }
+
 @(private = "file")
 handler_iid_storage_items :: proc() -> winrt.GUID {
 	_, h := winrt.async_iids(winrt.sig_generic(winrt.PIID_IVectorView, winrt.sig_interface(IID_IStorageItem)))
@@ -492,16 +520,16 @@ handler_iid_storage_items :: proc() -> winrt.GUID {
 
 @(private = "file")
 IClipboardStatics2_Vtbl :: struct {
-	using base:                   winrt.IInspectable_Vtbl,
-	GetHistoryItemsAsync:         proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
-	ClearHistory:                 proc "system" (this: rawptr, done: ^b8) -> winrt.HRESULT,
-	DeleteItemFromHistory:        proc "system" (this: rawptr, item: rawptr, done: ^b8) -> winrt.HRESULT,
-	SetHistoryItemAsContent:      proc "system" (this: rawptr, item: rawptr, status: ^i32) -> winrt.HRESULT,
-	IsHistoryEnabled:             proc "system" (this: rawptr, on: ^b8) -> winrt.HRESULT,
-	IsRoamingEnabled:             rawptr,
-	SetContentWithOptions:        rawptr,
-	add_HistoryChanged:           proc "system" (this: rawptr, handler: rawptr, token: ^i64) -> winrt.HRESULT,
-	remove_HistoryChanged:        proc "system" (this: rawptr, token: i64) -> winrt.HRESULT,
+	using base: winrt.IInspectable_Vtbl,
+	GetHistoryItemsAsync: proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
+	ClearHistory:         proc "system" (this: rawptr, done: ^b8) -> winrt.HRESULT,
+	DeleteItemFromHistory:   proc "system" (this: rawptr, item: rawptr, done: ^b8) -> winrt.HRESULT,
+	SetHistoryItemAsContent: proc "system" (this: rawptr, item: rawptr, status: ^i32) -> winrt.HRESULT,
+	IsHistoryEnabled:        proc "system" (this: rawptr, on: ^b8) -> winrt.HRESULT,
+	IsRoamingEnabled:        rawptr,
+	SetContentWithOptions:   rawptr,
+	add_HistoryChanged:      proc "system" (this: rawptr, handler: rawptr, token: ^i64) -> winrt.HRESULT,
+	remove_HistoryChanged:   proc "system" (this: rawptr, token: i64) -> winrt.HRESULT,
 	add_RoamingEnabledChanged:    rawptr,
 	remove_RoamingEnabledChanged: rawptr,
 	add_HistoryEnabledChanged:    rawptr,
@@ -528,21 +556,21 @@ IClipboardHistoryItem_Vtbl :: struct {
 
 @(private = "file")
 IDataPackageView_Vtbl :: struct {
-	using base:               winrt.IInspectable_Vtbl,
-	get_Properties:           rawptr,
+	using base:     winrt.IInspectable_Vtbl,
+	get_Properties: rawptr,
 	get_RequestedOperation:   rawptr,
 	ReportOperationCompleted: rawptr,
 	get_AvailableFormats:     proc "system" (this: rawptr, formats: ^rawptr) -> winrt.HRESULT,
-	Contains:                 rawptr,
-	GetDataAsync:             rawptr,
-	GetTextAsync:             proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
-	GetCustomTextAsync:       rawptr,
-	GetUriAsync:              rawptr,
-	GetHtmlFormatAsync:       proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
-	GetResourceMapAsync:      rawptr,
-	GetRtfAsync:              rawptr,
-	GetBitmapAsync:           proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
-	GetStorageItemsAsync:     proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
+	Contains:     rawptr,
+	GetDataAsync: rawptr,
+	GetTextAsync: proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
+	GetCustomTextAsync:  rawptr,
+	GetUriAsync:         rawptr,
+	GetHtmlFormatAsync:  proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
+	GetResourceMapAsync: rawptr,
+	GetRtfAsync:         rawptr,
+	GetBitmapAsync:      proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
+	GetStorageItemsAsync: proc "system" (this: rawptr, operation: ^rawptr) -> winrt.HRESULT,
 }
 
 @(private = "file")
@@ -553,14 +581,14 @@ IRandomAccessStreamReference_Vtbl :: struct {
 
 @(private = "file")
 IStorageItem_Vtbl :: struct {
-	using base:                        winrt.IInspectable_Vtbl,
+	using base: winrt.IInspectable_Vtbl,
 	RenameAsyncOverloadDefaultOptions: rawptr,
-	RenameAsync:                       rawptr,
+	RenameAsync: rawptr,
 	DeleteAsyncOverloadDefaultOptions: rawptr,
-	DeleteAsync:                       rawptr,
-	GetBasicPropertiesAsync:           rawptr,
-	get_Name:                          rawptr,
-	get_Path:                          proc "system" (this: rawptr, path: ^winrt.HSTRING) -> winrt.HRESULT,
+	DeleteAsync: rawptr,
+	GetBasicPropertiesAsync: rawptr,
+	get_Name: rawptr,
+	get_Path: proc "system" (this: rawptr, path: ^winrt.HSTRING) -> winrt.HRESULT,
 }
 
 // ISequentialStream's Read, the third method after IUnknown's.
@@ -569,7 +597,7 @@ IStream_Vtbl :: struct {
 	QueryInterface: rawptr,
 	AddRef:         rawptr,
 	Release:        rawptr,
-	Read:           proc "system" (this: rawptr, buffer: rawptr, size: u32, read: ^u32) -> winrt.HRESULT,
+	Read: proc "system" (this: rawptr, buffer: rawptr, size: u32, read: ^u32) -> winrt.HRESULT,
 }
 
 shcore :: #foreign "system:shcore.lib"

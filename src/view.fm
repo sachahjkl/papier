@@ -45,51 +45,51 @@ PAGE_ROWS :: 10
 REVEAL_BUILDS :: 3
 // The list's width when none was chosen, of the window's; its least and the preview's least, in logical pixels: under
 // the preview's least, the list folds to its rail.
-LIST_SHARE    :: 0.48
-LIST_MIN_PX   :: 220
-VIEW_MIN_PX   :: 200
+LIST_SHARE :: 0.48
+LIST_MIN_PX :: 220
+VIEW_MIN_PX :: 200
 // The width of the list's rail, in ems: a row's mark and a little room on each side.
-RAIL_EM       :: 3.1
+RAIL_EM :: 3.1
 // The heights of the bars and the rows, in ems.
-FIELD_EM      :: 1.95   // the search and the filters
-HALO_ROOM_PX  :: 2      // logical pixels past the halo's reach before the bar's rule
+FIELD_EM :: 1.95 // the search and the filters
+HALO_ROOM_PX :: 2 // logical pixels past the halo's reach before the bar's rule
 // The title bar's parts other than the search and the filter (its icon, the list's fold button, the grip, two buttons,
 // the spaces), and the least the search keeps: under that, the filter goes to a row of its own.
 TITLE_FIXED_EM :: 10.3 + ui.SIDE_ICON_EM + ui.TOOL_GAP
-SEARCH_MIN_EM  :: 10
-ROW_EM    :: 2.05
-MARK_EM   :: 2.6    // a row's mark: its kind's icon, or an image's thumbnail
+SEARCH_MIN_EM :: 10
+ROW_EM :: 2.05
+MARK_EM :: 2.6 // a row's mark: its kind's icon, or an image's thumbnail
 STATUS_EM :: 1.9
 // The grip between the search and the filters: its width in ems, its lines' share of the bar's height, their spacing in
 // logical pixels and their opacity (of the weak text's colour).
-GRIP_EM     :: 2.2
+GRIP_EM :: 2.2
 GRIP_HEIGHT :: 0.3
 GRIP_GAP_PX :: 3
-GRIP_ALPHA  :: 0.45
+GRIP_ALPHA :: 0.45
 
-KIND_ICONS := [history.Kind]string{.Text = lucide.ALIGN_LEFT, .Html = lucide.CODE, .Image = lucide.IMAGE, .Files = lucide.FILES, .Other = lucide.FILE}
+KIND_ICONS := [history.Kind]string {.Text = lucide.ALIGN_LEFT, .Html = lucide.CODE, .Image = lucide.IMAGE, .Files = lucide.FILES, .Other = lucide.FILE}
 // (in English: i18n.tr where shown)
-KIND_LABELS := [history.Kind]string{.Text = i18n.later("Text"), .Html = i18n.later("Rich text"), .Image = i18n.later("Image"), .Files = i18n.later("Files"), .Other = i18n.later("Data")}
+KIND_LABELS := [history.Kind]string {.Text = i18n.later("Text"), .Html = i18n.later("Rich text"), .Image = i18n.later("Image"), .Files = i18n.later("Files"), .Other = i18n.later("Data")}
 
 // The selected entry, shown in full. Its states: nothing asked (asked = false); its content asked (of the reader, or of
 // the decoder for a picture: loading); shown (app.loaded is the reader's answer for this id and key, or the texture
 // came). Another entry selected, or the same with another key (an edit), asks again.
 View :: struct {
 	id:       u64,
-	key:      u64,                         // the entry's content when it was asked (an edit keeps the id, not the key)
+	key:      u64, // the entry's content when it was asked (an edit keeps the id, not the key)
 	asked:    bool,
-	text:     string,                      // a picture that cannot be shown says why (owned)
+	text:     string, // a picture that cannot be shown says why (owned)
 	tex:      render.Texture,
 	size:     [2]int,
 	has_tex:  bool,
-	loading:  bool,                        // its picture is being decoded
-	preview:  ui.Image_View,               // rotation, zoom and pan belong to this entry only
-	image:    int,                         // the representation of the picture, in the entry's reps
-	qr:       string,                      // the text of a QR code in its picture ("" none; the decoder's heap)
-	asked_at: f64,                         // when its content was asked (ui clock, ms): "Loading…" only for a slow answer
+	loading:  bool, // its picture is being decoded
+	preview:  ui.Image_View, // rotation, zoom and pan belong to this entry only
+	image:    int, // the representation of the picture, in the entry's reps
+	qr:       string, // the text of a QR code in its picture ("" none; the decoder's heap)
+	asked_at: f64, // when its content was asked (ui clock, ms): "Loading…" only for a slow answer
 	runs:     collections.Array(ui.Rich_Run), // its code in the theme's colours, made once per answer (runs_for) and per theme
-	runs_for: [2]u64,                      // the id and key `runs` were made for ({}: none)
-	pages:    int,                         // the pages the keys moved its text by in this build (preview_pages), down positive
+	runs_for: [2]u64, // the id and key `runs` were made for ({}: none)
+	pages:    int, // the pages the keys moved its text by in this build (preview_pages), down positive
 }
 
 // How much of the preview's height a page of the keys moves it by: a line seen before stays in view.
@@ -100,10 +100,10 @@ PREVIEW_PAGE_SHARE :: 0.9
 @(private = "file")
 preview_pages :: proc(app: ^App) {
 	if app.view.pages == 0 { return }
-	b := ui.parent_box()
+	b    := ui.parent_box()
 	page := (b.rect.max.y - b.rect.min.y) * PREVIEW_PAGE_SHARE
 	b.view_target.y = clamp(b.view_target.y + f32(app.view.pages) * page, 0, ui.view_limit(b))
-	app.view.pages = 0   // (the glide to the target is the scroll's own: it asks its frames)
+	app.view.pages  = 0 // (the glide to the target is the scroll's own: it asks its frames)
 }
 
 // How long an answer of the reader may take before the preview says "Loading…": a text comes in well under a frame,
@@ -125,7 +125,7 @@ refilter :: proc(app: ^App, reset: bool = false) {
 view_arrived :: proc(app: ^App, v: ^History_View) -> bool {
 	fits, next := view_fits(v^, app.query_seq, app.list.serial, app.list_next.serial, app.has_list_next)
 	if !fits { return false }
-	keep := selected_id(app)   // (on the list shown until now)
+	keep := selected_id(app) // (on the list shown until now)
 	if next {
 		history_list_free(&app.list)
 		app.list, app.list_next, app.has_list_next = app.list_next, {}, false
@@ -133,19 +133,19 @@ view_arrived :: proc(app: ^App, v: ^History_View) -> bool {
 	collections.destroy(&app.shown)
 	collections.destroy(&app.ids)
 	app.shown, app.ids = v.shown, v.ids
-	v.shown, v.ids = {}, {}
-	app.ids_version += 1
+	v.shown, v.ids     = {}, {}
+	app.ids_version   += 1
 	count := app.shown.count
 	switch {
 	case v.reset:
-		app.vl.sel = count > 0 ? 0 : -1
+		app.vl.sel = count > 0 ?0: -1
 		select_row(app, 0)
 		ui.vlist_scroll_to(&app.vl, 0)
 	case keep != 0 && v.keep_id == keep && v.keep_row >= 0:
 		// (the cursor follows its entry; the entries selected are ids: they stay, the list drops those gone)
 		app.vl.sel = v.keep_row
 	case:
-		app.vl.sel = count > 0 ? clamp(app.vl.sel, 0, count - 1) : -1
+		app.vl.sel = count > 0 ?clamp(app.vl.sel, 0, count - 1): -1
 	}
 	return true
 }
@@ -154,7 +154,7 @@ view_arrived :: proc(app: ^App, v: ^History_View) -> bool {
 // one then takes the shown one's place).
 view_fits :: proc(v: History_View, query_seq, list_serial, next_serial: u64, has_next: bool) -> (fits, on_next: bool) {
 	on_next = has_next && v.serial == next_serial
-	fits = v.seq == query_seq && (on_next || v.serial == list_serial)
+	fits    = v.seq == query_seq && (on_next || v.serial == list_serial)
 	return
 }
 
@@ -166,7 +166,7 @@ selected :: proc(app: ^App) -> ^history.Entry {
 // The entry `id` of the list shown (nil: not there).
 list_entry :: proc(app: ^App, id: u64) -> ^history.Entry {
 	at, ok := collections.get(&app.list.at, id)
-	return ok ? &app.list.entries.data[at] : nil
+	return ok ? & app.list.entries.data[at]: nil
 }
 
 // Whether app.loaded is the reader's answer for `e` as it is now.
@@ -182,7 +182,7 @@ image_qr :: proc(app: ^App, e: ^history.Entry) -> string {
 
 selected_id :: proc(app: ^App) -> u64 {
 	e := selected(app)
-	return e != nil ? e.id : 0
+	return e != nil ?e.id: 0
 }
 
 // Row `row` (kept in the rows) alone selected, the cursor on it, brought into view.
@@ -193,7 +193,7 @@ select_row :: proc(app: ^App, row: int) {
 }
 
 // The rows as the selection sees them now (a view that came, an entry removed: the list's copy is the last build's).
-list_rows_now :: proc(app: ^App) -> ui.Item_Rows { return {count = app.ids.count, ids = collections.to_slice(&app.ids)} }
+list_rows_now :: proc(app: ^App) -> ui.Item_Rows { return { count = app.ids.count, ids = collections.to_slice(&app.ids) } }
 
 set_filter :: proc(app: ^App, f: Filter) {
 	if app.filter == f { return }
@@ -202,15 +202,15 @@ set_filter :: proc(app: ^App, f: Filter) {
 }
 
 toggle_pin :: proc(app: ^App, e: ^history.Entry) {
-	watcher_send(&app.watcher, {verb = e.pinned ? .Unpin : .Pin, id = e.id})
+	watcher_send(&app.watcher, {verb = e.pinned ? .Unpin: .Pin, id = e.id})
 	// (shown at once, in the list that waits for its view too; the watcher's index says the same at the next reload)
-	pinned := !e.pinned
+	pinned  := !e.pinned
 	e.pinned = pinned
-	app.list.pinned += pinned ? 1 : -1
+	app.list.pinned += pinned ?1: -1
 	if app.has_list_next {
 		if at, ok := collections.get(&app.list_next.at, e.id); ok && app.list_next.entries.data[at].pinned != pinned {
 			app.list_next.entries.data[at].pinned = pinned
-			app.list_next.pinned += pinned ? 1 : -1
+			app.list_next.pinned += pinned ?1: -1
 		}
 	}
 	reader_pin(&app.reader, e.id, pinned)
@@ -222,6 +222,7 @@ remove_entry :: proc(app: ^App, id: u64) {
 	watcher_send(&app.watcher, {verb = .Delete, id = id})
 	app.query_seq += 1
 	reader_forget(&app.reader, id, app.query_seq)
+
 	for row_id, row in collections.to_slice(&app.ids) {
 		if row_id != id { continue }
 		collections.ordered_remove(&app.shown, row)
@@ -229,7 +230,8 @@ remove_entry :: proc(app: ^App, id: u64) {
 		app.ids_version += 1
 		break
 	}
-	app.vl.sel = app.shown.count > 0 ? clamp(app.vl.sel, 0, app.shown.count - 1) : -1
+
+	app.vl.sel = app.shown.count > 0 ?clamp(app.vl.sel, 0, app.shown.count - 1): -1
 }
 
 // The keys of the window, taken before the search field sees them. The window's actions first, in every page and mode
@@ -237,31 +239,33 @@ remove_entry :: proc(app: ^App, id: u64) {
 @(private = "file")
 view_keys :: proc(app: ^App) {
 	window_keys(app)
-	if ui.views_hold_keys(&app.views) || app.menu.open_with.choosing { return }   // (a dialog has the keyboard)
+	if ui.views_hold_keys(&app.views) || app.menu.open_with.choosing { return } // (a dialog has the keyboard)
 	if app.settings_open { settings_keys(app); return }
 	if app.edit.active { edit_keys(app); return }
 	// (the moves of the selection, the keyboard in the search: each key gives the row it goes to, the toolkit's
 	// item_selection_move what its modifiers do. Alone: the row alone; Shift: the range from the anchor; Ctrl+Shift: the
 	// range added; Ctrl: the cursor alone. Shift+Page Up and Down are the text's pages, Ctrl+Home and End the ends.)
 	move_keys(app)
-	if ui.key_press(.Space, {.Ctrl}) && app.vl.sel >= 0 { ui.item_selection_toggle(&app.vl.selection, list_rows_now(app), app.vl.sel) }
+	if ui.key_press(.Space, { .Ctrl }) && app.vl.sel >= 0 { ui.item_selection_toggle(&app.vl.selection, list_rows_now(app), app.vl.sel) }
 	// (the entry's text, by pages: the keyboard stays in the search, so the keys are the window's, beside the list's)
-	if ui.key_press(.Page_Down, {.Shift}) { app.view.pages += 1 }
-	if ui.key_press(.Page_Up, {.Shift}) { app.view.pages -= 1 }
-	digits := [9]platform.Key{.N1, .N2, .N3, .N4, .N5, .N6, .N7, .N8, .N9}
+	if ui.key_press(.Page_Down, { .Shift }) { app.view.pages += 1 }
+	if ui.key_press(.Page_Up, { .Shift }) { app.view.pages -= 1 }
+	digits := [9]platform.Key {.N1, .N2, .N3, .N4, .N5, .N6, .N7, .N8, .N9}
+
 	for k, i in digits {
-		if ui.key_press(k, {.Alt}) && i < app.ids.count { entry_copy(app, app.ids.data[i]) }
+		if ui.key_press(k, { .Alt }) && i < app.ids.count { entry_copy(app, app.ids.data[i]) }
 	}
+
 	actions_keys(app)
-	if ui.key_press(.Menu) || ui.key_press(.F10, {.Shift}) {
-		if e := selected(app); e != nil { entry_menu_open(app, e, {app.sel_rect.min.x + 24, app.sel_rect.max.y}, from_keyboard = true) }
+	if ui.key_press(.Menu) || ui.key_press(.F10, { .Shift }) {
+		if e := selected(app); e != nil { entry_menu_open(app, e, { app.sel_rect.min.x + 24, app.sel_rect.max.y }, from_keyboard = true) }
 	}
 	if ui.key_press(.Escape) {
 		switch {
 		// (several selected: the toolkit's rule, the cursor's row alone; else the search, then hide)
 		case ui.item_selection_escape(&app.vl.selection, list_rows_now(app)):
 		case app.search.buf.count > 0: ui.line_edit_clear(&app.search)
-		case:                          app_hide(app)
+		case: app_hide(app)
 		}
 	}
 }
@@ -270,22 +274,23 @@ view_keys :: proc(app: ^App) {
 move_keys :: proc(app: ^App) {
 	n := app.shown.count
 	if n == 0 { return }
-	at := app.vl.sel
-	mod_list := [4]platform.Modifiers{{}, {.Shift}, {.Ctrl}, {.Ctrl, .Shift}}
+	at       := app.vl.sel
+	mod_list := [4]platform.Modifiers {{}, {.Shift}, {.Ctrl}, {.Ctrl, .Shift}}
+
 	for mods in mod_list {
 		to, moved := at, true
 		switch {
-		case ui.key_press(.Down, mods):                               to = at + 1
-		case ui.key_press(.Up, mods):                                 to = at < 0 ? 0 : at - 1
-		case .Shift not_in mods && ui.key_press(.Page_Down, mods):    to = at + PAGE_ROWS
-		case .Shift not_in mods && ui.key_press(.Page_Up, mods):      to = at - PAGE_ROWS
-		// (Ctrl+Home is the plain Home here: the search keeps Home; with Shift, the range to the first)
+		case ui.key_press(.Down, mods): to = at + 1
+		case ui.key_press(.Up, mods): to = at < 0 ?0: at - 1
+		case .Shift not_in mods && ui.key_press(.Page_Down, mods): to = at + PAGE_ROWS
+		case .Shift not_in mods && ui.key_press(.Page_Up, mods): to = at - PAGE_ROWS
+			// (Ctrl+Home is the plain Home here: the search keeps Home; with Shift, the range to the first)
 		case .Ctrl not_in mods && ui.key_press(.Home, mods + {.Ctrl}): to = 0
-		case .Ctrl not_in mods && ui.key_press(.End, mods + {.Ctrl}):  to = n - 1
-		// (the search's other names for Down and Up)
-		case mods == {} && ui.key_press(.N, {.Ctrl}):                 to = at + 1
-		case mods == {} && ui.key_press(.P, {.Alt}):                  to = at < 0 ? 0 : at - 1
-		case:                                                         moved = false
+		case .Ctrl not_in mods && ui.key_press(.End, mods + {.Ctrl}): to = n - 1
+			// (the search's other names for Down and Up)
+		case mods == {} && ui.key_press(.N, {.Ctrl}): to = at + 1
+		case mods == {} && ui.key_press(.P, {.Alt}): to = at < 0 ?0: at - 1
+		case: moved = false
 		}
 		if !moved { continue }
 		ui.item_selection_move(&app.vl.selection, list_rows_now(app), clamp(to, 0, n - 1), mods)
@@ -299,7 +304,7 @@ move_keys :: proc(app: ^App) {
 
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
-	em := ui.font_size()
+	em  := ui.font_size()
 	app_shortcut_follow(app)
 	// (the user's themes file: a task looks at it now and then, and reads it when it changed; app_params shows it)
 	if prefs_page.themes_file_poll(&app.themes_file, &app.main.state) { host.host_settle(&app.main) }
@@ -309,7 +314,7 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 		return
 	}
 	// an overlay (window.overlay) covers its output: the desktop dimmed, the window's content in a panel at the centre
-	panel := overlay_panel_size(app, size, em)
+	panel   := overlay_panel_size(app, size, em)
 	app.room = panel.x / max(ui.scale(), 0.01)
 	ui.next({width = ui.fill(), height = ui.fill(), bg = OVERLAY_DIM})
 	dim := ui.build_box({.Clickable, .Draw_Background}, "###overlay_dim")
@@ -325,12 +330,12 @@ view_build :: proc(h: ^host.Host, size: host.Vec2) {
 
 // What dims the desktop around an overlay's panel.
 @(private = "file")
-OVERLAY_DIM :: ui.Color{0, 0, 0, 0.35}
+OVERLAY_DIM :: ui.Color {0, 0, 0, 0.35}
 
 // An overlay's panel: window.width by window.height (logical), within its output less a margin of 2 em on each side.
 @(private = "file")
 overlay_panel_size :: proc(app: ^App, size: host.Vec2, em: f32) -> host.Vec2 {
-	s := max(ui.scale(), 0.01)
+	s      := max(ui.scale(), 0.01)
 	margin := 2 * em
 	return {
 		max(min(f32(app.settings.size.x) * s, size.x - 2 * margin), 1),
@@ -366,7 +371,7 @@ build_window :: proc(app: ^App, em: f32) {
 @(private = "file")
 views_open :: proc(app: ^App) -> bool {
 	return app.about_open || app.menu.open_with.choosing || ui.palette_is_open(&app.palette) || ui.shortcuts_sheet_is_open(&app.sheet) || ui.view_is_open(&app.views, QR_VIEW) ||
-		prefs_page.install_open_now(&app.install)
+	prefs_page.install_open_now(&app.install)
 }
 
 // The page under the views: the title bar, the list and its entry, the status bar.
@@ -437,10 +442,10 @@ build_title :: proc(app: ^App, em: f32) {
 			// the page has its own search: the title says where one is, its empty part moves the window
 			ui.next({width = ui.fill(), height = ui.pct(1)})
 			ui.label(APP_TITLE + "###apptitle")
-			if icon_action(app, "back", lucide.ARROW_LEFT, ui.key_tip(i18n.tr("Back to the history"), {.Escape, {}}), em) { app.settings_open = false }
+			if icon_action(app, "back", lucide.ARROW_LEFT, ui.key_tip(i18n.tr("Back to the history"), { .Escape, {} }), em) { app.settings_open = false }
 			ui.space(ui.TOOL_GAP)
 			// (the system's title bar has its own close button)
-			if !app.settings.system_title && icon_action(app, "close", lucide.X, ui.key_tip(i18n.tr("Hide"), {.Escape, {}}), em, .Hide) { app_hide(app) }
+			if !app.settings.system_title && icon_action(app, "close", lucide.X, ui.key_tip(i18n.tr("Hide"), { .Escape, {} }), em, .Hide) { app_hide(app) }
 			ui.space(ui.SPACE_2)
 			return
 		}
@@ -461,19 +466,19 @@ build_title :: proc(app: ^App, em: f32) {
 			refilter(app, reset = true)
 		}
 		// a grip between the search and the filters: the window is moved from there (an empty part of the title bar)
-		d := ui.frame_new(Grip_Draw)
+		d       := ui.frame_new(Grip_Draw)
 		d^.scale = ui.scale()
 		if ui.tags("weak") { d.color = ui.color("text") }
 		ui.next({width = ui.px(em * GRIP_EM), height = ui.pct(1)})
 		ui.custom("###grip", grip_draw, d)
 		if !filter_alone(app, em) {
-			ui.next({height = ui.px(ui.dense(em * FIELD_EM))})   // (as wide as its labels: ui.segmented's own width)
+			ui.next({height = ui.px(ui.dense(em * FIELD_EM))}) // (as wide as its labels: ui.segmented's own width)
 			build_filter(app)
 		}
 		ui.space(ui.CONTROL_GAP)
-		if icon_action(app, "settings", lucide.SETTINGS, ui.key_tip(i18n.tr("Settings"), {.Comma, {.Ctrl}}), em, .Settings) { settings_toggle(app) }
+		if icon_action(app, "settings", lucide.SETTINGS, ui.key_tip(i18n.tr("Settings"), { .Comma, { .Ctrl } }), em, .Settings) { settings_toggle(app) }
 		// (the system's title bar has its own close button)
-		if !app.settings.system_title && icon_action(app, "close", lucide.X, ui.key_tip(i18n.tr("Hide"), {.Escape, {}}), em, .Hide) { app_hide(app) }
+		if !app.settings.system_title && icon_action(app, "close", lucide.X, ui.key_tip(i18n.tr("Hide"), { .Escape, {} }), em, .Hide) { app_hide(app) }
 		ui.space(ui.SPACE_2)
 	}
 }
@@ -482,6 +487,7 @@ build_title :: proc(app: ^App, em: f32) {
 @(private = "file")
 filter_texts :: proc() -> (labels: [len(Filter)]string) {
 	for l, i in filter_labels { labels[i] = i18n.tr(l) }
+
 	return
 }
 
@@ -496,13 +502,13 @@ filter_alone :: proc(app: ^App, em: f32) -> bool {
 
 @(private = "file")
 build_filter :: proc(app: ^App) {
-	sel := int(app.filter)
+	sel    := int(app.filter)
 	labels := filter_texts()
 	if ui.segmented("###filter", labels[:FILTER_COUNT], &sel) { set_filter(app, Filter(sel)) }
 	// (each segment runs its Show… action: the control holds their act names, so Shift+Enter on one comes here;
 	// segmented gives no box, it is the last one built)
 	if b := ui.parent_box().last; b != nil {
-		for i in 0 ..< FILTER_COUNT { ui.act_command(b, ACTIONS[FILTER_ACTIONS[Filter(i)]].id) }
+		for i in 0..<FILTER_COUNT { ui.act_command(b, ACTIONS[FILTER_ACTIONS[Filter(i)]].id) }
 	}
 }
 
@@ -513,13 +519,14 @@ Grip_Draw :: struct { color: ui.Color, scale: f32 }
 // colour is the weak text's: `ui.color("text")` under the tag "weak"; a name the theme lacks gives its missing colour.)
 @(private = "file")
 grip_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Grip_Draw)(user)
-	c := d.color
-	c.a *= GRIP_ALPHA
-	mid := (b.rect.min + b.rect.max) * 0.5
+	d      := (^Grip_Draw)(user)
+	c      := d.color
+	c.a    *= GRIP_ALPHA
+	mid    := (b.rect.min + b.rect.max) * 0.5
 	w, gap := max(1, d.scale), GRIP_GAP_PX * d.scale
-	h := (b.rect.max.y - b.rect.min.y) * GRIP_HEIGHT
-	for i in -1 ..= 1 {
+	h      := (b.rect.max.y - b.rect.min.y) * GRIP_HEIGHT
+
+	for i in -1..=1 {
 		x := mid.x + f32(i) * gap - w * 0.5
 		draw.rect(dc, {{x, mid.y - h * 0.5}, {x + w, mid.y + h * 0.5}}, c, radius = w * 0.5)
 	}
@@ -529,13 +536,13 @@ grip_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 @(private = "file")
 build_body :: proc(app: ^App, em: f32) {
 	scale := ui.scale()
-	room := app.room   // the window's width, logical pixels
-	side := &app.remembered.side
+	room  := app.room // the window's width, logical pixels
+	side  := &app.remembered.side
 	// (flush: the list and the entry's pane meet at its rule, whose lines join theirs; it is grabbed wider than it is drawn)
-	o := ui.Side_Panel_Options{default_width = max(room * LIST_SHARE, LIST_MIN_PX), min_width = LIST_MIN_PX,
+	o := ui.Side_Panel_Options {default_width = max(room * LIST_SHARE, LIST_MIN_PX), min_width = LIST_MIN_PX,
 		rail = em * RAIL_EM / max(scale, 0.01), content_min = VIEW_MIN_PX, flush = true}
 	w, folded, crossed := ui.side_panel_begin(side, room * scale, o)
-	app.list_width = w
+	app.list_width      = w
 	ui.next({width = ui.px(w), height = ui.fill()})
 	build_list(app, em, folded)
 	h := ui.side_panel_handle("###split", side, room * scale, o)
@@ -554,7 +561,8 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 	now := now_ms()
 	thumbs_begin(app)
 	defer thumbs_end(app)
-	for i in rows.first ..< rows.last {
+
+	for i in rows.first..<rows.last {
 		e := &app.list.entries.data[app.shown.data[i]]
 		ui.next({height = ui.px(ui.dense(em * ROW_EM))})
 		row := ui.list_row(&app.vl, i, "")
@@ -588,12 +596,12 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 			if i < 9 && len(app.query) == 0 {
 				if ui.tags("weak") {
 					ui.next({width = ui.text_size(em * 0.3), height = ui.pct(1)})
-					if ui.style({font_size = em * 0.8}) { ui.label(fmt.temp("Alt+{}###n", i + 1)) }
+					if ui.style({ font_size = em * 0.8 }) { ui.label(fmt.temp("Alt+{}###n", i + 1)) }
 				}
 			}
 			if ui.tags("weak") {
 				ui.next({width = ui.text_size(em * 0.5), height = ui.pct(1)})
-				if ui.style({font_size = em * 0.85}) { ui.label(fmt.temp("{}###a", timefmt.age(f64(now - e.time_ms)))) }
+				if ui.style({ font_size = em * 0.85 }) { ui.label(fmt.temp("{}###a", timefmt.age(f64(now - e.time_ms)))) }
 			}
 		}
 		if i == app.vl.sel { app.sel_rect = row.box.rect }
@@ -605,12 +613,13 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 			entry_menu_open(app, e, ui.mouse_pos())
 		}
 	}
+
 	// (the rail has no room for a sentence: its empty column says it, and the status bar counts the entries)
 	if app.shown.count == 0 && !folded {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 5)})
-			if ui.style({text_align = .Center}) {
-				ui.label(fmt.temp("{}###empty", app.list.entries.count == 0 ? i18n.tr("Nothing copied yet: copy something, it shows here.") : i18n.tr("No entry matches.")))
+			if ui.style({ text_align = .Center }) {
+				ui.label(fmt.temp("{}###empty", app.list.entries.count == 0 ?i18n.tr("Nothing copied yet: copy something, it shows here."): i18n.tr("No entry matches.")))
 			}
 		}
 	}
@@ -628,7 +637,7 @@ build_status :: proc(app: ^App, em: f32) {
 			badge_w = b.rect.max.x - b.rect.min.x + em * ui.CONTROL_GAP
 			ui.space(ui.CONTROL_GAP)
 		}
-		if ui.style({font_size = em * 0.88}) {
+		if ui.style({ font_size = em * 0.88 }) {
 			if ui.tags("weak") {
 				// (content: a message said there, an address refused with it, is copied as any text)
 				ui.next({width = ui.fill(), flags = {.Selectable}})
@@ -638,7 +647,7 @@ build_status :: proc(app: ^App, em: f32) {
 				} else if msg == "" || ui.now_ms() > app.status_until {
 					// (the English says "1 of 1 entries", "1 pinned" either way: its two forms are one)
 					total := app.list.entries.count
-					msg = fmt.temp(i18n.tr(total, "{} of {} entries", "{} of {} entries"), app.shown.count, total)
+					msg    = fmt.temp(i18n.tr(total, "{} of {} entries", "{} of {} entries"), app.shown.count, total)
 					// (counted by the reader with the list, and kept by a pin: not counted here at each frame)
 					if PINS { msg = fmt.temp(i18n.tr(app.list.pinned, "{} · {} pinned", "{} · {} pinned"), msg, app.list.pinned) }
 				}
@@ -646,15 +655,16 @@ build_status :: proc(app: ^App, em: f32) {
 				// (the hints, most useful first, as many as the room beside the status leaves: a narrow window or a
 				// language with longer words drops the last ones instead of running off the window; the update's
 				// badge takes its room first, so the status is never cut)
-				hints := app.edit.active ? EDIT_HINTS[:] : LIST_HINTS[:]
+				hints    := app.edit.active ?EDIT_HINTS[:]: LIST_HINTS[:]
 				font_now := ui.top_style().font
 				size_now := ui.font_size()
 				// (the status and the hints are two groups: a group's gap is kept between them)
 				room := app.room * ui.scale() - em * (ui.SPACE_3 + ui.SPACE_1) - badge_w - ui.text_width(font_now, size_now, msg) - em * ui.GROUP_GAP
+
 				for hint, i in hints {
-					key := ui.chord_text(hint.key)
+					key   := ui.chord_text(hint.key)
 					label := i18n.tr(hint.label)
-					w := ui.text_width(ui.mono_font(), size_now * 0.8, key) + size_now * 0.5 + ui.text_width(font_now, size_now, label) + size_now * 0.3 + em * ui.SPACE_2
+					w     := ui.text_width(ui.mono_font(), size_now * 0.8, key) + size_now * 0.5 + ui.text_width(font_now, size_now, label) + size_now * 0.3 + em * ui.SPACE_2
 					if w > room { break }
 					room -= w
 					ui.kbd(key)
@@ -705,8 +715,8 @@ view_loaded :: proc(app: ^App, l: ^Loaded_Entry) -> bool {
 	if !app.view.asked || l.id != app.view.id || l.key != app.view.key { return false }
 	loaded_free(&app.loaded)
 	app.loaded = l^
-	l^ = {}
-	app.view.runs_for = {}   // (the runs pointed into the answer just freed)
+	l^         = {}
+	app.view.runs_for = {} // (the runs pointed into the answer just freed)
 	if e := selected(app); e != nil && e.id == app.edit.pending { edit_begin(app, e) }
 	return true
 }
@@ -731,8 +741,8 @@ view_decoded :: proc(app: ^App) -> bool {
 	e := selected(app)
 	if !p.ok {
 		if e != nil && e.id == p.id && app.view.image < len(e.reps) {
-			r := e.reps[app.view.image]
-			msg := p.missing ? i18n.tr("{}, {}: the image is no longer in the history") : i18n.tr("{}, {}: no preview for this format")
+			r   := e.reps[app.view.image]
+			msg := p.missing ?i18n.tr("{}, {}: the image is no longer in the history"): i18n.tr("{}, {}: no preview for this format")
 			app.view.text = fmt.to_string(msg, r.mime, timefmt.size(i64(r.size)))
 		}
 		return true
@@ -752,7 +762,7 @@ build_view :: proc(app: ^App, em: f32) {
 
 @(private = "file")
 build_view_body :: proc(app: ^App, em: f32) {
-	defer app.view.pages = 0   // (a preview that does not scroll, a picture, lets them go: none waits for the next text)
+	defer app.view.pages = 0 // (a preview that does not scroll, a picture, lets them go: none waits for the next text)
 	e := selected(app)
 	if e == nil { return }
 	// the edit view is its entry's: another selection leaves it
@@ -769,18 +779,18 @@ build_view_body :: proc(app: ^App, em: f32) {
 		if ui.tags("weak") {
 			// (content: what the entry is, its size and age, to copy as the text is)
 			ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Selectable}})
-			if ui.style({font_size = em * 0.88}) {
-				lang := loaded_for(app, e) ? form_label(app.loaded) : ""
+			if ui.style({ font_size = em * 0.88 }) {
+				lang := loaded_for(app, e) ?form_label(app.loaded): ""
 				if lang != "" { lang = fmt.temp("{} · ", lang) }
 				age := timefmt.age(f64(now_ms() - e.time_ms))
-				if age != "now" { age = fmt.temp(i18n.tr("{} ago"), age) }   // ("now": less than a minute)
+				if age != "now" { age = fmt.temp(i18n.tr("{} ago"), age) } // ("now": less than a minute)
 				types := fmt.temp(i18n.tr(len(e.reps), "{} type", "{} types"), len(e.reps))
 				ui.label(fmt.temp("{}{} · {} · {}###meta", lang, timefmt.size(i64(history.entry_size(e^))), types, age))
 			}
 		}
 		// (Copy, Pin and Remove act on the entries selected, these buttons on the entry shown: they are the action only
 		// while it acts on that entry alone)
-		n := app.vl.selected.count
+		n    := app.vl.selected.count
 		on_e := n == 0 || (n == 1 && collections.has(&app.vl.selected, e.id))
 		if icon_action(app, "copy", lucide.COPY, action_tip(.Copy), em, action_if(on_e, .Copy)) { entry_copy(app, e.id) }
 		if e.kind == .Text || e.kind == .Html {
@@ -789,15 +799,15 @@ build_view_body :: proc(app: ^App, em: f32) {
 		if qr_text(app, e) != "" && icon_action(app, "qr", lucide.QR_CODE, action_tip(.Show_QR), em, .Show_QR) { qr_open(app, e) }
 		// (Markdown: rendered or its source, the choice kept for the session)
 		if loaded_for(app, e) && app.loaded.form == .Markdown {
-			tip := app.markdown_source ? i18n.tr("Show it rendered") : i18n.tr("Show the source")
-			if icon_action(app, "mdsource", app.markdown_source ? lucide.EYE : lucide.FILE_CODE, fmt.temp("{} ({})", tip, ui.command_shortcut(ACTIONS[.Toggle_Markdown_Source])), em, .Toggle_Markdown_Source) {
+			tip := app.markdown_source ?i18n.tr("Show it rendered"): i18n.tr("Show the source")
+			if icon_action(app, "mdsource", app.markdown_source ?lucide.EYE: lucide.FILE_CODE, fmt.temp("{} ({})", tip, ui.command_shortcut(ACTIONS[.Toggle_Markdown_Source])), em, .Toggle_Markdown_Source) {
 				action_run(app, .Toggle_Markdown_Source)
 			}
 		}
 		// (an image: the code it holds, its text; images have no "Show as a QR code", so the icon is free)
 		if image_qr(app, e) != "" && icon_action(app, "qrcontent", lucide.QR_CODE, action_tip(.Copy_Qr_Content), em, .Copy_Qr_Content) { action_run(app, .Copy_Qr_Content) }
 		if e.kind == .Image && ocr_offered(app) && icon_action(app, "ocr", lucide.FILE_TEXT, action_tip(.Copy_Image_Text), em, .Copy_Image_Text) { action_run(app, .Copy_Image_Text) }
-		if PINS && icon_action(app, "pin", e.pinned ? lucide.PIN_OFF : lucide.PIN, fmt.temp("{} ({})", e.pinned ? i18n.tr("Unpin") : i18n.tr("Pin"), ui.command_shortcut(ACTIONS[.Pin])), em, action_if(on_e, .Pin)) { toggle_pin(app, e) }
+		if PINS && icon_action(app, "pin", e.pinned ?lucide.PIN_OFF: lucide.PIN, fmt.temp("{} ({})", e.pinned ?i18n.tr("Unpin"): i18n.tr("Pin"), ui.command_shortcut(ACTIONS[.Pin])), em, action_if(on_e, .Pin)) { toggle_pin(app, e) }
 		if icon_action(app, "delete", lucide.TRASH_2, action_tip(.Remove), em, action_if(on_e, .Remove)) { remove_entry(app, e.id); return }
 		ui.space(ui.SPACE_2)
 	}
@@ -823,12 +833,12 @@ build_view_body :: proc(app: ^App, em: f32) {
 		v := &app.view
 		// Plain letters belong to the search, even after a click on the picture.
 		if !views_open(app) && !ui.views_hold_keys(&app.views) {
-			if ui.key_press(.R, {.Ctrl}) { v.preview.turns = (v.preview.turns + 1) % 4 }
-			if ui.key_press(.R, {.Ctrl, .Shift}) { v.preview.turns = (v.preview.turns + 3) % 4 }
+			if ui.key_press(.R, { .Ctrl }) { v.preview.turns = (v.preview.turns + 1) % 4 }
+			if ui.key_press(.R, { .Ctrl, .Shift }) { v.preview.turns = (v.preview.turns + 3) % 4 }
 		}
-		layer := ui.Image_Layer{user = &v.tex, paint = proc(dc: ^draw.Context, dst: ui.Rect, user: rawptr) {
-			draw.image(dc, (^render.Texture)(user)^, dst, radius = 6)
-		}}
+		layer := ui.Image_Layer { user = &v.tex, paint = proc(dc: ^draw.Context, dst: ui.Rect, user: rawptr) {
+				draw.image(dc, (^render.Texture)(user)^, dst, radius = 6)
+			}}
 		res := ui.image_view("###image", &v.preview, {f32(v.size.x), f32(v.size.y)}, layer, o = {buttons = true, no_keys = true})
 		// (a right click on the picture: the entry's menu, where what can be done with an image is found: its text, a code's
 		// content, saving it)
@@ -837,10 +847,10 @@ build_view_body :: proc(app: ^App, em: f32) {
 	}
 	// (a picture: decoded, or why it is not; anything else: the reader's answer)
 	text := app.view.text
-	code, has_code := syntax.Language{}, false
+	code, has_code := syntax.Language {}, false
 	if e.kind != .Image {
 		if loaded_for(app, e) {
-			l := &app.loaded
+			l   := &app.loaded
 			text = l.view_text
 			switch l.form {
 			case .Plain:
@@ -857,7 +867,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 				ui.wake_within(&app.main.state, int(LOADING_SHOWN_AFTER_MS - waited) + 1)
 			} else if ui.tags("weak") {
 				ui.next({width = ui.fill(), height = ui.px(em * 5)})
-				if ui.style({text_align = .Center}) { ui.label(fmt.temp("{}###loading", i18n.tr("Loading…"))) }
+				if ui.style({ text_align = .Center }) { ui.label(fmt.temp("{}###loading", i18n.tr("Loading…"))) }
 			}
 			return
 		}
@@ -865,7 +875,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 	if app.view.loading {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 5)})
-			if ui.style({text_align = .Center}) { ui.label(fmt.temp("{}###loading", i18n.tr("Loading the image…"))) }
+			if ui.style({ text_align = .Center }) { ui.label(fmt.temp("{}###loading", i18n.tr("Loading the image…"))) }
 		}
 		return
 	}
@@ -878,10 +888,10 @@ build_view_body :: proc(app: ^App, em: f32) {
 		if ui.row() {
 			ui.space(ui.SPACE_3)
 			ui.next({width = ui.fill()})
-			if ui.style({font = ui.mono_font(), font_size = em * 0.95}) {
+			if ui.style({ font = ui.mono_font(), font_size = em * 0.95 }) {
 				if has_code {
 					// (coloured once per answer and per theme, not at each frame: runs point into app.loaded's text)
-					if app.view.runs_for != {e.id, e.key} {
+					if app.view.runs_for != { e.id, e.key } {
 						if app.view.runs.allocator.procedure == nil { app.view.runs = collections.array_make(ui.Rich_Run, 0, context.allocator) }
 						collections.clear(&app.view.runs)
 						ui.code_runs(text, code, {}, &app.view.runs)
@@ -901,10 +911,10 @@ build_view_body :: proc(app: ^App, em: f32) {
 @(private = "file")
 form_label :: proc(l: Loaded_Entry) -> string {
 	switch l.form {
-	case .Plain:    return ""
-	case .Code:     return l.has_code ? l.code.label : ""
+	case .Plain: return ""
+	case .Code: return l.has_code ?l.code.label: ""
 	case .Markdown: return "Markdown"
-	case .Diff:     return "Diff"
+	case .Diff: return "Diff"
 	}
 	return ""
 }
@@ -922,7 +932,7 @@ build_markdown :: proc(app: ^App, l: ^Loaded_Entry, em: f32) {
 			ui.next({width = ui.fill(), height = ui.children_sum()})
 			if ui.column() {
 				// (prose and mono 0: the families the user chose, else papier's: the toolkit's text faces)
-				cfg := markdown.View_Options{user = app, link = markdown_link, diagrams = &app.diagrams, code = markdown_code}
+				cfg := markdown.View_Options {user = app, link = markdown_link, diagrams = &app.diagrams, code = markdown_code}
 				markdown.view(l.markdown, fmt.temp("md{}", l.id), l.source, cfg)
 			}
 			ui.space(ui.SPACE_3)
@@ -936,7 +946,7 @@ build_markdown :: proc(app: ^App, l: ^Loaded_Entry, em: f32) {
 @(private = "file")
 markdown_code :: proc(user: rawptr, id: string, c: markdown.Code) {
 	app := (^App)(user)
-	cfg := markdown.View_Options{user = app, link = markdown_link, diagrams = &app.diagrams}
+	cfg := markdown.View_Options {user = app, link = markdown_link, diagrams = &app.diagrams}
 	if !markdown.is_mermaid(c.lang) || !c.closed { markdown.code_block(id, c, cfg); return }
 	d := markdown.diagram_of(&app.diagrams, c.text)
 	if d != nil && !d.pending && d.why != "" {
@@ -963,7 +973,7 @@ first_line :: proc(s: string) -> string {
 // anything else is not handed to the system (a copied text's link is the text's author's).
 @(private = "file")
 markdown_link :: proc(user: rawptr, url: string) {
-	app := (^App)(user)
+	app    := (^App)(user)
 	target := strings.trim_space(url)
 	if !is_address(target) && !strings.has_prefix(target, "mailto:") {
 		say(app, i18n.tr("Only web and mail addresses open: {}"), one_line(target, 60))
@@ -976,7 +986,7 @@ markdown_link :: proc(user: rawptr, url: string) {
 // view are built; the doc was read with the answer.
 @(private = "file")
 build_diff :: proc(app: ^App, l: ^Loaded_Entry, em: f32) {
-	o := diff.View_Options{font = ui.mono_font(), size = em * 0.95}
+	o := diff.View_Options {font = ui.mono_font(), size = em * 0.95}
 	if l.has_code { o.language = l.code }
 	ui.next({width = ui.fill(), height = ui.fill()})
 	diff.view(fmt.temp("###diff{}", l.id), l.diff, .Stacked, o)
@@ -987,9 +997,9 @@ build_diff :: proc(app: ^App, l: ^Loaded_Entry, em: f32) {
 @(private = "file")
 Hint :: struct { key: ui.Chord, label: string }
 #if PINS {
-	@(private = "file") LIST_HINTS := [6]Hint{{{.Return, {}}, i18n.later("copy")}, {{.Escape, {}}, i18n.later("hide")}, {{.E, {.Ctrl}}, i18n.later("edit")}, {{.Menu, {}}, i18n.later("more")}, {{.P, {.Ctrl}}, i18n.later("pin")}, {{.Tab, {}}, i18n.later("filter")}}
+	@(private = "file") LIST_HINTS := [6]Hint {{{.Return, {}}, i18n.later("copy")}, {{.Escape, {}}, i18n.later("hide")}, {{.E, {.Ctrl}}, i18n.later("edit")}, {{.Menu, {}}, i18n.later("more")}, {{.P, {.Ctrl}}, i18n.later("pin")}, {{.Tab, {}}, i18n.later("filter")}}
 } else {
-	@(private = "file") LIST_HINTS := [5]Hint{{{.Return, {}}, i18n.later("copy")}, {{.Escape, {}}, i18n.later("hide")}, {{.E, {.Ctrl}}, i18n.later("edit")}, {{.Menu, {}}, i18n.later("more")}, {{.Tab, {}}, i18n.later("filter")}}
+	@(private = "file") LIST_HINTS := [5]Hint {{{.Return, {}}, i18n.later("copy")}, {{.Escape, {}}, i18n.later("hide")}, {{.E, {.Ctrl}}, i18n.later("edit")}, {{.Menu, {}}, i18n.later("more")}, {{.Tab, {}}, i18n.later("filter")}}
 }
-@(private = "file") EDIT_HINTS := [3]Hint{{{.Return, {.Ctrl}}, i18n.later("copy")}, {{.S, {.Ctrl}}, i18n.later("save")}, {{.Escape, {}}, i18n.later("cancel")}}
-@(private = "file") filter_labels := [len(Filter)]string{i18n.later("All"), i18n.later("Text"), i18n.later("Images"), i18n.later("Files"), i18n.later("Pinned")}
+@(private = "file") EDIT_HINTS := [3]Hint {{{.Return, {.Ctrl}}, i18n.later("copy")}, {{.S, {.Ctrl}}, i18n.later("save")}, {{.Escape, {}}, i18n.later("cancel")}}
+@(private = "file") filter_labels := [len(Filter)]string {i18n.later("All"), i18n.later("Text"), i18n.later("Images"), i18n.later("Files"), i18n.later("Pinned")}

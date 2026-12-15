@@ -37,9 +37,9 @@ MENU_WIDTH_EM :: 16
 ENTRY_MENU :: "papier_entry_menu"
 
 Entry_Menu :: struct {
-	id:        u64,          // the entry it was opened on
+	id:        u64, // the entry it was opened on
 	open_with: ui.Open_With, // "Open with": the entry's applications and their icons, read on a chore when the menu opens
-	close_due: bool,         // a new look at the history (app_show): the menu closes at the next build
+	close_due: bool, // a new look at the history (app_show): the menu closes at the next build
 }
 
 // Opens the menu of entry `e` at `pos` (window pixels).
@@ -101,11 +101,11 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 			}
 		}
 		if e.kind == .Files {
-			if ui.menu_item(i18n.tr("Show in folder")).clicked { reader_job(&app.reader, {kind = .Reveal, path = entry_file_name(e)}) }
+			if ui.menu_item(i18n.tr("Show in folder")).clicked { reader_job(&app.reader, { kind = .Reveal, path = entry_file_name(e) }) }
 		}
 		item(app, .Save_As)
 		ui.menu_separator()
-		if PINS { item(app, .Pin, e.pinned ? i18n.tr("Unpin") : i18n.tr("Pin")) }
+		if PINS { item(app, .Pin, e.pinned ?i18n.tr("Unpin"): i18n.tr("Pin")) }
 		item(app, .Remove)
 	}
 }
@@ -113,9 +113,9 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 // A line of the menu: an action, its keys and its icon from the table, greyed when it cannot act.
 @(private = "file")
 item :: proc(app: ^App, a: Action, label: string = "") {
-	c := ACTIONS[a]
-	sig := ui.menu_item(label != "" ? label : i18n.tr(c.label), ui.command_shortcut(c), disabled = !action_enabled(app, a), icon = c.icon)
-	ui.act_command(sig.box, c.id)   // (a menu filtered by its letters builds no row: act_command takes nil)
+	c   := ACTIONS[a]
+	sig := ui.menu_item(label != "" ?label: i18n.tr(c.label), ui.command_shortcut(c), disabled = !action_enabled(app, a), icon = c.icon)
+	ui.act_command(sig.box, c.id) // (a menu filtered by its letters builds no row: act_command takes nil)
 	if sig.clicked { action_run(app, a) }
 }
 
@@ -136,7 +136,7 @@ copy_new_text :: proc(app: ^App, text: string, message: string, chosen: bool = t
 // Puts the entry back on the clipboard (the watcher serves it) and hides the window. `plain`: its text only.
 entry_copy :: proc(app: ^App, id: u64, plain: bool = false) {
 	paste := app.settings.paste_on_select
-	watcher_send(&app.watcher, {verb = plain ? .Copy_Plain : .Copy, id = id, paste = paste})
+	watcher_send(&app.watcher, {verb = plain ? .Copy_Plain: .Copy, id = id, paste = paste})
 	// (a paste goes to the program papier was called from: the window goes first)
 	if app.settings.close_on_copy || paste { app_hide(app) } else { announce(app, i18n.tr("Copied")) }
 }
@@ -173,10 +173,12 @@ entry_save_chosen :: proc(r: platform.Dialog_Result, user: rawptr) {
 entry_open_rep :: proc(e: ^history.Entry) -> int {
 	#partial switch e.kind {
 	case .Image: if at := history.rep_find(e^, "image/"); at >= 0 { return at }
-	case .Html:  if at := history.rep_find(e^, HTML_MIME); at >= 0 { return at }
+	case .Html: if at := history.rep_find(e^, HTML_MIME); at >= 0 { return at }
 	}
+
 	for r, i in e.reps { if r.hash == e.key { return i } }
-	return len(e.reps) > 0 ? 0 : -1
+
+	return len(e.reps) > 0 ?0: -1
 }
 
 // The name of the entry as a file: a copied file's own path, else papier-<id>.<extension of its type>.
@@ -187,7 +189,7 @@ entry_file_name :: proc(e: ^history.Entry) -> string {
 		return first
 	}
 	at := entry_open_rep(e)
-	return fmt.temp("papier-{}.{}", e.id, at >= 0 ? extension_of(e.reps[at].mime) : "bin")
+	return fmt.temp("papier-{}.{}", e.id, at >= 0 ?extension_of(e.reps[at].mime): "bin")
 }
 
 // Where the entries opened as files are written: papier's runtime folder (the toolkit's: Linux the session's,
@@ -195,15 +197,15 @@ entry_file_name :: proc(e: ^history.Entry) -> string {
 // Windows %TEMP%\papier), its "open" folder.
 // Uses the system's separator only (on Windows the temporary folder joined with "/" gave "C:\Users\x\AppData\Local\Temp/papier-open").
 open_dir :: proc() -> string {
-	sep := target.OS == .Windows ? "\\" : "/"
+	sep := target.OS == .Windows ?"\\": "/"
 	run := platform.user_dir(.Runtime, APP_NAME, context.temp_allocator)
 	// (no runtime folder the system would give: a Windows without its known folders)
 	if run == "" {
 		base := strings.trim_right(fsx.temp_dir(context.temp_allocator), "/\\")
-		run = strings.concatenate([]string{base, sep, APP_NAME}, context.temp_allocator) or_else ""
+		run   = strings.concatenate([]string {base, sep, APP_NAME}, context.temp_allocator) or_else ""
 	}
 	run = strings.trim_right(run, "/\\")
-	return strings.concatenate([]string{run, sep, "open"}, context.temp_allocator) or_else ""
+	return strings.concatenate([]string {run, sep, "open"}, context.temp_allocator) or_else ""
 }
 
 // The usual extension of a MIME type ("bin" when it has none here).
@@ -211,13 +213,13 @@ extension_of :: proc(mime: string) -> string {
 	base := mime
 	if i := strings.index_byte(base, ';'); i >= 0 { base = base[:i] }
 	switch base {
-	case "text/plain":    return "txt"
-	case "text/html":     return "html"
-	case "image/png":     return "png"
-	case "image/jpeg":    return "jpg"
-	case "image/gif":     return "gif"
-	case "image/webp":    return "webp"
-	case "image/bmp":     return "bmp"
+	case "text/plain": return "txt"
+	case "text/html": return "html"
+	case "image/png": return "png"
+	case "image/jpeg": return "jpg"
+	case "image/gif": return "gif"
+	case "image/webp": return "webp"
+	case "image/bmp": return "bmp"
 	case "image/svg+xml": return "svg"
 	}
 	return "bin"

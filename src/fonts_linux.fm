@@ -3,4 +3,4 @@
 
 // The monospace face of the system (the application's mono_font): fontconfig's generic family, which the user's configuration
 // resolves to the face they chose.
-MONO_FAMILIES :: [1]string{"monospace"}
+MONO_FAMILIES :: [1]string {"monospace"}

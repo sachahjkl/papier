@@ -27,7 +27,7 @@ REPOSITORY :: "https://github.com/sachahjkl/papier"
 }
 
 @(private = "file")
-LINUX_DEFINES := [1]string{"THREADS_PTHREAD=true"}
+LINUX_DEFINES := [1]string {"THREADS_PTHREAD=true"}
 
 // What papier is to its tool and to the toolkit's standard commands, and what Windows shows of it. papier.com's rules
 // (its console launcher, which the toolkit builds and papier embeds): a command waits and gives its output and exit code
@@ -37,8 +37,8 @@ project :: proc() -> toolbox.Project {
 		name = "papier", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
-		systems = {.Windows, .Linux},
-		launcher = {default_rule = "wait", others = "(none),toggle,--hidden", refuses_exit = 2},
+		systems       = {.Windows, .Linux},
+		launcher      = {default_rule = "wait", others = "(none),toggle,--hidden", refuses_exit = 2},
 		title = "Papier", description = "Clipboard manager",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
 		// (live and shots drive the release build over CDP: Devtools; only the icons papier names: Lucide_Subset; a
@@ -48,8 +48,8 @@ project :: proc() -> toolbox.Project {
 }
 
 // The `licence` and `paddle` commands: papier's licence, its development pair, its Paddle catalogue.
-LICENCE_TOOL :: toolbox.Licence_Tool{
-	product  = papier_licence.PRODUCT,
+LICENCE_TOOL :: toolbox.Licence_Tool {
+	product = papier_licence.PRODUCT,
 	// (the development pair's private key, public on purpose: "papier-dev-licence-test-seed-01!")
 	dev_seed = "cGFwaWVyLWRldi1saWNlbmNlLXRlc3Qtc2VlZC0wMSE",
 	hint     = "Open this file with papier (Settings > General > Choose a file), or paste the key there.",
@@ -57,48 +57,48 @@ LICENCE_TOOL :: toolbox.Licence_Tool{
 }
 
 // papier's texts, from its code, into i18n/<language>.txt (the program embeds them: the main application module).
-I18N_DIRS := [1]string{"src"}
-I18N := toolbox.I18n_Catalogues{dirs = I18N_DIRS[:], folder = "i18n"}
+I18N_DIRS := [1]string {"src"}
+I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 commands :: proc() -> []toolbox.Command {
 	p := project()
 	// Keep the licences with the same toolkit and runtime that built the executable.
 	files := collections.array_make([2]string, 6, context.temp_allocator)
-	collections.append_slice(&files, [][2]string{
-		{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-		{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
-	})
+	collections.append_slice(&files, [][2]string {
+			{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+			{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
+		})
 	#if target.OS == .Windows {
-		collections.append(&files, [2]string{"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
+		collections.append(&files, [2]string {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
 	}
 	r := release.commands({
-		project = p, dist = "build/dist", files = collections.to_slice(&files),
-		check = proc() -> cli.Exit { return toolbox.ended(papier_check()) },
-		update = papier_update.PRODUCT,
-	})
-	b := papier_build_commands()
+			project = p, dist = "build/dist", files = collections.to_slice(&files),
+			check  = proc() -> cli.Exit { return toolbox.ended(papier_check()) },
+			update = papier_update.PRODUCT,
+		})
+	b    := papier_build_commands()
 	list := collections.array_make(toolbox.Command, 16, context.temp_allocator)
-	collections.append_slice(&list, []toolbox.Command{
-		b[0], b[1], b[2],
-		toolbox.logo_command(logo()),
-		r[0], r[1], r[2],
-		toolbox.Command{
-			name  = "update",
-			usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: papier's update key and manifests",
-			run   = proc(args: []string) -> cli.Exit { return toolbox.update_command(papier_update.PRODUCT, args) },
-		},
-		changelog.command(p),
-		toolbox.i18n_command(I18N),
-		site_command(),
-	})
+	collections.append_slice(&list, []toolbox.Command {
+			b[0], b[1], b[2],
+			toolbox.logo_command(logo()),
+			r[0], r[1], r[2],
+			toolbox.Command {
+				name  = "update",
+				usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: papier's update key and manifests",
+				run   = proc(args: []string) -> cli.Exit { return toolbox.update_command(papier_update.PRODUCT, args) },
+			},
+			changelog.command(p),
+			toolbox.i18n_command(I18N),
+			site_command(),
+		})
 	l := toolbox.licence_commands(LICENCE_TOOL)
-	collections.append_slice(&list, []toolbox.Command{l[0], l[1]})
+	collections.append_slice(&list, []toolbox.Command {l[0], l[1]})
 	// (the real program in a sway nobody sees: Linux)
 	#if target.OS == .Linux {
-		collections.append_slice(&list, []toolbox.Command{
-			toolbox.Command{name = "shots", usage = "[--out folder]: the pictures of the README and the site, the program's own frames in a sway nobody sees", run = run_shots},
-			toolbox.Command{name = "live", usage = "[--keep] [--no-build]: the real program in a sway nobody sees: copies of each kind, a secret, the window hidden and shown", run = run_live},
-		})
+		collections.append_slice(&list, []toolbox.Command {
+				toolbox.Command {name = "shots", usage = "[--out folder]: the pictures of the README and the site, the program's own frames in a sway nobody sees", run = run_shots},
+				toolbox.Command {name = "live", usage = "[--keep] [--no-build]: the real program in a sway nobody sees: copies of each kind, a secret, the window hidden and shown", run = run_live},
+			})
 	}
 	return collections.to_slice(&list)
 }

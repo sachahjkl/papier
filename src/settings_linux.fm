@@ -10,7 +10,7 @@ config :: #import "trame:config"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 
-PREF_DEFS_SYSTEM := [13]config.Def{
+PREF_DEFS_SYSTEM := [13]config.Def {
 	{name = "history.max_entries", title = i18n.later("Max entries"), description = i18n.later("How many entries the history keeps, pinned ones aside. 0: no limit."), kind = .Int, default = {i = 1000}, min = 0, max = 1_000_000, bounded = true, tags = {"limit", "count", "size"}},
 	{name = "history.max_age_days", title = i18n.later("Max age"), description = i18n.later("Entries older than this many days go, pinned ones aside. 0: no limit."), kind = .Int, default = {i = 0}, min = 0, max = 36500, bounded = true, value_kind = .Duration, unit = .Day, tags = {"expire", "age", "old"}},
 	{name = "history.persist", title = i18n.later("Persist"), description = i18n.later("Keep the history on the disk across sessions. Off: it lives in $XDG_RUNTIME_DIR and goes at logout."), kind = .Bool, default = {b = true}, restart = true, tags = {"disk", "save", "keep", "reboot"}},
@@ -27,24 +27,26 @@ PREF_DEFS_SYSTEM := [13]config.Def{
 }
 
 prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator = context.allocator) {
-	s.max_entries = int(config.int_of(p, "history.max_entries"))
+	s.max_entries  = int(config.int_of(p, "history.max_entries"))
 	s.max_age_days = int(config.int_of(p, "history.max_age_days"))
-	s.persist = config.bool_of(p, "history.persist")
+	s.persist      = config.bool_of(p, "history.persist")
 	s.capture = {
 		text = config.bool_of(p, "capture.text"), html = config.bool_of(p, "capture.html"),
 		image = config.bool_of(p, "capture.image"), files = config.bool_of(p, "capture.files"),
 		ignore_secrets = config.bool_of(p, "capture.ignore_secrets"),
 	}
-	ignore := collections.array_make(string, 0, allocator)
+	ignore       := collections.array_make(string, 0, allocator)
 	raw_mimes, _ := strings.split(config.string_of(p, "capture.ignore_mimes"), ",", context.temp_allocator)
+
 	for m in raw_mimes {
 		if t := strings.trim_space(m); t != "" { collections.append(&ignore, strings.clone(t, allocator) or_else "") }
 	}
+
 	s.capture.ignore_mimes = collections.to_slice(&ignore)
-	s.primary = config.bool_of(p, "capture.primary")
+	s.primary   = config.bool_of(p, "capture.primary")
 	s.max_bytes = int(config.int_of(p, "capture.size_limit"))
-	s.keep = config.bool_of(p, "clipboard.keep")
-	s.overlay = config.bool_of(p, "window.overlay")
+	s.keep      = config.bool_of(p, "clipboard.keep")
+	s.overlay   = config.bool_of(p, "window.overlay")
 }
 
 // Where the history is: the user's data folder (persist, the vendor's folder), else the session's runtime folder,

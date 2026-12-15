@@ -19,33 +19,35 @@ THUMBS_KEPT :: 300
 
 Thumbs :: struct {
 	kept:      collections.Map(u64, Thumb_Texture), // by their key
-	failed:    collections.Map(u64, bool),          // pictures and files that have none: asked no more
-	asks:      collections.Array(Thumb_Ask),        // this build's images (strings borrowed from the list shown)
-	file_asks: collections.Array(File_Thumb_Ask),   // this build's files (the same)
-	build:     u64,                                 // builds counted, for "least lately shown"
+	failed:    collections.Map(u64, bool), // pictures and files that have none: asked no more
+	asks:      collections.Array(Thumb_Ask), // this build's images (strings borrowed from the list shown)
+	file_asks: collections.Array(File_Thumb_Ask), // this build's files (the same)
+	build:     u64, // builds counted, for "least lately shown"
 	ready:     bool,
 }
 
 Thumb_Texture :: struct {
 	tex:   render.Texture,
 	size:  [2]f32,
-	shown: u64,   // the build it was last shown in
+	shown: u64, // the build it was last shown in
 }
 
 @(private = "file")
 thumbs_ensure :: proc(t: ^Thumbs) {
 	if t.ready { return }
-	t.kept = collections.map_make(u64, Thumb_Texture, 0, context.allocator)
-	t.failed = collections.map_make(u64, bool, 0, context.allocator)
-	t.asks = collections.array_make(Thumb_Ask, 0, context.allocator)
+	t.kept      = collections.map_make(u64, Thumb_Texture, 0, context.allocator)
+	t.failed    = collections.map_make(u64, bool, 0, context.allocator)
+	t.asks      = collections.array_make(Thumb_Ask, 0, context.allocator)
 	t.file_asks = collections.array_make(File_Thumb_Ask, 0, context.allocator)
-	t.ready = true
+	t.ready     = true
 }
 
 thumbs_destroy :: proc(app: ^App) {
 	t := &app.thumbs
 	if !t.ready { return }
+
 	for entry in t.kept.entries { if entry.state == .Occupied { render.destroy_texture(&app.shared.r, entry.value.tex) } }
+
 	collections.destroy(&t.kept)
 	collections.destroy(&t.failed)
 	collections.destroy(&t.asks)
@@ -56,6 +58,7 @@ thumbs_destroy :: proc(app: ^App) {
 // The image representation of an entry (-1: none).
 image_rep :: proc(e: ^history.Entry) -> int {
 	for r, i in e.reps { if strings.has_prefix(r.mime, "image/") { return i } }
+
 	return -1
 }
 
@@ -82,7 +85,7 @@ thumb_mark :: proc(app: ^App, e: ^history.Entry, width: f32) -> bool {
 		if at < 0 { return false }
 		key = e.reps[at].hash
 	case .Files:
-		path = entry_file_name(e)   // (the first file; a row in view: one hash of a path per build)
+		path = entry_file_name(e) // (the first file; a row in view: one hash of a path per build)
 		if path == "" { return false }
 		key = file_thumb_key(path)
 	case:
@@ -92,17 +95,17 @@ thumb_mark :: proc(app: ^App, e: ^history.Entry, width: f32) -> bool {
 	thumbs_ensure(t)
 	if k := collections.get_ptr(&t.kept, key); k != nil {
 		k.shown = t.build
-		d, _ := memory.new(Thumb_Draw, context.temp_allocator)
-		d^ = {k.tex, k.size}
+		d, _   := memory.new(Thumb_Draw, context.temp_allocator)
+		d^      = {k.tex, k.size}
 		ui.next({width = ui.px(width), height = ui.pct(1)})
 		ui.custom("thumb", thumb_draw, d)
 		return true
 	}
 	if collections.has(&t.failed, key) { return false }
 	if e.kind == .Image {
-		collections.append(&t.asks, Thumb_Ask{key, app.list.dir, e.reps[at].mime})
+		collections.append(&t.asks, Thumb_Ask {key, app.list.dir, e.reps[at].mime})
 	} else {
-		collections.append(&t.file_asks, File_Thumb_Ask{key, path})
+		collections.append(&t.file_asks, File_Thumb_Ask {key, path})
 	}
 	return false
 }
@@ -118,29 +121,34 @@ thumbs_end :: proc(app: ^App) {
 // came.
 thumbs_take :: proc(app: ^App) -> bool {
 	images := decoder_take_thumbs(&app.decoder)
-	files := slow_take_file_thumbs(&app.slow)
-	made := collections.array_make(Thumb, len(images) + len(files), context.temp_allocator)
+	files  := slow_take_file_thumbs(&app.slow)
+	made   := collections.array_make(Thumb, len(images) + len(files), context.temp_allocator)
 	collections.append_slice(&made, images)
 	collections.append_slice(&made, files)
 	t := &app.thumbs
 	if made.count > 0 { thumbs_ensure(t) }
+
 	for &m in collections.to_slice(&made) {
 		defer thumb_free(&m)
 		if !m.ok { collections.set(&t.failed, m.hash, true); continue }
 		if collections.has(&t.kept, m.hash) { continue }
 		tex := render.create_texture_rgba(&app.shared.r, m.size.x, m.size.y)
 		render.update_texture_rgba(&app.shared.r, tex, 0, 0, m.size.x, m.size.y, m.rgba)
-		collections.set(&t.kept, m.hash, Thumb_Texture{tex, {f32(m.size.x), f32(m.size.y)}, t.build})
+		collections.set(&t.kept, m.hash, Thumb_Texture {tex, {f32(m.size.x), f32(m.size.y)}, t.build})
 	}
+
 	for t.kept.count > THUMBS_KEPT {
 		oldest: u64
 		least := max(u64)
+
 		for entry in t.kept.entries {
 			if entry.state == .Occupied && entry.value.shown < least { least, oldest = entry.value.shown, entry.key }
 		}
+
 		if k, ok := collections.get(&t.kept, oldest); ok { render.destroy_texture(&app.shared.r, k.tex) }
 		collections.remove(&t.kept, oldest)
 	}
+
 	return made.count > 0
 }
 
@@ -150,13 +158,13 @@ Thumb_Draw :: struct { tex: render.Texture, size: [2]f32 }
 // The whole picture, as large as the box less its margin allows, centred, its corners rounded.
 @(private = "file")
 thumb_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
-	d := (^Thumb_Draw)(user)
-	r := b.rect
+	d      := (^Thumb_Draw)(user)
+	r      := b.rect
 	margin := (r.max.y - r.min.y) * THUMB_MARGIN
-	room := r.max - r.min - {2 * margin, 2 * margin}
+	room   := r.max - r.min - {2 * margin, 2 * margin}
 	if room.x <= 0 || room.y <= 0 || d.size.x <= 0 || d.size.y <= 0 { return }
 	size := d.size * min(room.x / d.size.x, room.y / d.size.y)
-	at := r.min + {margin, margin} + (room - size) * 0.5
+	at   := r.min + {margin, margin} + (room - size) * 0.5
 	draw.image(dc, d.tex, {at, at + size}, radius = min(size.x, size.y) * 0.12)
 }
 

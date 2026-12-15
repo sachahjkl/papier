@@ -35,7 +35,7 @@ standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 // The preferences of every system; each system adds its own. Their words
 // are registered in English, before the language is known: the settings page translates them where it shows them
 // (i18n.later marks them for the catalogue). The titles are the ones the names make, written out to be translated.
-PREF_DEFS := [5]config.Def{
+PREF_DEFS := [5]config.Def {
 	{name = "paste.on_select", title = i18n.later("On select"), description = i18n.later("An entry chosen (Enter, a double click, Alt+1…9) is pasted into the program Papier was called from: the window hides and Papier presses the paste keys there."), kind = .Bool, default = {b = true}, tags = {"auto paste", "insert", "type"}},
 	{name = "paste.keys", title = i18n.later("Keys"), description = i18n.later("The keys Papier presses to paste: Ctrl+V in most programs, Ctrl+Shift+V in a terminal, Shift+Insert in both on many systems."), kind = .String, default = {s = "Ctrl+V"}, tags = {"ctrl+v", "terminal", "shortcut"}},
 	{name = "window.close_on_copy", title = i18n.later("Close on copy"), description = i18n.later("Close the window when an entry is copied."), kind = .Bool, default = {b = true}, tags = {"hide", "dismiss"}},
@@ -45,48 +45,48 @@ PREF_DEFS := [5]config.Def{
 
 // The values the program reads, copied out of the registry (prefs_read).
 Settings :: struct {
-	max_entries:     int,
-	max_age_days:    int,
-	persist:         bool,
-	capture:         Capture_Options,
-	primary:         bool,
-	max_bytes:       int,
-	keep:            bool,
+	max_entries:  int,
+	max_age_days: int,
+	persist:      bool,
+	capture:      Capture_Options,
+	primary:      bool,
+	max_bytes:    int,
+	keep:         bool,
 	close_on_copy:   bool,
 	paste_on_select: bool,
-	paste_keys:      string,                  // as platform.hotkey_parse reads it
-	look:            prefs_page.Appearance,   // appearance.theme, mode, finish, glow, font_size
-	size:            [2]int,
-	shortcut:        string,                  // Windows: window.shortcut
-	follow:          platform.Active_Monitor, // Windows: window.follow
-	system_title:    bool,                    // window.system_title
-	overlay:         bool,                    // Linux: window.overlay
-	messages:        ui.Announce_Mode,        // general.messages: where "Copied", "Saved"... are said
+	paste_keys:      string, // as platform.hotkey_parse reads it
+	look:         prefs_page.Appearance, // appearance.theme, mode, finish, glow, font_size
+	size:         [2]int,
+	shortcut:     string, // Windows: window.shortcut
+	follow:       platform.Active_Monitor, // Windows: window.follow
+	system_title: bool, // window.system_title
+	overlay:      bool, // Linux: window.overlay
+	messages:     ui.Announce_Mode, // general.messages: where "Copied", "Saved"... are said
 }
 
 prefs_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator) or_else ""
+	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/prefs"}, allocator) or_else ""
 }
 
 // The user's own themes, beside the preferences (prefs_page.Themes_File).
 themes_file :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
+	return strings.concatenate([]string {platform.user_dir(.Config, APP_FOLDER, context.temp_allocator), "/themes.txt"}, allocator) or_else ""
 }
 
 // Where the window's state is: the user's state folder, "window".
 state_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/window"}, allocator) or_else ""
+	return strings.concatenate([]string {platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/window"}, allocator) or_else ""
 }
 
 // Where the palette remembers what the user chose (trame's usage memory, its keys `<source>:<id>`): the user's
 // state folder, "palette_choices.txt".
 palette_choices_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, allocator) or_else ""
+	return strings.concatenate([]string {platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/palette_choices.txt"}, allocator) or_else ""
 }
 
 // Where the views remember how the user shows each dialog (trame's views): the user's state folder, "views.txt".
 views_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
-	return strings.concatenate([]string{platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}, allocator) or_else ""
+	return strings.concatenate([]string {platform.user_dir(.State, APP_FOLDER, context.temp_allocator), "/views.txt"}, allocator) or_else ""
 }
 
 // The registry with the user's file and `args`' --pref read in. Returns the arguments that are not preferences.
@@ -97,27 +97,28 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, descriptions: Allocator = c
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
 	config.register(p, PREF_DEFS[:])
 	config.register(p, PREF_DEFS_SYSTEM[:])
-	prefs_page.changelog_register(p)   // (the version last started: What's new after an update)
+	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
 	_, file_problems := config.load_file(p, prefs_file(), .User)
-	rest, problems = config.apply_args(p, args, context.temp_allocator)
+	rest, problems    = config.apply_args(p, args, context.temp_allocator)
 	collections.append_slice(&problems, collections.to_slice(&file_problems))
 	return
 }
 
 prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -> (s: Settings) {
-	s.close_on_copy = config.bool_of(p, "window.close_on_copy")
+	s.close_on_copy   = config.bool_of(p, "window.close_on_copy")
 	s.paste_on_select = config.bool_of(p, "paste.on_select")
-	s.paste_keys = strings.clone(config.string_of(p, "paste.keys"), allocator) or_else ""
-	s.look = prefs_page.appearance_read(p, allocator)
+	s.paste_keys      = strings.clone(config.string_of(p, "paste.keys"), allocator) or_else ""
+	s.look         = prefs_page.appearance_read(p, allocator)
 	s.system_title = config.bool_of(p, prefs_page.SYSTEM_TITLE_PREF)
-	s.size = {int(config.int_of(p, "window.width")), int(config.int_of(p, "window.height"))}
-	s.messages = prefs_page.announce_mode(p)
+	s.size         = {int(config.int_of(p, "window.width")), int(config.int_of(p, "window.height"))}
+	s.messages     = prefs_page.announce_mode(p)
 	prefs_read_system(p, &s, allocator)
 	return
 }
 
 settings_free :: proc(s: ^Settings) {
 	for m in s.capture.ignore_mimes { memory.free(m, context.allocator) }
+
 	memory.free(s.capture.ignore_mimes, context.allocator)
 	prefs_page.appearance_destroy(&s.look)
 	memory.free(s.shortcut, context.allocator)

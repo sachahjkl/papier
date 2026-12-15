@@ -7,9 +7,9 @@ host :: #import "trame:host"
 // interactive restart) and asks the loop to quit.
 @(test)
 restart_uses_program_start :: proc(t: ^testing.T) {
-	p := host.Program_Start{allocator = context.allocator}
+	p := host.Program_Start {allocator = context.allocator}
 	defer host.program_end(&p)
-	app := App{start = &p}
+	app := App {start = &p}
 
 	app_restart(&app, hidden = true)
 	testing.expect(t, app.quit, "restart quits the loop")

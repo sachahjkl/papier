@@ -17,9 +17,9 @@ i18n :: #import "trame:i18n"
 #import "history"
 
 Drag_Out :: struct {
-	asked:     u64,                  // the entry whose drag the reader prepares (0: none)
-	held:      bool,                 // the last list built saw the press on that entry still held
-	ready:     platform.Drag_Data,   // its data, while has_ready (the reader's heap)
+	asked:     u64, // the entry whose drag the reader prepares (0: none)
+	held:      bool, // the last list built saw the press on that entry still held
+	ready:     platform.Drag_Data, // its data, while has_ready (the reader's heap)
 	has_ready: bool,
 }
 
@@ -34,7 +34,7 @@ drag_watch :: proc(app: ^App, row: ui.Signal, e: ^history.Entry) {
 	if app.drag.asked == e.id { app.drag.held = true; return }
 	if app.drag.asked != 0 { return }
 	limit := platform.drag_threshold(app.main.win)
-	d := row.drag_delta * ui.scale()
+	d     := row.drag_delta * ui.scale()
 	if abs(d.x) > limit.x || abs(d.y) > limit.y {
 		app.drag.asked, app.drag.held = e.id, true
 		reader_job(&app.reader, {kind = .Drag, id = e.id})
@@ -59,7 +59,7 @@ drag_run :: proc(app: ^App) {
 	d.ready, d.has_ready, d.asked = {}, false, 0
 	defer drag_data_free(&data)
 	if platform.drag_data_empty(data) { return }
-	if _, ok := platform.drag_start(app.main.win, data, {.Copy}); !ok { say(app, i18n.tr("The entry cannot be dragged here")) }
+	if _, ok := platform.drag_start(app.main.win, data, { .Copy }); !ok { say(app, i18n.tr("The entry cannot be dragged here")) }
 	host.host_settle(&app.main)
 }
 

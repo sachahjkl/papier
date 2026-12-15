@@ -27,10 +27,12 @@ every_action_has_an_id :: proc(t: ^testing.T) {
 // dialog (window_keys). The live run opens the palette from the settings and from the edit view.
 @(test)
 the_window_actions_are_marked :: proc(t: ^testing.T) {
-	win_actions := [5]Action{.Settings, .Shortcuts, .About, .Hide, .Quit}
+	win_actions := [5]Action {.Settings, .Shortcuts, .About, .Hide, .Quit}
+
 	for a in win_actions {
 		testing.expectf(t, ACTIONS[a].scope == .Window, "{} is the window's", ACTIONS[a].id)
 	}
+
 	testing.expect_value(t, ACTIONS[.Copy].scope, ui.Command_Scope.Page)
 	testing.expect_value(t, len(ui.command_window_typing_keys(slice.enumerated_array(&ACTIONS))), 0)
 }
@@ -59,5 +61,5 @@ the_palette_prefixes :: proc(t: ^testing.T) {
 	ui.palette_commands(&p, slice.enumerated_array(&ACTIONS), nil)
 	options :: proc(user: rawptr) -> prefs_page.Page_Options { return {} }
 	prefs_page.palette_settings_add(&p, &settings, &prefs, &page, options, nil)
-	testing.expect(t, slice.equal(ui.palette_prefixes(&p), []string{"> Commands", ": Settings"}), "the prefixes")
+	testing.expect(t, slice.equal(ui.palette_prefixes(&p), []string {"> Commands", ": Settings"}), "the prefixes")
 }

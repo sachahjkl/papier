@@ -14,13 +14,13 @@ threads :: #import "std:threads"
 tk_process :: #import "trame:process"
 toolbox :: #import "trame:toolbox"
 
-SESSION_WAIT   :: 8 * time.Second
+SESSION_WAIT :: 8 * time.Second
 SESSION_POLL_MS :: 50
 // (papier floats at a size of its own, as a popup over the desktop would: the pictures have its real proportions)
 // (a window asked to the front with a launch's token gets the keyboard: sway's default only marks it urgent)
-SWAY_CONFIG    :: "for_window [app_id=\"papier\"] floating enable, resize set 1100 680\nfocus_on_window_activation focus\n"
+SWAY_CONFIG :: "for_window [app_id=\"papier\"] floating enable, resize set 1100 680\nfocus_on_window_activation focus\n"
 // The preferences file under the session's folder: config's user layer.
-PREFS_FILE     :: "config/FromentSoftware/Papier/prefs"
+PREFS_FILE :: "config/FromentSoftware/Papier/prefs"
 
 // Starts sway and papier in `dir` (made anew), then waits until papier answers (--status: it runs hidden, with no
 // window to connect to). `prefs`: lines of papier's preferences file. `why` says what failed; program_session_stop
@@ -32,15 +32,17 @@ session_start :: proc(s: ^toolbox.Program_Session, dir: string, prefs: []string 
 		// (its first line, then name<TAB>value)
 		b := strings.builder_make(0, context.temp_allocator)
 		strings.builder_write_string(&b, "wbprefs 1\n")
+
 		for p in prefs {
 			strings.builder_write_string(&b, p)
 			strings.builder_write_byte(&b, '\n')
 		}
+
 		files[0] = {path = PREFS_FILE, text = strings.to_string(&b)}
-		n = 1
+		n        = 1
 	}
 	// (the log is the default, <dir>/papier.log)
-	o := toolbox.Program_Options{
+	o := toolbox.Program_Options {
 		command = {PROGRAM, "--hidden"},
 		desktop = {config = SWAY_CONFIG, homes = true},
 		files   = files[:n],
@@ -48,10 +50,12 @@ session_start :: proc(s: ^toolbox.Program_Session, dir: string, prefs: []string 
 	}
 	if why = toolbox.program_session_start(s, dir, o); why != "" { return }
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		if out, _ := run_in(s, PROGRAM, "--status"); strings.contains(out, "running: true") { return "" }
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
+
 	return "papier does not answer"
 }
 
@@ -65,7 +69,7 @@ run_in :: proc(s: ^toolbox.Program_Session, command: ..string) -> (out: string, 
 wl_copy :: proc(s: ^toolbox.Program_Session, text: string, mime := "", file := "") -> bool {
 	cmd := collections.array_make(string, 4, context.temp_allocator)
 	collections.append(&cmd, "wl-copy")
-	if mime != "" { collections.append_slice(&cmd, []string{"-t", mime}) }
+	if mime != "" { collections.append_slice(&cmd, []string { "-t", mime }) }
 	stdin: os.File
 	if file != "" {
 		f, ferr := os.open(file)
@@ -76,10 +80,10 @@ wl_copy :: proc(s: ^toolbox.Program_Session, text: string, mime := "", file := "
 	}
 	defer if os.file_is_valid(stdin) { _ = os.close(stdin) }
 	p, err := tk_process.start({
-		command = collections.to_slice(&cmd),
-		env     = s.env,
-		stdin   = stdin,
-	})
+			command = collections.to_slice(&cmd),
+			env     = s.env,
+			stdin   = stdin,
+		})
 	if err != .None { return false }
 	defer _ = os.process_close(&p)
 	state, werr := os.process_wait(&p, SESSION_WAIT)
@@ -89,11 +93,13 @@ wl_copy :: proc(s: ^toolbox.Program_Session, text: string, mime := "", file := "
 // `papier list` until `done` says yes, at most SESSION_WAIT.
 wait_list :: proc(s: ^toolbox.Program_Session, done: proc(list: string, data: rawptr) -> bool, data: rawptr) -> (list: string, ok: bool) {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		out, code := run_in(s, PROGRAM, "list", "100")
 		if code == 0 && done(out, data) { return out, true }
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
+
 	out, _ := run_in(s, PROGRAM, "list", "100")
 	return out, false
 }
@@ -103,7 +109,7 @@ lists :: proc(list: string, data: rawptr) -> bool { return strings.contains(list
 // Copies `text` and waits until the history has it.
 copy_and_wait :: proc(s: ^toolbox.Program_Session, text: string, mime := "", file := "", seen := "") -> bool {
 	if !wl_copy(s, text, mime, file) { return false }
-	want := seen != "" ? seen : text
+	want  := seen != "" ?seen: text
 	_, ok := wait_list(s, lists, &want)
 	return ok
 }

@@ -26,19 +26,20 @@ an_action_s_button_states_its_act_name :: proc(t: ^testing.T) {
 	app, _ := memory.new(App, context.allocator)
 	defer memory.free(app, context.allocator)
 
-	for _ in 0 ..< 2 {
+	for _ in 0..<2 {
 		ui.build_frame(&f.s, {
-			window_size = {640, 400}, dt = 1.0 / 60, animations = false, dpi_scale = 1,
-			base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(30)}, font = base, font_size = 15, text_pad = 6},
-		}, app, proc(app: ^App) {
-			if ui.row() {
-				icon_action(app, "settings", "", "Settings", 15, .Settings)
-				// Pin acts on the displayed entry, not the selection.
-				icon_action(app, "pin", "", "Pin", 15, action_if(false, .Pin))
-			}
-		})
+				window_size = {640, 400}, dt = 1.0 / 60, animations = false, dpi_scale = 1,
+				base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(30)}, font = base, font_size = 15, text_pad = 6},
+			}, app, proc(app: ^App) {
+				if ui.row() {
+					icon_action(app, "settings", "", "Settings", 15, .Settings)
+					// Pin acts on the displayed entry, not the selection.
+					icon_action(app, "pin", "", "Pin", 15, action_if(false, .Pin))
+				}
+			})
 		memory.free_all(context.temp_allocator)
 	}
+
 	testing.expect(t, ui.act_shown("command:settings"), "the settings button states the Settings action")
 	testing.expect(t, !ui.act_shown("command:pin"), "a button that is not the action states none")
 }

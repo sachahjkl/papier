@@ -29,7 +29,7 @@ time :: #import "std:temporal"
 
 DB_FILE :: "history.db"
 Store :: struct {
-	dir:     string,                   // its directory (owned)
+	dir:     string, // its directory (owned)
 	db:      sqlite.DB,
 	entries: collections.Array(Entry), // newest first
 	next_id: u64,
@@ -68,23 +68,25 @@ open :: proc(s: ^Store, dir: string) -> (ok: bool, why: string) {
 	fsx.make_dirs(dir)
 	// (the user's alone: a history kept off the disk is in the system's temporary folder when the session has no
 	// runtime folder, and every user can list that one; a folder there that another user made is refused)
-	if os.chmod(dir, {.Read_User, .Write_User, .Execute_User}) != .None {
+	if os.chmod(dir, { .Read_User, .Write_User, .Execute_User }) != .None {
 		return false, fmt.temp("{} is not this user's folder", dir)
 	}
-	s.db, why = sqlite.open(strings.concatenate([]string{dir, "/", DB_FILE}, context.temp_allocator) or_else "")
+	s.db, why = sqlite.open(strings.concatenate([]string {dir, "/", DB_FILE}, context.temp_allocator) or_else "")
 	if s.db == nil { return false, why }
-	s.dir = strings.clone(dir, context.allocator) or_else ""
+	s.dir     = strings.clone(dir, context.allocator) or_else ""
 	s.entries = collections.array_make(Entry, 0, context.allocator)
 	// (the switch to WAL fails at once while another connection makes the same new file, without the busy wait: it is
 	// tried again for as long as that wait)
 	done, err := sqlite.exec(s.db, JOURNAL)
+
 	for waited := 0; !done && sqlite.busy(s.db) && waited < sqlite.BUSY_WAIT_MS; waited += JOURNAL_RETRY_MS {
 		threads.sleep(time.from_milliseconds(JOURNAL_RETRY_MS))
 		done, err = sqlite.exec(s.db, JOURNAL)
 	}
+
 	if done { done, err = sqlite.exec(s.db, SCHEMA) }
 	if !done {
-		_, _ = sqlite.exec(s.db, "ROLLBACK")   // (a schema that failed half-way: its transaction goes with the connection)
+		_, _ = sqlite.exec(s.db, "ROLLBACK") // (a schema that failed half-way: its transaction goes with the connection)
 		sqlite.close(s.db)
 		collections.destroy(&s.entries)
 		memory.free(s.dir, context.allocator)
@@ -118,7 +120,7 @@ reload :: proc(s: ^Store) {
 	at := collections.map_make(u64, int, 0, context.temp_allocator)
 	if q, ok := sqlite.prepare(s.db, "SELECT id, time_ms, pinned, kind, key, preview FROM entries ORDER BY time_ms DESC, id DESC"); ok {
 		for sqlite.step(q) {
-			e := Entry{
+			e := Entry {
 				id = sqlite.column_u64(q, 0), time_ms = sqlite.column_i64(q, 1), pinned = sqlite.column_i64(q, 2) != 0,
 				kind = Kind(clamp(sqlite.column_i64(q, 3), 0, i64(Kind.Other))), key = sqlite.column_u64(q, 4),
 				preview = strings.clone(sqlite.column_text(q, 5), context.allocator) or_else "",
@@ -127,6 +129,7 @@ reload :: proc(s: ^Store) {
 			collections.append(&s.entries, e)
 			s.next_id = max(s.next_id, e.id)
 		}
+
 		sqlite.finalize(q)
 	}
 	reps := collections.map_make(u64, collections.Array(Rep), 0, context.temp_allocator)
@@ -139,10 +142,12 @@ reload :: proc(s: ^Store) {
 				collections.set(&reps, id, collections.array_make(Rep, 0, context.temp_allocator))
 				list = collections.get_ptr(&reps, id)
 			}
-			collections.append(list, Rep{strings.clone(sqlite.column_text(q, 1), context.allocator) or_else "", sqlite.column_u64(q, 2), int(sqlite.column_i64(q, 3))})
+			collections.append(list, Rep {strings.clone(sqlite.column_text(q, 1), context.allocator) or_else "", sqlite.column_u64(q, 2), int(sqlite.column_i64(q, 3))})
 		}
+
 		sqlite.finalize(q)
 	}
+
 	for &e in collections.to_slice(&s.entries) {
 		if list, ok := collections.get(&reps, e.id); ok {
 			e.reps, _ = memory.make_slice(Rep, list.count, context.allocator)
@@ -166,15 +171,18 @@ end :: proc(s: ^Store, ok: bool) -> bool {
 @(private)
 store_reps :: proc(s: ^Store, reps: []Rep_Data) -> (out: []Rep, ok: bool) {
 	out, _ = memory.make_slice(Rep, len(reps), context.allocator)
+
 	for r, i in reps {
 		h := hash_bytes(r.data)
 		if !sqlite.run_sql(s.db, "INSERT OR IGNORE INTO blobs (hash, data) VALUES (?, ?)", h, r.data) {
 			for o in out[:i] { memory.free(o.mime, context.allocator) }
+
 			memory.free(out, context.allocator)
 			return nil, false
 		}
 		out[i] = {strings.clone(r.mime, context.allocator) or_else "", h, len(r.data)}
 	}
+
 	return out, true
 }
 
@@ -184,7 +192,9 @@ write_entry :: proc(s: ^Store, e: Entry, body: string) -> bool {
 	ok := sqlite.run_sql(s.db, "INSERT OR REPLACE INTO entries (id, time_ms, pinned, kind, key, preview) VALUES (?, ?, ?, ?, ?, ?)",
 		e.id, e.time_ms, e.pinned, int(e.kind), e.key, e.preview)
 	ok = ok && sqlite.run_sql(s.db, "DELETE FROM reps WHERE entry = ?", e.id)
+
 	for r, i in e.reps { ok = ok && sqlite.run_sql(s.db, "INSERT INTO reps (entry, ord, mime, hash, size) VALUES (?, ?, ?, ?, ?)", e.id, i, r.mime, r.hash, r.size) }
+
 	ok = ok && sqlite.run_sql(s.db, "DELETE FROM texts WHERE rowid = ?", e.id)
 	if body != "" { ok = ok && sqlite.run_sql(s.db, "INSERT INTO texts (rowid, body) VALUES (?, ?)", e.id, body) }
 	return ok
@@ -193,7 +203,7 @@ write_entry :: proc(s: ^Store, e: Entry, body: string) -> bool {
 @(private)
 delete_entry :: proc(s: ^Store, id: u64) -> bool {
 	ok := sqlite.run_sql(s.db, "DELETE FROM entries WHERE id = ?", id)
-	ok = ok && sqlite.run_sql(s.db, "DELETE FROM reps WHERE entry = ?", id)
+	ok  = ok && sqlite.run_sql(s.db, "DELETE FROM reps WHERE entry = ?", id)
 	return ok && sqlite.run_sql(s.db, "DELETE FROM texts WHERE rowid = ?", id)
 }
 
@@ -204,14 +214,14 @@ add :: proc(s: ^Store, reps: []Rep_Data, main: int, kind: Kind, preview: string,
 	if len(reps) == 0 || main < 0 || main >= len(reps) || !begin(s) { return 0, false }
 	out, stored := store_reps(s, reps)
 	if !stored { end(s, false); return 0, false }
-	e := Entry{time_ms = now_ms, kind = kind, key = out[main].hash, preview = strings.clone(clip_preview(preview), context.allocator) or_else "", reps = out}
-	at := find_key(s, e.key)
+	e    := Entry {time_ms = now_ms, kind = kind, key = out[main].hash, preview = strings.clone(clip_preview(preview), context.allocator) or_else "", reps = out}
+	at   := find_key(s, e.key)
 	next := s.next_id
 	if at >= 0 {
 		e.id, e.pinned = s.entries.data[at].id, s.entries.data[at].pinned
 	} else {
 		next += 1
-		e.id = next
+		e.id  = next
 	}
 	written := write_entry(s, e, preview) && sqlite.run_sql(s.db, "INSERT OR REPLACE INTO meta (k, v) VALUES ('next_id', ?)", next)
 	if !end(s, written) { entry_free(&e); return 0, false }
@@ -228,7 +238,7 @@ add :: proc(s: ^Store, reps: []Rep_Data, main: int, kind: Kind, preview: string,
 touch :: proc(s: ^Store, id: u64, now_ms: i64) -> bool {
 	at := find(s, id)
 	if at < 0 || !sqlite.run_sql(s.db, "UPDATE entries SET time_ms = ? WHERE id = ?", now_ms, id) { return false }
-	e := s.entries.data[at]
+	e        := s.entries.data[at]
 	e.time_ms = now_ms
 	collections.ordered_remove(&s.entries, at)
 	collections.insert(&s.entries, 0, e)
@@ -241,9 +251,9 @@ replace :: proc(s: ^Store, id: u64, reps: []Rep_Data, main: int, kind: Kind, pre
 	if len(reps) == 0 || main < 0 || main >= len(reps) || find(s, id) < 0 || !begin(s) { return false }
 	out, stored := store_reps(s, reps)
 	if !stored { end(s, false); return false }
-	key := out[main].hash
-	old := s.entries.data[find(s, id)]
-	e := Entry{id = id, time_ms = old.time_ms, pinned = old.pinned, kind = kind, key = key, preview = strings.clone(clip_preview(preview), context.allocator) or_else "", reps = out}
+	key   := out[main].hash
+	old   := s.entries.data[find(s, id)]
+	e     := Entry {id = id, time_ms = old.time_ms, pinned = old.pinned, kind = kind, key = key, preview = strings.clone(clip_preview(preview), context.allocator) or_else "", reps = out}
 	other := find_key(s, key)
 	if other >= 0 && s.entries.data[other].id == id { other = -1 }
 	written := write_entry(s, e, preview)
@@ -277,18 +287,24 @@ set_pinned :: proc(s: ^Store, id: u64, pinned: bool) -> bool {
 // Removes the entries `drop` says, in one change. How many went.
 @(private)
 remove_where :: proc(s: ^Store, drop: proc(e: Entry, kept: ^int, data: rawptr) -> bool, data: rawptr) -> (removed: int) {
-	ids := collections.array_make(u64, 0, context.temp_allocator)
+	ids  := collections.array_make(u64, 0, context.temp_allocator)
 	kept := 0
+
 	for e in collections.to_slice(&s.entries) { if drop(e, &kept, data) { collections.append(&ids, e.id) } }
+
 	if ids.count == 0 || !begin(s) { return 0 }
 	ok := true
+
 	for id in collections.to_slice(&ids) { ok = ok && delete_entry(s, id) }
+
 	if !end(s, ok) { return 0 }
+
 	for id in collections.to_slice(&ids) {
 		at := find(s, id)
 		entry_free(&s.entries.data[at])
 		collections.ordered_remove(&s.entries, at)
 	}
+
 	return ids.count
 }
 
@@ -302,22 +318,22 @@ clear_all :: proc(s: ^Store, pinned_too: bool = false) -> (removed: int) {
 // (0: no limit). Pinned entries stay and do not count.
 trim :: proc(s: ^Store, max_entries: int, max_age_ms: i64, now_ms: i64) -> (removed: int) {
 	Limits :: struct { max_entries: int, max_age_ms, now_ms: i64 }
-	l := Limits{max_entries, max_age_ms, now_ms}
+	l := Limits {max_entries, max_age_ms, now_ms}
 	return remove_where(s, proc(e: Entry, kept: ^int, data: rawptr) -> bool {
-		l := (^Limits)(data)
-		if e.pinned { return false }
-		too_many := l.max_entries > 0 && kept^ >= l.max_entries
-		too_old := l.max_age_ms > 0 && l.now_ms - e.time_ms > l.max_age_ms
-		if too_many || too_old { return true }
-		kept^ += 1
-		return false
-	}, &l)
+			l := (^Limits)(data)
+			if e.pinned { return false }
+			too_many := l.max_entries > 0 && kept^ >= l.max_entries
+			too_old  := l.max_age_ms > 0 && l.now_ms - e.time_ms > l.max_age_ms
+			if too_many || too_old { return true }
+			kept^ += 1
+			return false
+		}, &l)
 }
 
 // Deletes the bytes no representation names (after a trim, a removal, a clear). Returns how many went.
 collect :: proc(s: ^Store) -> (deleted: int) {
 	before := blob_count(s)
-	_ = sqlite.run_sql(s.db, "DELETE FROM blobs WHERE hash NOT IN (SELECT hash FROM reps)")
+	_       = sqlite.run_sql(s.db, "DELETE FROM blobs WHERE hash NOT IN (SELECT hash FROM reps)")
 	return before - blob_count(s)
 }
 
@@ -326,7 +342,7 @@ blob_count :: proc(s: ^Store) -> int {
 	q, ok := sqlite.prepare(s.db, "SELECT count(*) FROM blobs")
 	if !ok { return 0 }
 	defer sqlite.finalize(q)
-	return sqlite.step(q) ? int(sqlite.column_i64(q, 0)) : 0
+	return sqlite.step(q) ?int(sqlite.column_i64(q, 0)): 0
 }
 
 // The bytes of a representation (nil when they are gone).
@@ -343,9 +359,9 @@ Blob_Reader :: struct {
 blob_reader_read :: proc(r: ^Blob_Reader, dir: string, hash: u64, allocator: Allocator = context.allocator) -> []u8 {
 	if r.db == nil || r.dir != dir {
 		blob_reader_close(r)
-		db, _ := sqlite.open(strings.concatenate([]string{dir, "/", DB_FILE}, context.temp_allocator) or_else "")
+		db, _ := sqlite.open(strings.concatenate([]string {dir, "/", DB_FILE}, context.temp_allocator) or_else "")
 		if db == nil { return nil }
-		r.db = db
+		r.db  = db
 		r.dir = strings.clone(dir, os.heap_allocator()) or_else ""
 	}
 	return read_blob(r.db, hash, allocator)
@@ -360,7 +376,7 @@ blob_reader_close :: proc(r: ^Blob_Reader) {
 // The bytes of a representation in the store of `dir`, through a connection of this call's own: for another thread
 // than the store's (a connection is one thread's). nil when they are gone or the store cannot be opened.
 blob_read_in :: proc(dir: string, hash: u64, allocator: Allocator = context.allocator) -> []u8 {
-	db, _ := sqlite.open(strings.concatenate([]string{dir, "/", DB_FILE}, context.temp_allocator) or_else "")
+	db, _ := sqlite.open(strings.concatenate([]string {dir, "/", DB_FILE}, context.temp_allocator) or_else "")
 	if db == nil { return nil }
 	defer sqlite.close(db)
 	return read_blob(db, hash, allocator)
@@ -372,7 +388,7 @@ read_blob :: proc(db: sqlite.DB, hash: u64, allocator: Allocator) -> []u8 {
 	if !ok { return nil }
 	defer sqlite.finalize(q)
 	if !sqlite.step(q) { return nil }
-	b := sqlite.column_blob(q, 0)
+	b      := sqlite.column_blob(q, 0)
 	out, _ := memory.make_slice(u8, len(b), allocator)
 	copy(out, b)
 	return out
@@ -382,20 +398,26 @@ read_blob :: proc(db: sqlite.DB, hash: u64, allocator: Allocator) -> []u8 {
 // `used` = false when no word is that long: the index says nothing then.
 search :: proc(s: ^Store, words: []string, allocator: Allocator = context.temp_allocator) -> (ids: collections.Map(u64, bool), used: bool) {
 	b := strings.builder_make(0, context.temp_allocator)
+
 	for w in words {
 		if len(w) < SEARCH_WORD_MIN { continue }
 		if used { strings.builder_write_string(&b, " AND ") }
 		used = true
 		// a phrase of one word: its quotes doubled (FTS5's string)
 		strings.builder_write_byte(&b, '"')
-		for i in 0 ..< len(w) { if w[i] == '"' { strings.builder_write_byte(&b, '"') }; strings.builder_write_byte(&b, w[i]) }
+
+		for i in 0..<len(w) { if w[i] == '"' { strings.builder_write_byte(&b, '"') }; strings.builder_write_byte(&b, w[i]) }
+
 		strings.builder_write_byte(&b, '"')
 	}
+
 	ids = collections.map_make(u64, bool, 0, allocator)
 	if !used { return }
 	q, ok := sqlite.prepare(s.db, "SELECT rowid FROM texts WHERE texts MATCH ?", strings.to_string(&b))
 	if !ok { return }
 	defer sqlite.finalize(q)
+
 	for sqlite.step(q) { collections.set(&ids, sqlite.column_u64(q, 0), true) }
+
 	return
 }

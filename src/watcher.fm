@@ -24,23 +24,23 @@ DAEMON_NAME :: "papier.daemon"
 // What the watcher asks of the window.
 Request :: enum u8 {
 	Show, Hide, Toggle, Quit, Reload, Setup,
-	Paste,   // an entry is on the clipboard: paste it into the program the window was called from (app_paste)
+	Paste, // an entry is on the clipboard: paste it into the program the window was called from (app_paste)
 }
 
 Watcher :: struct {
-	using system:      Watcher_System,           // what the system's side keeps
-	settings:          Settings,                 // the watcher's own copy
-	owner:             instance.Owner,
-	window:            ^platform.Window,         // woken when there is something for it (platform.wake is thread-safe)
-	thread:            ^thread.Thread,
-	mutex:             sync.Mutex,
-	queue:             collections.Array(Command), // guarded by `mutex`
-	asked:             collections.Array(Request), // for the window, in the order they came (a hide then a show ends shown); guarded by `mutex`
-	version:           Atomic(u64),              // bumped after each change of the history
-	stop:              Atomic(bool),
-	error:             string,                   // why it stopped, when it did by itself (read after the thread ended)
-	token:             string,                   // the last activation token a second start handed (owned; guarded by `mutex`)
-	next_settings:     Settings,                 // the window's newer settings, while has_next_settings (guarded by `mutex`)
+	using system: Watcher_System, // what the system's side keeps
+	settings:     Settings, // the watcher's own copy
+	owner:        instance.Owner,
+	window:       ^platform.Window, // woken when there is something for it (platform.wake is thread-safe)
+	thread:       ^thread.Thread,
+	mutex:        sync.Mutex,
+	queue:        collections.Array(Command), // guarded by `mutex`
+	asked:        collections.Array(Request), // for the window, in the order they came (a hide then a show ends shown); guarded by `mutex`
+	version:      Atomic(u64), // bumped after each change of the history
+	stop:         Atomic(bool),
+	error:        string, // why it stopped, when it did by itself (read after the thread ended)
+	token:        string, // the last activation token a second start handed (owned; guarded by `mutex`)
+	next_settings:     Settings, // the window's newer settings, while has_next_settings (guarded by `mutex`)
 	has_next_settings: bool,
 }
 
@@ -78,7 +78,7 @@ watcher_token :: proc(wt: ^Watcher, token: string) {
 watcher_take_token :: proc(wt: ^Watcher) -> string {
 	sync.lock(&wt.mutex)
 	defer sync.unlock(&wt.mutex)
-	t := wt.token
+	t       := wt.token
 	wt.token = ""
 	return t
 }
@@ -87,8 +87,8 @@ watcher_take_token :: proc(wt: ^Watcher) -> string {
 watcher_send :: proc(wt: ^Watcher, c: Command) {
 	sync.lock(&wt.mutex)
 	defer sync.unlock(&wt.mutex)
-	q := c
-	q.text = strings.clone(c.text, context.allocator) or_else ""   // (the watcher's thread frees it once applied)
+	q     := c
+	q.text = strings.clone(c.text, context.allocator) or_else "" // (the watcher's thread frees it once applied)
 	collections.append(&wt.queue, q)
 	watcher_poke(wt)
 }
@@ -138,6 +138,7 @@ watcher_init_common :: proc(wt: ^Watcher) {
 // What the common part frees at the end (watcher_stop of each system).
 watcher_free :: proc(wt: ^Watcher) {
 	for c in collections.to_slice(&wt.queue) { memory.free(c.text, context.allocator) }
+
 	collections.destroy(&wt.queue)
 	collections.destroy(&wt.asked)
 	settings_free(&wt.settings)

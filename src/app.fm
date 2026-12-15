@@ -35,9 +35,9 @@ prefs_page :: #import "trame:prefs_page"
 papier_update :: #import "update"
 
 // papier's own texts in each language it speaks besides English (the toolkit's are the toolkit's).
-PROGRAM_CATALOGUES := [1]i18n.Catalog{{"fr", #load("../i18n/fr.txt", string)}}
+PROGRAM_CATALOGUES := [1]i18n.Catalog {{"fr", #load("../i18n/fr.txt", string)}}
 
-Filter :: enum u8 { All, Text, Images, Files, Pinned }   // (Pinned last: a system with no pins shows the others)
+Filter :: enum u8 { All, Text, Images, Files, Pinned } // (Pinned last: a system with no pins shows the others)
 
 // Whether entries can be pinned: Windows's history has pins of its own, which it does not let a program read or set.
 PINS :: target.OS != .Windows
@@ -55,103 +55,103 @@ Tray_Item :: enum { None, Show, Quit }
 FRAMES_AT_SHOW :: 4
 
 App :: struct {
-	shared:           host.Shared,
-	main:             host.Host,
-	icons:            font.Font_Id,              // Lucide
-	mono:             font.Font_Id,              // papier's own face of a text entry (Standard_Targets.faces; drawn: ui.mono_font())
-	prefs:            config.Prefs,
-	prefs_writer:     config.User_Writer,        // the preferences file, written off the window's thread when they change
-	prefs_path:       string,                    // the preferences file, at the settings' foot (owned)
-	standard:         prefs_page.Standard_Watch, // the toolkit's standard settings, applied as they change
-	themes_file:      prefs_page.Themes_File,    // papier's themes, then the user's own (themes.txt beside the preferences)
-	licence:          prefs_page.Licence,        // the licence page: the settings' Licence page
-	settings:         Settings,
-	announcer:        ui.Announcer,              // where "Copied", "Saved"... are said (general.messages)
-	crash_bar:        crash_bar.Bar,             // the last session's crash, said in a bar at the top of the window
-	save_id:          u64,                       // the entry a Save as dialog is open for (entry_save_as)
-	watcher:          Watcher,
-	decoder:          Decoder,                   // the pictures of the preview
-	slow:             Slow,                      // the text of an image, the thumbnails of files
-	ocr_offered:      bool,                      // the slow worker said the system reads text (OCR)
-	markdown_source:  bool,                      // Markdown is shown as its source, not rendered (the session's choice)
-	ocr_reading:      u64,                       // the image whose text is being read (0: none; app_ocr_follow)
-	tray:             ^platform.Tray,
-	tray_language:    u32,                       // i18n.version() of the tray menu's texts
-	devtools:         ^devtools.Server,          // TRAME_DEVTOOLS=<port>: driven and captured over the Chrome DevTools Protocol
-	theme_shown:      ui.Theme_Shown,            // the theme, mode and finish shown (ui.theme_show)
-	visible:          bool,
-	hide_due:         bool,                      // app_hide was asked: the window goes after this frame
-	quit:             bool,
-	remembered:       Window_State,              // the list's width and fold
-	state_due:        bool,                      // the build changed `remembered`: the loop writes it after the frame
-	list_width:       f32,                       // the list's width in this build, frame pixels (its rail's when folded)
-	placement:        prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
-	overlay:          bool,                      // the window is an overlay (window.overlay, and the compositor has the layer shell)
+	shared:       host.Shared,
+	main:         host.Host,
+	icons:        font.Font_Id, // Lucide
+	mono:         font.Font_Id, // papier's own face of a text entry (Standard_Targets.faces; drawn: ui.mono_font())
+	prefs:        config.Prefs,
+	prefs_writer: config.User_Writer, // the preferences file, written off the window's thread when they change
+	prefs_path:   string, // the preferences file, at the settings' foot (owned)
+	standard:     prefs_page.Standard_Watch, // the toolkit's standard settings, applied as they change
+	themes_file:  prefs_page.Themes_File, // papier's themes, then the user's own (themes.txt beside the preferences)
+	licence:      prefs_page.Licence, // the licence page: the settings' Licence page
+	settings:     Settings,
+	announcer:    ui.Announcer, // where "Copied", "Saved"... are said (general.messages)
+	crash_bar:    crash_bar.Bar, // the last session's crash, said in a bar at the top of the window
+	save_id:      u64, // the entry a Save as dialog is open for (entry_save_as)
+	watcher:      Watcher,
+	decoder:      Decoder, // the pictures of the preview
+	slow:         Slow, // the text of an image, the thumbnails of files
+	ocr_offered:  bool, // the slow worker said the system reads text (OCR)
+	markdown_source: bool, // Markdown is shown as its source, not rendered (the session's choice)
+	ocr_reading:     u64, // the image whose text is being read (0: none; app_ocr_follow)
+	tray: ^platform.Tray,
+	tray_language: u32, // i18n.version() of the tray menu's texts
+	devtools:      ^devtools.Server, // TRAME_DEVTOOLS=<port>: driven and captured over the Chrome DevTools Protocol
+	theme_shown:   ui.Theme_Shown, // the theme, mode and finish shown (ui.theme_show)
+	visible:       bool,
+	hide_due:      bool, // app_hide was asked: the window goes after this frame
+	quit:       bool,
+	remembered: Window_State, // the list's width and fold
+	state_due:  bool, // the build changed `remembered`: the loop writes it after the frame
+	list_width: f32, // the list's width in this build, frame pixels (its rail's when folded)
+	placement:  prefs_page.Placement_Keeper, // the window's place, the toolkit's window.placement
+	overlay:    bool, // the window is an overlay (window.overlay, and the compositor has the layer shell)
 
 	// the history, as the reader reads it (the watcher writes it): the window's thread touches no file
-	reader:           Reader,
-	list:             History_List,              // the list shown (the reader's heap)
-	list_next:        History_List,              // a newer list, while it waits for the view of the newest query (has_list_next)
-	has_list_next:    bool,
-	seen:             u64,                       // the watcher's version last asked of the reader
-	exit:             cli.Exit,
+	reader:    Reader,
+	list:      History_List, // the list shown (the reader's heap)
+	list_next: History_List, // a newer list, while it waits for the view of the newest query (has_list_next)
+	has_list_next: bool,
+	seen: u64, // the watcher's version last asked of the reader
+	exit: cli.Exit,
 
 	// the interface
-	search:           ui.Line_Edit,
-	search_key:       ui.Key,
-	query:            string,                    // what `shown` was filtered with (owned)
-	query_seq:        u64,                       // the last query sent to the reader (a view of an older one is not applied)
-	filter:           Filter,
-	vl:               ui.Virtual_List,
-	shown:            collections.Array(int),    // the entries the search and the filter keep: indices in list.entries
-	ids:              collections.Array(u64),    // their ids (the list's row identities)
-	ids_version:      u64,                       // moves each time `ids` changes (the list compares no ids then)
-	view:             View,
-	loaded:           Loaded_Entry,              // the reader's last answer for the selected entry (the reader's heap)
-	diagrams:         markdown.Diagrams,         // Mermaid diagrams in Markdown entries, laid out on chores
-	drag:             Drag_Out,                  // an entry dragged out of the list
-	thumbs:           Thumbs,                    // the list's thumbnails
-	views:            ui.Views,                  // the dialogs, wherever the user puts them, and how each was last shown (views.txt)
-	palette:          ui.Command_Palette,        // Ctrl+K: the toolkit's, over the actions and the settings
-	palette_state:    Palette_State,             // what papier gives it
-	sheet:            ui.Shortcuts_Sheet,        // F1: the sheet of the keys
-	keymap:           ui.Keymap,                 // the person's keys and aliases (keys.custom, keys.aliases), set from the palette
-	qr:               Qr_View,                   // an entry as a QR code
-	menu:             Entry_Menu,                // the entry's menu
-	edit:             Edit,                      // the edit view
-	settings_open:    bool,                      // the settings in place of the history
-	about_open:       bool,                      // the shared About modal
-	settings_page:    prefs_page.Page,
-	sel_rect:         ui.Rect,                   // the selected row, as last built (where the Menu key opens the menu)
-	room:             f32,                       // the page's width at this build (the window's, but what views docked at a side take), logical pixels
-	install:          prefs_page.Install,        // the install: its offer, its dialog, the settings' page
-	changelog:        prefs_page.Changelog,      // What's new: CHANGELOG.md on a page of the settings, said once after an update
-	logo_made:        bool,                      // the install's logo and vendor mark are made (setup_logo; kept in `install`)
-	start:            ^host.Program_Start,       // its restart_after_exit starts this program again once it has ended
-	updates:          prefs_page.Updates,        // program updates handling
-	hotkey_held:      bool,                      // Windows: window.shortcut is registered
-	shortcut_problem: string,                    // why it is not (owned; "": it is)
-	status:           string,                    // a message for the status bar (owned), until status_until (ui clock, ms)
-	paste_due:        bool,                      // the paste keys wait for the focus to be back in another window (app_paste_follow)
-	paste_asked:      time.Monotonic_Instant,    // when they were asked
-	status_until:     f64,
+	search:     ui.Line_Edit,
+	search_key: ui.Key,
+	query:      string, // what `shown` was filtered with (owned)
+	query_seq:  u64, // the last query sent to the reader (a view of an older one is not applied)
+	filter:     Filter,
+	vl:         ui.Virtual_List,
+	shown:      collections.Array(int), // the entries the search and the filter keep: indices in list.entries
+	ids:        collections.Array(u64), // their ids (the list's row identities)
+	ids_version: u64, // moves each time `ids` changes (the list compares no ids then)
+	view:        View,
+	loaded:      Loaded_Entry, // the reader's last answer for the selected entry (the reader's heap)
+	diagrams:    markdown.Diagrams, // Mermaid diagrams in Markdown entries, laid out on chores
+	drag:        Drag_Out, // an entry dragged out of the list
+	thumbs:      Thumbs, // the list's thumbnails
+	views:       ui.Views, // the dialogs, wherever the user puts them, and how each was last shown (views.txt)
+	palette:     ui.Command_Palette, // Ctrl+K: the toolkit's, over the actions and the settings
+	palette_state: Palette_State, // what papier gives it
+	sheet:         ui.Shortcuts_Sheet, // F1: the sheet of the keys
+	keymap:        ui.Keymap, // the person's keys and aliases (keys.custom, keys.aliases), set from the palette
+	qr:   Qr_View, // an entry as a QR code
+	menu: Entry_Menu, // the entry's menu
+	edit: Edit, // the edit view
+	settings_open: bool, // the settings in place of the history
+	about_open:    bool, // the shared About modal
+	settings_page: prefs_page.Page,
+	sel_rect:      ui.Rect, // the selected row, as last built (where the Menu key opens the menu)
+	room:        f32, // the page's width at this build (the window's, but what views docked at a side take), logical pixels
+	install:     prefs_page.Install, // the install: its offer, its dialog, the settings' page
+	changelog:   prefs_page.Changelog, // What's new: CHANGELOG.md on a page of the settings, said once after an update
+	logo_made:   bool, // the install's logo and vendor mark are made (setup_logo; kept in `install`)
+	start:       ^host.Program_Start, // its restart_after_exit starts this program again once it has ended
+	updates:     prefs_page.Updates, // program updates handling
+	hotkey_held: bool, // Windows: window.shortcut is registered
+	shortcut_problem: string, // why it is not (owned; "": it is)
+	status:       string, // a message for the status bar (owned), until status_until (ui clock, ms)
+	paste_due:    bool, // the paste keys wait for the focus to be back in another window (app_paste_follow)
+	paste_asked:  time.Monotonic_Instant, // when they were asked
+	status_until: f64,
 }
 
 app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup_asked: bool = false) -> cli.Exit {
 	// (the running papier's errors go to its log, written by a thread of its own; echoed on the standard error for a
 	// terminal and the live tests; the log and the crash reports are read and written here, before the window exists)
-	p := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
-	ctx := context
+	p         := host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
+	ctx       := context
 	ctx.logger = p.logger
-	context = ctx
-	defer host.program_end(&p)   // (each return of this procedure is a clean end)
+	context    = ctx
+	defer host.program_end(&p) // (each return of this procedure is a clean end)
 	app, _ := memory.new(App, context.allocator)
 	defer memory.free(app, context.allocator)
-	app.start = &p
-	app.diagrams = markdown.Diagrams{layout = mermaid.layout}
+	app.start    = &p
+	app.diagrams = markdown.Diagrams {layout = mermaid.layout}
 	crash_bar.init(&app.crash_bar, p.last_crash)
-	app.prefs = prefs^
-	prefs^ = {}
+	app.prefs    = prefs^
+	prefs^       = {}
 	app.settings = prefs_read(&app.prefs)
 	// (the toolkit follows general.menu and general.autostart for the installed copy; the announcer is made with the
 	// window below, before the install's reading can end)
@@ -163,16 +163,16 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	// (no file read here: the user's themes come at the first builds, read by a task)
 	prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
 	// (read here, on this thread, before the window exists: they size it; from now on the reader does the files)
-	app.remembered = state_load()
-	app.ids_version = 1   // (0 would tell the list to compare the ids)
+	app.remembered  = state_load()
+	app.ids_version = 1 // (0 would tell the list to compare the ids)
 
 	platform.set_app_id(APP_NAME)
-	platform.dragdrop_thread_init()   // (Windows: OLE, for an entry dragged out: the drag module)
+	platform.dragdrop_thread_init() // (Windows: OLE, for an entry dragged out: the drag module)
 	if !app_open_window(app) {
 		log.error("papier: no window")
 		return .Failed
 	}
-	h := &app.main
+	h   := &app.main
 	win := h.win
 	// (the views' memory read here, before the loop, as the window's state is; written on its own thread from now on)
 	ui.views_init(&app.views, {path = views_path()})
@@ -186,19 +186,19 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	qr_register(app)
 	// (a message said between two builds, a task's result, shows in this window's state)
 	app.announcer = {mode = app.settings.messages, window = win, state = &h.state}
-	app.icons, _ = font.load_embedded(&app.shared.fonts, lucide.DATA)
+	app.icons, _  = font.load_embedded(&app.shared.fonts, lucide.DATA)
 	app_fonts(app)
 	// (the zoom, the density, the scrolling, the delays, the text's rendering...: applied now, then each as it changes)
 	prefs_page.standard_watch(&app.standard, &app.prefs, &h.state, app_standard_targets(app))
 	licence_init(app)
 	// (Lucide: the icons of the palette and of the menus; the widgets' own marks have the toolkit's font)
 	h.state.icon_font = app.icons
-	app.vl.multi = true   // (Ctrl and Shift clicks and keys select several entries: Copy, Pin and Remove act on them)
+	app.vl.multi      = true // (Ctrl and Shift clicks and keys select several entries: Copy, Pin and Remove act on them)
 	h.params = app_params
-	h.input = app_input
+	h.input  = app_input
 	// (a close, the compositor's or the title bar's, hides the window: papier lives in the tray)
-	h.close_asked = proc(h: ^host.Host) { app_hide((^App)(h.user)) }
-	app.devtools = devtools.start_from_env(win, "papier")
+	h.close_asked  = proc(h: ^host.Host) { app_hide((^App)(h.user)) }
+	app.devtools   = devtools.start_from_env(win, "papier")
 	h.before_input = proc(h: ^host.Host) { app := (^App)(h.user); devtools.service(app.devtools, &h.state, &app.shared.r) }
 	// (the window where it was, at its size: the toolkit's window.placement; Wayland places it itself. An overlay is
 	// the size of its output: it has no place of its own, and keeps the ordinary window's)
@@ -216,18 +216,18 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	app_shortcut(app)
 	// (which copy runs comes with the install's reading below: updates_follow applies update.auto once it is known)
 	prefs_page.updates_start(&app.updates, {
-		product = papier_update.PRODUCT, repository = "sachahjkl/papier", version = APP_VERSION,
-		prefs = &app.prefs, install = &app.install, state = &h.state, window = win,
-	})
+			product = papier_update.PRODUCT, repository = "sachahjkl/papier", version = APP_VERSION,
+			prefs = &app.prefs, install = &app.install, state = &h.state, window = win,
+		})
 	// (the install read on a task: it says which copy runs; offered on Windows, at a start that shows the window)
 	prefs_page.install_offer(&app.install, &h.state, offer = target.OS == .Windows && !hidden && !setup_asked)
 	// (after an update, once: a message that stays opens the settings at What's new)
 	app.changelog.english = CHANGELOG
 	prefs_page.changelog_after_update(&app.changelog, &app.prefs, APP_VERSION, &app.announcer, proc(user: rawptr) {
-		app := (^App)(user)
-		app.settings_open = true
-		prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
-	}, app)
+			app := (^App)(user)
+			app.settings_open = true
+			prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
+		}, app)
 	// (the settings source points at the page's options: the updater and the install are made now)
 	palette_init(app)
 	app.tray = platform.tray_create(win, LOGO_PNG, APP_TITLE)
@@ -236,12 +236,14 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	// (hidden at start: the window is made and never shown, it has had no frame: nothing to take off the screen)
 	if !hidden { app_show(app) }
 	if setup_asked { setup_open(app) }
+
 	for !app.quit {
 		if app.visible {
 			host.hosts_wait({h})
 		} else {
 			// (a paste waiting for the focus: woken to look again, at most PASTE_LOOK_MS later)
-			platform.wait_event(win, app.paste_due ? PASTE_LOOK_MS : 0)
+			platform.wait_event(win, app.paste_due ?PASTE_LOOK_MS: 0)
+
 			// (what came while hidden is nothing for the interface, but the shortcut)
 			for e in platform.poll_events(win, false) { if e.kind == .Hotkey { app_toggle(app) } }
 		}
@@ -269,19 +271,19 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 
 	app_remember(app)
 	prefs_page.updates_stop(&app.updates)
-	watcher_stop(&app.watcher)   // (the instance is let go: the installed copy, started below, is the running papier)
+	watcher_stop(&app.watcher) // (the instance is let go: the installed copy, started below, is the running papier)
 	decoder_stop(&app.decoder)
 	slow_stop(&app.slow)
-	reader_stop(&app.reader)     // (after app_remember: the state it asked to write is written first)
+	reader_stop(&app.reader) // (after app_remember: the state it asked to write is written first)
 	devtools.stop(app.devtools)
 	view_clear(app)
 	thumbs_destroy(app)
 	setup_logo_destroy(app)
-	entry_menu_free(&app.menu)   // (its applications' icons are this renderer's: before the window goes)
+	entry_menu_free(&app.menu) // (its applications' icons are this renderer's: before the window goes)
 	markdown.diagrams_destroy(&app.diagrams)
 	// (a Save as dialog's answer comes to the window's state: the chores end before it does)
 	ui.chores_stop()
-	prefs_page.install_end(&app.install)   // (its thread waited for, before the window's State goes)
+	prefs_page.install_end(&app.install) // (its thread waited for, before the window's State goes)
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
 	// (after the last build, while the window's State is there: which views were open is written, their windows close)
@@ -300,7 +302,7 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 @(private = "file")
 app_open_window :: proc(app: ^App) -> bool {
 	if app.settings.overlay {
-		o := host.Open_Options{title = APP_TITLE, overlay = true, overlay_keyboard = .Exclusive}
+		o := host.Open_Options {title = APP_TITLE, overlay = true, overlay_keyboard = .Exclusive}
 		if host.host_open(&app.main, &app.shared, o, view_build, app) {
 			app.overlay = true
 			host.host_hide(&app.main)
@@ -336,8 +338,8 @@ app_free :: proc(app: ^App) {
 	memory.free(app.shortcut_problem, context.allocator)
 	settings_free(&app.settings)
 	prefs_page.standard_unwatch(&app.standard)
-	ui.keymap_destroy(&app.keymap)   // (after standard_unwatch: its changes no longer reach the keymap)
-	config.user_writer_stop(&app.prefs_writer, &app.prefs)   // (the last change written)
+	ui.keymap_destroy(&app.keymap) // (after standard_unwatch: its changes no longer reach the keymap)
+	config.user_writer_stop(&app.prefs_writer, &app.prefs) // (the last change written)
 	prefs_page.placement_keeper_destroy(&app.placement)
 	config.prefs_destroy(&app.prefs)
 }
@@ -347,14 +349,14 @@ app_free :: proc(app: ^App) {
 // to load and apply, live).
 @(private = "file")
 app_standard_targets :: proc(app: ^App) -> prefs_page.Standard_Targets {
-	return {renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &app.main.partial_redraw, pacer = &app.main.pacer, faces = #partial [ui.Text_Face]font.Font_Id{.Mono = app.mono}, keymap = &app.keymap}
+	return { renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &app.main.partial_redraw, pacer = &app.main.pacer, faces = #partial[ui.Text_Face]font.Font_Id { .Mono = app.mono }, keymap = &app.keymap }
 }
 
 // papier's own faces, and the emoji file the user named (read at the start). Found before the window's loop: the
 // system's monospace and the emoji file are read here, the start-up's exception to "no file on this thread".
 @(private = "file")
 app_fonts :: proc(app: ^App) {
-	fonts := &app.shared.fonts
+	fonts   := &app.shared.fonts
 	app.mono = mono_font(fonts)
 	if path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF); path != "" { font.set_emoji_source(fonts, path) }
 }
@@ -364,9 +366,11 @@ app_fonts :: proc(app: ^App) {
 @(private = "file")
 mono_font :: proc(fonts: ^font.State) -> font.Font_Id {
 	families := MONO_FAMILIES
+
 	for family in families {
 		if id, ok := font.load_system(fonts, family); ok { return id }
 	}
+
 	id, _ := font.load_embedded(fonts, font.FALLBACK_MONO_DATA)
 	return id
 }
@@ -380,9 +384,9 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	choice := prefs_page.appearance_choice(app.settings.look)
 	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !app.theme_shown.light)
-		app.view.runs_for = {}   // (the code's colours are the theme's)
+		app.view.runs_for = {} // (the code's colours are the theme's)
 	}
-	bp.base = ui.Style{pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}
+	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}
 }
 
 // The window's input before the interface: the hotkey shows or hides the window.
@@ -390,10 +394,12 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 	app := (^App)(h.user)
 	out := collections.array_make(platform.Event, len(events), context.temp_allocator)
+
 	for e in events {
 		if e.kind == .Hotkey { app_toggle(app); continue }
 		collections.append(&out, e)
 	}
+
 	return collections.to_slice(&out)
 }
 
@@ -405,12 +411,12 @@ app_show :: proc(app: ^App) {
 	// a new look, unless the window is shown and stays so (a hide asked in this step, then a show: a new look, in place)
 	if !app.visible || app.hide_due {
 		edit_end(app)
-		app.settings_open = false   // (a new look is at the history, not at what was open when it hid)
-		app.about_open = false
-		app.menu.close_due = true   // (closed at the next build: the interface is only touched from inside one)
+		app.settings_open  = false // (a new look is at the history, not at what was open when it hid)
+		app.about_open     = false
+		app.menu.close_due = true // (closed at the next build: the interface is only touched from inside one)
 		ui.line_edit_clear(&app.search)
 		memory.free(app.query, context.allocator)
-		app.query = ""
+		app.query  = ""
 		app.filter = .All
 		// (the rows shown until the new view comes start at the top too)
 		select_row(app, 0)
@@ -433,7 +439,7 @@ app_show :: proc(app: ^App) {
 	token := watcher_take_token(&app.watcher)
 	defer memory.free(token, context.allocator)
 	platform.raise_window_token(app.main.win, token)
-	app.visible = true
+	app.visible     = true
 	app.main.settle = max(app.main.settle, FRAMES_AT_SHOW)
 }
 
@@ -450,7 +456,7 @@ app_paste :: proc(app: ^App) {
 // How long the paste keys wait for the compositor to give the focus back to another window, and how often the loop
 // looks while they wait.
 PASTE_FOCUS_WAIT_MS :: 500
-PASTE_LOOK_MS       :: 20
+PASTE_LOOK_MS :: 20
 
 // The paste keys, once the focus is in another window: keys sent at once, as the window goes, reached no program on a
 // compositor that gives the focus back a moment later (ShojiWM). Where the compositor lists the session's windows
@@ -459,13 +465,15 @@ PASTE_LOOK_MS       :: 20
 @(private = "file")
 app_paste_follow :: proc(app: ^App) {
 	if !app.paste_due { return }
-	waited := time.duration_milliseconds(time.monotonic_since(app.paste_asked))
+	waited  := time.duration_milliseconds(time.monotonic_since(app.paste_asked))
 	windows := platform.toplevels(app.main.win, context.temp_allocator)
-	back := len(windows) == 0   // (no list: nothing to wait for)
+	back    := len(windows) == 0 // (no list: nothing to wait for)
+
 	for t in windows { if t.active && t.app_id != APP_NAME { back = true; break } }
+
 	if !back && waited < PASTE_FOCUS_WAIT_MS { return }
 	app.paste_due = false
-	hk, ok := platform.hotkey_parse(app.settings.paste_keys)
+	hk, ok       := platform.hotkey_parse(app.settings.paste_keys)
 	if !ok { log.errorf("papier: paste.keys: {:q} is not a key combination (Ctrl+V, Ctrl+Shift+V, Shift+Insert...)", app.settings.paste_keys); return }
 	if !platform.send_hotkey(app.main.win, hk) {
 		log.error("papier: the entry is on the clipboard, but this desktop lets no program press keys for another (Wayland: zwp_virtual_keyboard_v1): paste it yourself")
@@ -479,7 +487,7 @@ Toggle_Act :: enum { Show, Raise, Hide }
 // comes to the front, as a hidden one is shown. Only the window they are in goes.
 toggle_act :: proc(shown, focused: bool) -> Toggle_Act {
 	if !shown { return .Show }
-	return focused ? .Hide : .Raise
+	return focused ? .Hide: .Raise
 }
 
 // The shortcut (Windows' hotkey, `papier toggle`). `by_visibility`: the tray's click, which takes the keyboard from the
@@ -489,8 +497,8 @@ app_toggle :: proc(app: ^App, by_visibility: bool = false) {
 	// (the platform's `active`: the window has the keyboard, set by its focus or activation events; false once hidden)
 	focused := by_visibility || (app.main.win != nil && app.main.win.active)
 	switch toggle_act(shown, focused) {
-	case .Hide:         app_hide(app)
-	case .Show, .Raise: app_show(app)   // (shown: raised with the second start's token, the search kept)
+	case .Hide: app_hide(app)
+	case .Show, .Raise: app_show(app) // (shown: raised with the second start's token, the search kept)
 	}
 }
 
@@ -552,7 +560,7 @@ app_hide_now :: proc(app: ^App) {
 	app_remember(app)
 	host.host_hide(&app.main)
 	app.visible = false
-	view_clear(app)   // (its texture is the GPU's memory, for an entry that may be gone at the next show)
+	view_clear(app) // (its texture is the GPU's memory, for an entry that may be gone at the next show)
 }
 
 // What the window remembers: its place and size (the toolkit's window.placement, written with the preferences), the
@@ -593,10 +601,12 @@ app_follow_reader :: proc(app: ^App) -> bool {
 	}
 	if res.has_view && view_arrived(app, &res.view) { changed = true }
 	if res.has_loaded && view_loaded(app, &res.loaded) { changed = true }
+
 	for &d in res.done {
 		app_job_done(app, &d)
 		changed = true
 	}
+
 	return changed
 }
 
@@ -609,7 +619,7 @@ app_ocr_follow :: proc(app: ^App) -> bool {
 	if !app.ocr_offered {
 		if known, available := slow_ocr_state(&app.slow); known && available {
 			app.ocr_offered = true
-			changed = true
+			changed         = true
 		}
 	}
 	d, ok := slow_take_ocr(&app.slow)
@@ -617,10 +627,10 @@ app_ocr_follow :: proc(app: ^App) -> bool {
 	defer ocr_done_free(&d)
 	app.ocr_reading = 0
 	switch {
-	case d.unreadable:   say(app, i18n.tr("The image cannot be read"))
+	case d.unreadable: say(app, i18n.tr("The image cannot be read"))
 	case d.err != .None: say(app, "{}", ocr.error_text(d.err))
-	case d.lines == 0:   say(app, i18n.tr("No text in the image"))
-	case:                copy_new_text(app, d.text, fmt.temp(i18n.tr(d.lines, "Copied the text of the image ({} line)", "Copied the text of the image ({} lines)"), d.lines), chosen = false)
+	case d.lines == 0: say(app, i18n.tr("No text in the image"))
+	case: copy_new_text(app, d.text, fmt.temp(i18n.tr(d.lines, "Copied the text of the image ({} line)", "Copied the text of the image ({} lines)"), d.lines), chosen = false)
 	}
 	return true
 }
@@ -632,7 +642,7 @@ ocr_offered :: proc(app: ^App) -> bool { return app.ocr_offered }
 @(private = "file")
 app_job_done :: proc(app: ^App, d: ^Job_Done) {
 	#partial switch d.kind {
-	case .Drag:     drag_arrived(app, d)
+	case .Drag: drag_arrived(app, d)
 	case .Read_Prefs:
 		if d.ok {
 			// (the watch is the old registry's: let go before it goes, then made on the new one, which applies its values)
@@ -653,7 +663,7 @@ app_job_done :: proc(app: ^App, d: ^Job_Done) {
 			// (the file holds what was just read: the writer has nothing to write until the next change)
 			app.prefs_writer.version = app.prefs.user_version
 			settings_free(&app.settings)
-			app.settings = prefs_read(&app.prefs)
+			app.settings       = prefs_read(&app.prefs)
 			app.announcer.mode = app.settings.messages
 			// (the palette's settings were read from the old registry: a policy may fix other ones in the new)
 			app.palette_state.settings.source.version += 1
@@ -680,12 +690,13 @@ app_requests :: proc(app: ^App) {
 			// (the file changed: the reader reads it, app_job_done applies it)
 			reader_job(&app.reader, {kind = .Read_Prefs})
 		case .Toggle: app_toggle(app)
-		case .Show:   app_show(app)
-		case .Hide:   app_hide(app)
-		case .Setup:  app_show(app); setup_open(app)
-		case .Paste:  app_paste(app)
+		case .Show: app_show(app)
+		case .Hide: app_hide(app)
+		case .Setup: app_show(app); setup_open(app)
+		case .Paste: app_paste(app)
 		}
 	}
+
 	app_reload(app)
 }
 
@@ -713,6 +724,7 @@ app_tray_menu :: proc(app: ^App) {
 app_tray :: proc(app: ^App) {
 	if app.tray == nil { return }
 	if app.tray_language != i18n.version() { app_tray_menu(app) }
+
 	for e in platform.tray_poll(app.tray) {
 		#partial switch e.kind {
 		case .Click: app_toggle(app, by_visibility = true)
@@ -729,7 +741,7 @@ app_tray :: proc(app: ^App) {
 // Shows a message in the status bar for a few seconds.
 say :: proc(app: ^App, format: string, args: ..any) {
 	memory.free(app.status, context.allocator)
-	app.status = fmt.to_string(format, ..args)
+	app.status       = fmt.to_string(format, ..args)
 	app.status_until = ui.now_ms() + STATUS_SHOWN_MS
 	ui.wake_within(&app.main.state, STATUS_SHOWN_MS + 1)
 }
@@ -743,7 +755,7 @@ announce :: proc(app: ^App, format: string, args: ..any) {
 }
 
 // papier's own theme, first of the list: ink and paper, a soft sand accent (the colours of the logo).
-THEME_PAPIER :: ui.Theme_Def{"Papier",
+THEME_PAPIER :: ui.Theme_Def {"Papier",
 	{{0x0e0e10ff, 0x131315ff, 0x1a1a1dff, 0x1a1a1dff, 0x232327ff, 0x2a2a30ff}, {0x5c5954ff, 0x8e8a84ff, 0xece8e1ff, 0xfffaf2ff},
 		{0xcbbca3ff, 0x8fa9c9ff, 0xa99bc4ff, 0x46a758ff, 0xf5a524ff, 0xe5484dff, 0x95c3c8ff, 0xc9a0b4ff}},
 	{{0xebe7dfff, 0xf6f3edff, 0xffffffff, 0xffffffff, 0xeeeae2ff, 0xe0dbd1ff}, {0xa39e95ff, 0x6f6a63ff, 0x1b1b1fff, 0x000000ff},

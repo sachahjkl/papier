@@ -22,10 +22,10 @@ lucide :: #import "trame:lucide"
 // entry's id), open (active). A wait ends open when the text comes, closed when the selection moves on (view_load).
 Edit :: struct {
 	active:  bool,
-	id:      u64,          // the entry edited
-	pending: u64,          // the entry whose edit waits for its text (0: none)
+	id:      u64, // the entry edited
+	pending: u64, // the entry whose edit waits for its text (0: none)
 	area:    ui.Text_Edit,
-	fresh:   bool,         // the editor takes the keyboard at the next build
+	fresh:   bool, // the editor takes the keyboard at the next build
 }
 
 // Opens the edit view on the text of `e` (text and rich text), the selected entry: at once when the reader has loaded
@@ -66,8 +66,8 @@ edit_save :: proc(app: ^App) {
 
 // The keys of the edit view, taken before the editor sees them.
 edit_keys :: proc(app: ^App) {
-	if ui.key_press(.Return, {.Ctrl}) { edit_copy(app); return }
-	if ui.key_press(.S, {.Ctrl}) { edit_save(app); return }
+	if ui.key_press(.Return, { .Ctrl }) { edit_copy(app); return }
+	if ui.key_press(.S, { .Ctrl }) { edit_save(app); return }
 }
 
 // The edit view, in the preview's place.
@@ -79,22 +79,22 @@ edit_build :: proc(app: ^App, e: ^history.Entry, em: f32) {
 		ui.next({width = ui.text_size(em * 0.3), height = ui.pct(1)})
 		ui.label(fmt.temp("{}###editing", i18n.tr("Editing")))
 		if ui.tags("weak") {
-			ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Selectable}})   // (content: its counts)
-			if ui.style({font_size = em * 0.88}) {
-				text := ui.text_edit_string(&app.edit.area)
+			ui.next({width = ui.fill(), height = ui.pct(1), flags = {.Selectable}}) // (content: its counts)
+			if ui.style({ font_size = em * 0.88 }) {
+				text         := ui.text_edit_string(&app.edit.area)
 				chars, lines := utf8.rune_count_in_string(text), ui.text_edit_line_count(&app.edit.area)
 				// (the English says "1 characters", "1 lines": its two forms are one; a language with its own forms has them)
 				c_str := fmt.temp(i18n.tr(chars, "{} characters", "{} characters"), chars)
 				l_str := fmt.temp(i18n.tr(lines, "{} lines", "{} lines"), lines)
 				ui.label(fmt.temp("{} · {}{}###editmeta",
-					c_str,
-					l_str,
-					e.kind == .Html ? i18n.tr(" · saved as text") : ""))
+						c_str,
+						l_str,
+						e.kind == .Html ?i18n.tr(" · saved as text"): ""))
 			}
 		}
-		if icon_action(app, "editcopy", lucide.COPY, ui.key_tip(i18n.tr("Copy"), {.Return, {.Ctrl}}), em) { edit_copy(app); return }
-		if icon_action(app, "editsave", lucide.SAVE, ui.key_tip(i18n.tr("Save in place"), {.S, {.Ctrl}}), em) { edit_save(app); return }
-		if icon_action(app, "editcancel", lucide.X, ui.key_tip(i18n.tr("Cancel"), {.Escape, {}}), em) { edit_end(app); return }
+		if icon_action(app, "editcopy", lucide.COPY, ui.key_tip(i18n.tr("Copy"), { .Return, { .Ctrl } }), em) { edit_copy(app); return }
+		if icon_action(app, "editsave", lucide.SAVE, ui.key_tip(i18n.tr("Save in place"), { .S, { .Ctrl } }), em) { edit_save(app); return }
+		if icon_action(app, "editcancel", lucide.X, ui.key_tip(i18n.tr("Cancel"), { .Escape, {} }), em) { edit_end(app); return }
 		ui.space(ui.SPACE_2)
 	}
 	ui.hline(ui.fill())

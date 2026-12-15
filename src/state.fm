@@ -13,13 +13,14 @@ fmt :: #import "std:format"
 #import "trame:ui"
 
 Window_State :: struct {
-	side: ui.Side_Panel,   // the list: its width open (logical pixels; 0: a share of the window) and its fold
+	side: ui.Side_Panel, // the list: its width open (logical pixels; 0: a share of the window) and its fold
 }
 
 // The state in `text` ("split w", "fold <words>"; unknown lines skipped: an older papier's "size" and "place" among
 // them).
 state_parse :: proc(text: string) -> (s: Window_State) {
 	rest := text
+
 	for line in strings.lines_iterator(&rest) {
 		f, _ := strings.fields(line, context.temp_allocator)
 		if len(f) == 0 { continue }
@@ -32,6 +33,7 @@ state_parse :: proc(text: string) -> (s: Window_State) {
 			if fold, ok := ui.side_fold_parse(strings.join(f[1:], " ", context.temp_allocator) or_else ""); ok { s.side.fold = fold }
 		}
 	}
+
 	return
 }
 
@@ -45,10 +47,10 @@ state_format :: proc(s: Window_State, allocator: Allocator = context.temp_alloca
 
 state_load :: proc() -> Window_State {
 	data, ok := fsx.read_all(state_path(), context.temp_allocator)
-	return ok ? state_parse(string(data)) : {}
+	return ok ?state_parse(string(data)): {}
 }
 
 // The state, written by the reader's thread (its folder made when it is not there).
 state_write :: proc(app: ^App) {
-	reader_job(&app.reader, {kind = .Write, path = state_path(), data = transmute([]u8)state_format(app.remembered)})
+	reader_job(&app.reader, {kind = .Write, path = state_path(), data = transmute([]u8) state_format(app.remembered)})
 }

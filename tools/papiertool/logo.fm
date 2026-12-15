@@ -10,27 +10,27 @@
 paint :: #import "trame:paint"
 toolbox :: #import "trame:toolbox"
 
-LOGO_DIR    :: "assets"
+LOGO_DIR :: "assets"
 LOGO_MASTER :: 1024
-LOGO_SIZES  := [5]int{16, 32, 64, 128, 256}
+LOGO_SIZES := [5]int {16, 32, 64, 128, 256}
 // The icon of papier.exe (resource 1, which the toolkit's build links): Explorer, the Start menu's shortcut, Settings > Apps, the window and the
 // taskbar (the sizes Windows asks for: toolbox.ICO_SIZES).
-LOGO_ICO    :: "assets/papier.ico"
+LOGO_ICO :: "assets/papier.ico"
 // The drawing's own units: a square of LOGO_UNITS, scaled to the canvas.
-LOGO_UNITS  :: 512.0
+LOGO_UNITS :: 512.0
 // The transparent space between the sheets, and the width of an edge, in units.
-LOGO_GAP    :: 22.0
-LOGO_EDGE   :: 12.0
+LOGO_GAP :: 22.0
+LOGO_EDGE :: 12.0
 
 // The colours: top and bottom of each gradient, and the edges.
-FRONT_TOP    :: 0xEFE9DF
+FRONT_TOP :: 0xEFE9DF
 FRONT_BOTTOM :: 0xD9CFBF
-FRONT_EDGE   :: 0x8F8472
-BACK_TOP     :: 0xBDB2A0
-BACK_BOTTOM  :: 0x9A8F7D
-BACK_EDGE    :: 0x6B6253
-FOLD_TOP     :: 0xFFFFFF
-FOLD_BOTTOM  :: 0xEEE8DD
+FRONT_EDGE :: 0x8F8472
+BACK_TOP :: 0xBDB2A0
+BACK_BOTTOM :: 0x9A8F7D
+BACK_EDGE :: 0x6B6253
+FOLD_TOP :: 0xFFFFFF
+FOLD_BOTTOM :: 0xEEE8DD
 
 // A sheet: a rectangle whose top right corner is cut by `fold` (0: none), its other corners rounded by `r`.
 @(private = "file")
@@ -70,19 +70,19 @@ cut :: proc(c: ^paint.Canvas, p: paint.Path, width: f32 = 0) {
 @(private = "file")
 shape :: proc(c: ^paint.Canvas, p: paint.Path, y0, y1: f32, top, bottom, edge: u32) {
 	paint.fill(c, p, paint.linear({0, y0}, {0, y1}, paint.hex(top), paint.hex(bottom)))
-	paint.set_clip(c, p)   // (the edge inside the outline only: the silhouette keeps its size)
+	paint.set_clip(c, p) // (the edge inside the outline only: the silhouette keeps its size)
 	paint.stroke(c, p, {width = LOGO_EDGE * 2, join = .Round}, paint.solid(paint.hex(edge, 200)))
 	paint.reset_clip(c)
 }
 
 // 2: everything (64 px and up); 1: two lines of text, wider (32 to 48); 0: no line (16 to 24).
-detail_for :: proc(size: int) -> int { return size <= 24 ? 0 : size <= 48 ? 1 : 2 }
+detail_for :: proc(size: int) -> int { return size <= 24 ?0: size <= 48 ?1: 2 }
 
 // The picture `pixels` wide, with the detail it keeps once shrunk to `size`.
 logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 	detail := detail_for(size)
-	c := paint.canvas_make(pixels, pixels)
-	k := f32(pixels) / LOGO_UNITS
+	c      := paint.canvas_make(pixels, pixels)
+	k      := f32(pixels) / LOGO_UNITS
 	c.transform = paint.scale(paint.IDENTITY, k, k)
 
 	// the sheet behind, turned a little
@@ -116,10 +116,12 @@ logo_draw :: proc(pixels, size: int, _: rawptr) -> paint.Canvas {
 		lines: paint.Path
 		defer paint.path_destroy(&lines)
 		if detail == 2 {
-			widths := [3]f32{184, 184, 116}
+			widths := [3]f32 {184, 184, 116}
+
 			for w, i in widths { paint.round_rect(&lines, 200, 256 + f32(i) * 58, w, 28, 14) }
 		} else {
-			widths := [2]f32{184, 120}
+			widths := [2]f32 {184, 120}
+
 			for w, i in widths { paint.round_rect(&lines, 196, 268 + f32(i) * 84, w, 44, 22) }
 		}
 		cut(&c, lines)

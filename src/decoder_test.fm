@@ -23,7 +23,7 @@ missing_blob_is_distinct_from_unsupported_format :: proc(t: ^testing.T) {
 	open_ok, _ := history.open(&store, dir)
 	testing.expect(t, open_ok)
 	defer history.close(&store)
-	bad := transmute([]u8)string("not a png")
+	bad      := transmute([]u8) string("not a png")
 	_, added := history.add(&store, {{"image/png", bad}}, 0, .Image, "", 1)
 	testing.expect(t, added)
 
@@ -60,20 +60,22 @@ a_qr_code_in_a_picture_is_read :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, qr.Error.None)
 	// (dark modules on white, 4 pixels each, the quiet zone around: as a screenshot of a code shows it)
 	SCALE :: 4
-	side := (code.size + 2 * qr.QUIET_ZONE) * SCALE
+	side    := (code.size + 2 * qr.QUIET_ZONE) * SCALE
 	rgba, _ := memory.make_slice(u8, side * side * 4, context.temp_allocator)
-	for y in 0 ..< side {
-		for x in 0 ..< side {
+
+	for y in 0..<side {
+		for x in 0..<side {
 			dark := qr.module(code, x / SCALE - qr.QUIET_ZONE, y / SCALE - qr.QUIET_ZONE)
-			v := u8(dark ? 0 : 255)
+			v    := u8(dark ?0: 255)
 			rgba[(y * side + x) * 4 + 0], rgba[(y * side + x) * 4 + 1], rgba[(y * side + x) * 4 + 2], rgba[(y * side + x) * 4 + 3] = v, v, v, 255
 		}
 	}
-	picture := png.encode(rgba, side, side, allocator = context.temp_allocator)
+
+	picture  := png.encode(rgba, side, side, allocator = context.temp_allocator)
 	_, added := history.add(&store, {{"image/png", picture}}, 0, .Image, "", 1)
 	testing.expect(t, added, "the picture is stored")
 	plain, _ := fsx.read_all("assets/logo_64.png", context.temp_allocator)
-	_, _ = history.add(&store, {{"image/png", plain}}, 0, .Image, "", 2)
+	_, _      = history.add(&store, {{"image/png", plain}}, 0, .Image, "", 2)
 
 	d: Decoder
 	decoder_start(&d, nil)
@@ -99,10 +101,11 @@ a_qr_code_in_a_picture_is_read :: proc(t: ^testing.T) {
 
 @(private = "file")
 decoder_wait_qr :: proc(d: ^Decoder) -> (q: Picture_Qr, ok: bool) {
-	for _ in 0 ..< 500 {
+	for _ in 0..<500 {
 		if q, ok = decoder_take_qr(d); ok { return }
 		threads.sleep(5 * time.Millisecond)
 	}
+
 	return
 }
 
@@ -118,7 +121,7 @@ a_picture_is_decoded_beside_the_window :: proc(t: ^testing.T) {
 	testing.expect(t, open_ok)
 	defer history.close(&store)
 	png_bytes, _ := fsx.read_all("assets/logo_64.png", context.temp_allocator)
-	_, added := history.add(&store, {{"image/png", png_bytes}}, 0, .Image, "", 1)
+	_, added     := history.add(&store, {{"image/png", png_bytes}}, 0, .Image, "", 1)
 	testing.expect(t, added, "the picture is stored")
 	testing.expect_value(t, len(history.blob_read_in(dir, history.hash_bytes(png_bytes), context.temp_allocator)), len(png_bytes))
 
@@ -131,7 +134,7 @@ a_picture_is_decoded_beside_the_window :: proc(t: ^testing.T) {
 	testing.expect(t, ok, "a picture comes")
 	testing.expect_value(t, p.id, u64(7))
 	testing.expect(t, p.ok)
-	testing.expect_value(t, p.size, [2]int{64, 64})
+	testing.expect_value(t, p.size, [2]int {64, 64})
 	testing.expect_value(t, len(p.rgba), 64 * 64 * 4)
 
 	decoder_ask(&d, 8, dir, 12345, "image/png")
@@ -142,10 +145,11 @@ a_picture_is_decoded_beside_the_window :: proc(t: ^testing.T) {
 
 @(private = "file")
 decoder_wait :: proc(d: ^Decoder) -> (p: Decoded, ok: bool) {
-	for _ in 0 ..< 500 {
+	for _ in 0..<500 {
 		if p, ok = decoder_take(d); ok { return }
 		threads.sleep(5 * time.Millisecond)
 	}
+
 	return
 }
 
@@ -160,10 +164,10 @@ thumbnails_are_made_for_the_rows_in_view :: proc(t: ^testing.T) {
 	open_ok, _ := history.open(&store, dir)
 	testing.expect(t, open_ok)
 	defer history.close(&store)
-	big, _ := fsx.read_all("assets/logo_256.png", context.temp_allocator)
+	big, _   := fsx.read_all("assets/logo_256.png", context.temp_allocator)
 	small, _ := fsx.read_all("assets/logo_32.png", context.temp_allocator)
-	_, _ = history.add(&store, {{"image/png", big}}, 0, .Image, "", 1)
-	_, _ = history.add(&store, {{"image/png", small}}, 0, .Image, "", 2)
+	_, _      = history.add(&store, {{"image/png", big}}, 0, .Image, "", 1)
+	_, _      = history.add(&store, {{"image/png", small}}, 0, .Image, "", 2)
 
 	d: Decoder
 	decoder_start(&d, nil)
@@ -171,11 +175,13 @@ thumbnails_are_made_for_the_rows_in_view :: proc(t: ^testing.T) {
 	decoder_want_thumbs(&d, {{history.hash_bytes(big), dir, "image/png"}, {history.hash_bytes(small), dir, "image/png"}, {999, dir, "image/png"}})
 	got := collections.array_make(Thumb, 0, context.allocator)
 	defer { for &m in collections.to_slice(&got) { thumb_free(&m) }; collections.destroy(&got) }
-	for _ in 0 ..< 500 {
+
+	for _ in 0..<500 {
 		collections.append_slice(&got, decoder_take_thumbs(&d))
 		if got.count == 3 { break }
 		threads.sleep(5 * time.Millisecond)
 	}
+
 	testing.expect_value(t, got.count, 3)
 	if got.count != 3 { return }
 	testing.expect(t, got.data[0].ok && got.data[0].size == {THUMB_PX, THUMB_PX}, "shrunk to THUMB_PX, in the rows' order")

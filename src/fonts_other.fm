@@ -3,4 +3,4 @@
 #module papier
 
 // The monospace face of macOS (the application's mono_font): Menlo, in every macOS since 10.6.
-MONO_FAMILIES :: [1]string{"Menlo"}
+MONO_FAMILIES :: [1]string {"Menlo"}

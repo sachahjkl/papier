@@ -14,6 +14,7 @@ time :: #import "std:temporal"
 @(private = "file")
 classify_text :: proc(reps: []Rep_Data, allocator: Allocator = context.temp_allocator) -> (kind: Kind, main: int, preview: string, ok: bool) {
 	for r, i in reps { if strings.has_prefix(r.mime, "text/plain") { return .Text, i, string(r.data), true } }
+
 	return .Other, -1, "", false
 }
 
@@ -22,7 +23,9 @@ find_text :: proc(text: string) -> (id: u64, found: bool) {
 	s: Store
 	_, _ = open(&s, "")
 	defer close(&s)
+
 	for e in entries_slice(&s) { if e.preview == text { return e.id, true } }
+
 	return
 }
 
@@ -43,14 +46,15 @@ the_system_history_is_read_and_changed :: proc(t: ^testing.T) {
 		return
 	}
 
-	w := platform.open_window("papier history test", {200, 120})   // (never shown: it owns the clipboard's text)
+	w := platform.open_window("papier history test", {200, 120}) // (never shown: it owns the clipboard's text)
 	defer platform.destroy_window(w)
 	text := fmt.temp("papier test {} {}", os.pid(), time.instant_to_unix_nanoseconds(time.instant_now()))
 	testing.expect(t, platform.clipboard_set(w, {text = text}))
 
 	id: u64
 	found := false
-	for _ in 0 ..< 40 {   // (the system records the copy a moment later)
+
+	for _ in 0..<40 { // (the system records the copy a moment later)
 		_, rerr := system_refresh()
 		if rerr == .Access_Denied {
 			log.warnf("the system refused the read: {}", SYSTEM_ERROR_TEXT[rerr])
@@ -60,12 +64,13 @@ the_system_history_is_read_and_changed :: proc(t: ^testing.T) {
 		if id, found = find_text(text); found { break }
 		threads.sleep(100 * time.Millisecond)
 	}
+
 	testing.expect(t, found, "the copy is in the history")
 	if !found { return }
 
 	s: Store
 	_, _ = open(&s, "")
-	at := find(&s, id)
+	at  := find(&s, id)
 	testing.expect_value(t, s.entries.data[at].kind, Kind.Text)
 	testing.expect_value(t, string(blob_read(&s, s.entries.data[at].reps[0].hash, context.temp_allocator)), text)
 	close(&s)
@@ -73,10 +78,12 @@ the_system_history_is_read_and_changed :: proc(t: ^testing.T) {
 	testing.expect(t, system_copy(id), "it goes back on the clipboard")
 	testing.expect(t, system_delete(id), "it is removed")
 	gone := false
-	for _ in 0 ..< 40 {
+
+	for _ in 0..<40 {
 		_, _ = system_refresh()
 		if _, still := find_text(text); !still { gone = true; break }
 		threads.sleep(100 * time.Millisecond)
 	}
+
 	testing.expect(t, gone, "it went from the history")
 }

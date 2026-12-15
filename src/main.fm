@@ -58,15 +58,17 @@ run :: proc(all_args: []string) -> cli.Exit {
 	prefs: config.Prefs
 	args_arr, problems := prefs_open(&prefs, all_args)
 	defer config.prefs_destroy(&prefs)
+
 	for p in collections.to_slice(&problems) { errf("papier: {}", p) }
+
 	args := collections.to_slice(&args_arr)
 	// (--install, --uninstall and --status: no window, whether papier runs or not; --setup is a verb below: the running
 	// papier shows it)
 	if cmd, _ := setup.command_of(args); setup.command_alone(cmd) {
 		return setup.command_run(cmd, setup_options(), process.console_write)
 	}
-	verb := len(args) > 0 ? args[0] : ""
-	rest := len(args) > 1 ? args[1:] : nil
+	verb := len(args) > 0 ?args[0]: ""
+	rest := len(args) > 1 ?args[1:]: nil
 	switch verb {
 	case "", "--hidden", "toggle", "--setup":
 		return start(&prefs, verb)
@@ -75,10 +77,10 @@ run :: proc(all_args: []string) -> cli.Exit {
 		if !ok { errs(USAGE); return .Usage }
 		if !command_send(c) { errln("papier: papier does not run (start it with: papier --hidden)"); return .Failed }
 		return .Done
-	case "list":    return cmd_list(&prefs, rest)
-	case "get":     return cmd_get(&prefs, rest)
-	case "prefs":   return cmd_prefs(&prefs)
-	case "set":     return cmd_set(&prefs, rest)
+	case "list": return cmd_list(&prefs, rest)
+	case "get": return cmd_get(&prefs, rest)
+	case "prefs": return cmd_prefs(&prefs)
+	case "set": return cmd_set(&prefs, rest)
 	case "version", "--version":
 		outf("papier {}", APP_VERSION)
 		return .Done
@@ -93,16 +95,16 @@ run :: proc(all_args: []string) -> cli.Exit {
 // The running papier is asked to show (or toggle) its window; when none runs, this process becomes it.
 @(private = "file")
 start :: proc(prefs: ^config.Prefs, verb: string) -> cli.Exit {
-	hidden := verb == "--hidden"
-	message := hidden ? instance.MESSAGE_PING : verb == "toggle" ? "toggle" : verb == "--setup" ? "setup" : "show"
+	hidden  := verb == "--hidden"
+	message := hidden ?instance.MESSAGE_PING: verb == "toggle" ?"toggle": verb == "--setup" ?"setup": "show"
 	// (Wayland: the launcher's token goes with it, so the running papier's window gets the keyboard)
 	if token := platform.activation_token_from_env(context.temp_allocator); token != "" && !hidden && !strings.contains_any(token, " \n") {
 		message = fmt.temp("{} {}", message, token)
 	}
-	outcome, owner := instance.acquire({name = DAEMON_NAME}, transmute([]u8)message)
+	outcome, owner := instance.acquire({name = DAEMON_NAME}, transmute([]u8) message)
 	switch outcome {
-	case .First:          return app_run(prefs, hidden, owner, setup_asked = verb == "--setup")
-	case .Forwarded:      return .Done
+	case .First: return app_run(prefs, hidden, owner, setup_asked = verb == "--setup")
+	case .Forwarded: return .Done
 	case .Other_Instance: return .Done
 	case .Unresponsive:
 		errln("papier: a papier runs and does not answer")
@@ -121,7 +123,7 @@ open_store :: proc(prefs: ^config.Prefs, s: ^history.Store) -> bool {
 		}
 	}
 	settings := prefs_read(prefs, context.temp_allocator)
-	ok, why := history.open(s, history_dir(settings.persist))
+	ok, why  := history.open(s, history_dir(settings.persist))
 	if !ok { errf("papier: the history cannot be opened: {}", why) }
 	return ok
 }
@@ -133,11 +135,13 @@ cmd_list :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	s: history.Store
 	if !open_store(prefs, &s) { return .Failed }
 	defer history.close(&s)
-	now := now_ms()
+	now     := now_ms()
 	entries := history.entries_slice(&s)
+
 	for e in entries[:min(count, len(entries))] {
-		outf("{}\t{}{}\t{}\t{}", e.id, history.KIND_NAMES[e.kind], e.pinned ? "*" : "", timefmt.age(f64(now - e.time_ms)), one_line(e.preview, 100))
+		outf("{}\t{}{}\t{}\t{}", e.id, history.KIND_NAMES[e.kind], e.pinned ?"*": "", timefmt.age(f64(now - e.time_ms)), one_line(e.preview, 100))
 	}
+
 	return .Done
 }
 
@@ -151,7 +155,7 @@ cmd_get :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	defer history.close(&s)
 	at := history.find(&s, id)
 	if at < 0 { errf("papier: no entry {}", id); return .Failed }
-	e := s.entries.data[at]
+	e   := s.entries.data[at]
 	rep := -1
 	if len(args) > 1 {
 		rep = history.rep_find(e, args[1])
@@ -170,8 +174,9 @@ cmd_prefs :: proc(prefs: ^config.Prefs) -> cli.Exit {
 	for name in config.sorted_names(prefs) {
 		r := config.ref_of(prefs, name)
 		e := config.entry(prefs, r)
-		outf("{} = {}{}\n    {}", name, config.value_string(prefs, r), config.is_default(prefs, r) ? "" : "   (changed)", e.def.description)
+		outf("{} = {}{}\n    {}", name, config.value_string(prefs, r), config.is_default(prefs, r) ?"": "   (changed)", e.def.description)
 	}
+
 	return .Done
 }
 
@@ -190,9 +195,10 @@ cmd_set :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 
 // The text on one line: blanks run together, cut after `max_runes` characters with an ellipsis.
 one_line :: proc(text: string, max_runes: int, allocator: Allocator = context.temp_allocator) -> string {
-	b := strings.builder_make(0, allocator)
-	n := 0
+	b     := strings.builder_make(0, allocator)
+	n     := 0
 	blank := false
+
 	for c in text {
 		if c == '\n' || c == '\r' || c == '\t' || c == ' ' { blank = true; continue }
 		if blank && strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ' '); n += 1 }
@@ -201,5 +207,6 @@ one_line :: proc(text: string, max_runes: int, allocator: Allocator = context.te
 		strings.builder_write_rune(&b, c)
 		n += 1
 	}
+
 	return strings.to_string(&b)
 }

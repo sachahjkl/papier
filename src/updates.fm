@@ -15,7 +15,7 @@ update :: #import "trame:update"
 app_updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
 	if changed {
-		host.host_settle(&app.main)   // (the badge and the settings show the state)
+		host.host_settle(&app.main) // (the badge and the settings show the state)
 		// (the status bar's badge shows the phase: the status line says only what it cannot, once)
 		if words, _ := update.notice(st); words != "" && app.visible { say(app, "{}", words) }
 	}
@@ -26,7 +26,7 @@ app_updates_follow :: proc(app: ^App) {
 // or Restart asked. `hidden`: in the notification area (an update, while the window was hidden).
 app_restart :: proc(app: ^App, hidden: bool = true) {
 	if app.start != nil {
-		host.restart_after_exit(app.start, hidden ? []string{"--hidden"} : nil)
+		host.restart_after_exit(app.start, hidden ? []string {"--hidden"}: nil)
 	}
 	app.quit = true
 }

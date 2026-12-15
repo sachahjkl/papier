@@ -20,22 +20,22 @@ tasks :: #import "trame:tasks"
 #import "history"
 
 Slow :: struct {
-	pool:          tasks.Pool,                        // one thread: a thumbnailer that hangs holds nothing else
-	job:           tasks.Job,                         // slow_work: asked at each ask, merged while it runs
-	up:            bool,
-	started:       bool,                              // the job asked the system whether it reads text
-	window:        ^platform.Window,                  // woken when a result is ready (nil: a test reads it itself)
-	mutex:         sync.Mutex,
-	stop:          bool,
-	ocr_known:     Atomic(bool),                      // the worker asked the system whether it can read text
-	ocr_available: Atomic(bool),                      // and it can
-	ocr_ask:       Ocr_Ask,                           // the newest OCR ask, while ocr_asked (heap)
+	pool:      tasks.Pool, // one thread: a thumbnailer that hangs holds nothing else
+	job:       tasks.Job, // slow_work: asked at each ask, merged while it runs
+	up:        bool,
+	started:   bool, // the job asked the system whether it reads text
+	window:    ^platform.Window, // woken when a result is ready (nil: a test reads it itself)
+	mutex:     sync.Mutex,
+	stop:      bool,
+	ocr_known: Atomic(bool), // the worker asked the system whether it can read text
+	ocr_available: Atomic(bool), // and it can
+	ocr_ask:       Ocr_Ask, // the newest OCR ask, while ocr_asked (heap)
 	ocr_asked:     bool,
-	ocr_done:      Ocr_Done,                          // the last text read, while ocr_ready (heap)
+	ocr_done:      Ocr_Done, // the last text read, while ocr_ready (heap)
 	ocr_ready:     bool,
 	files_wanted:  collections.Array(File_Thumb_Ask), // the rows in view without a thumbnail, first first (heap)
-	files_done:    collections.Array(Thumb),          // thumbnails made, not yet taken (heap)
-	file_making:   u64,                               // the key of the one being made (0: none)
+	files_done:    collections.Array(Thumb), // thumbnails made, not yet taken (heap)
+	file_making:   u64, // the key of the one being made (0: none)
 }
 
 // A copied file's thumbnail to make: its key (history.hash_bytes of the path: the thumbnails' map holds images too) and
@@ -45,10 +45,10 @@ File_Thumb_Ask :: struct { key: u64, path: string }
 // What OCR read in the picture of entry `id` (heap; ocr_done_free).
 Ocr_Done :: struct {
 	id:         u64,
-	text:       string,      // its lines in reading order
-	lines:      int,         // how many (0: no text)
+	text:       string, // its lines in reading order
+	lines:      int, // how many (0: no text)
 	err:        ocr.Error,
-	unreadable: bool,        // the picture's bytes are gone, or not a picture papier decodes (err is then None)
+	unreadable: bool, // the picture's bytes are gone, or not a picture papier decodes (err is then None)
 }
 
 @(private = "file")
@@ -60,17 +60,17 @@ ocr_done_free :: proc(d: ^Ocr_Done) {
 }
 
 // The key of a copied file's thumbnail.
-file_thumb_key :: proc(path: string) -> u64 { return history.hash_bytes(transmute([]u8)path) }
+file_thumb_key :: proc(path: string) -> u64 { return history.hash_bytes(transmute([]u8) path) }
 
 slow_start :: proc(s: ^Slow, window: ^platform.Window) {
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	s.window = window
 	s.files_wanted = collections.array_make(File_Thumb_Ask, 0, heap)
-	s.files_done = collections.array_make(Thumb, 0, heap)
+	s.files_done   = collections.array_make(Thumb, 0, heap)
 	s.job = {work = slow_work, data = s}
 	tasks.start(&s.pool, {threads = 1})
 	s.up = true
-	slow_poke(s)   // (the first run asks whether the system reads text)
+	slow_poke(s) // (the first run asks whether the system reads text)
 }
 
 // What was asked is done, and what is asked meanwhile in one more run.
@@ -91,7 +91,9 @@ slow_stop :: proc(s: ^Slow) {
 	s.ocr_asked, s.ocr_ready = false, false
 	file_asks_clear(s)
 	collections.destroy(&s.files_wanted)
+
 	for &t in collections.to_slice(&s.files_done) { thumb_free(&t) }
+
 	collections.destroy(&s.files_done)
 }
 
@@ -107,7 +109,7 @@ slow_ocr :: proc(s: ^Slow, id: u64, dir: string, hash: u64, mime: string) {
 	sync.lock(&s.mutex)
 	defer sync.unlock(&s.mutex)
 	if s.ocr_asked { ocr_ask_free(&s.ocr_ask) }
-	s.ocr_ask = {id, strings.clone(dir, heap) or_else "", hash, strings.clone(mime, heap) or_else ""}
+	s.ocr_ask   = {id, strings.clone(dir, heap) or_else "", hash, strings.clone(mime, heap) or_else ""}
 	s.ocr_asked = true
 	slow_poke(s)
 }
@@ -129,11 +131,15 @@ slow_want_file_thumbs :: proc(s: ^Slow, asks: []File_Thumb_Ask) {
 	sync.lock(&s.mutex)
 	defer sync.unlock(&s.mutex)
 	file_asks_clear(s)
+
 	next: for a in asks {
 		if a.key == s.file_making { continue }
+
 		for t in collections.to_slice(&s.files_done) { if t.hash == a.key { continue next } }
-		collections.append(&s.files_wanted, File_Thumb_Ask{a.key, strings.clone(a.path, heap) or_else ""})
+
+		collections.append(&s.files_wanted, File_Thumb_Ask {a.key, strings.clone(a.path, heap) or_else ""})
 	}
+
 	if s.files_wanted.count > 0 { slow_poke(s) }
 }
 
@@ -159,6 +165,7 @@ ocr_ask_free :: proc(a: ^Ocr_Ask) {
 @(private = "file")
 file_asks_clear :: proc(s: ^Slow) {
 	for a in collections.to_slice(&s.files_wanted) { memory.free(a.path, os.heap_allocator()) }
+
 	collections.clear(&s.files_wanted)
 }
 
@@ -166,10 +173,10 @@ file_asks_clear :: proc(s: ^Slow) {
 // none waits.
 @(private = "file")
 slow_work :: proc(data: rawptr) {
-	s := (^Slow)(data)
+	s   := (^Slow)(data)
 	ctx := context
 	ctx.allocator = os.heap_allocator()
-	context = ctx
+	context       = ctx
 	if !s.started {
 		s.started = true
 		// (it may load libtesseract: never on the window's thread)
@@ -198,7 +205,7 @@ slow_work :: proc(data: rawptr) {
 			collections.ordered_remove(&s.files_wanted, 0)
 			s.file_making = ask.key
 			sync.unlock(&s.mutex)
-			t := Thumb{hash = ask.key}
+			t := Thumb {hash = ask.key}
 			if th, ok := desktop.thumbnail(ask.path, 2 * THUMB_PX); ok { t = thumb_of(ask.key, th.rgba, th.size) }
 			memory.free(ask.path, context.allocator)
 			sync.lock(&s.mutex)
@@ -224,7 +231,7 @@ ocr_read :: proc(ask: Ocr_Ask) -> (out: Ocr_Done) {
 	r, err := ocr.recognize(img.rgba, img.size.x, img.size.y, img.size.x * 4, .RGBA)
 	out.err = err
 	if err != .None { return }
-	out.lines = len(r.lines)
+	out.lines        = len(r.lines)
 	out.text, r.text = r.text, ""
 	ocr.result_destroy(&r)
 	return

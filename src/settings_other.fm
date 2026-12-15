@@ -9,7 +9,7 @@
 config :: #import "trame:config"
 #import "trame:platform"
 
-PREF_DEFS_SYSTEM := [0]config.Def{}
+PREF_DEFS_SYSTEM := [0]config.Def {}
 
 prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator = context.allocator) {}
 

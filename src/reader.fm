@@ -40,52 +40,52 @@ tasks :: #import "trame:tasks"
 // The history as the window shows it: a copy of the reader's list (heap; history_list_free).
 History_List :: struct {
 	entries: collections.Array(history.Entry), // newest first
-	at:      collections.Map(u64, int),        // an entry's index in `entries`, by its id
-	pinned:  int,                              // how many entries are pinned
-	dir:     string,                           // the store's directory (the decoder reads the pictures there)
-	version: u64,                              // the watcher's version it was read at
-	serial:  u64,                              // the reader's list it copies: moves at each reload and each forget
+	at:      collections.Map(u64, int), // an entry's index in `entries`, by its id
+	pinned:  int, // how many entries are pinned
+	dir:     string, // the store's directory (the decoder reads the pictures there)
+	version: u64, // the watcher's version it was read at
+	serial:  u64, // the reader's list it copies: moves at each reload and each forget
 }
 
 // The entries a query keeps, in the list's order (heap; history_view_free).
 History_View :: struct {
-	seq:      u64,                   // the query's (the window applies the newest only)
-	serial:   u64,                   // the list it was computed on
-	reset:    bool,                  // a new look: the first row selected, the list at its top
+	seq:      u64, // the query's (the window applies the newest only)
+	serial:   u64, // the list it was computed on
+	reset:    bool, // a new look: the first row selected, the list at its top
 	shown:    collections.Array(int), // indices in the list's entries
 	ids:      collections.Array(u64), // their ids
-	keep_id:  u64,                   // the entry selected when it was computed
-	keep_row: int,                   // its row in `ids` (-1: not shown)
+	keep_id:  u64, // the entry selected when it was computed
+	keep_row: int, // its row in `ids` (-1: not shown)
 }
 
 // The selected entry, read in full (heap; loaded_free).
 Loaded_Entry :: struct {
 	id, key:   u64,
-	view_text: string,            // what the preview shows as plain text (VIEW_TEXT_MAX_BYTES at most, "##" escaped)
-	form:      Preview_Form,      // how the preview shows it, decided once with the content
-	code:      syntax.Language,   // Code: its language; Diff: its files' (has_code: one is known)
+	view_text: string, // what the preview shows as plain text (VIEW_TEXT_MAX_BYTES at most, "##" escaped)
+	form:      Preview_Form, // how the preview shows it, decided once with the content
+	code:      syntax.Language, // Code: its language; Diff: its files' (has_code: one is known)
 	has_code:  bool,
-	source:    string,            // Markdown: the text as it is (the doc reads it in place: it must not move)
-	markdown:  ^markdown.Doc,     // Markdown: `source` read into its blocks (heap)
-	diff:      ^diff.Doc,         // Diff: the patch read into its lines (heap)
-	text:      string,            // the whole text (what the edit view and the drag take)
-	qr:        string,            // what its QR code holds ("" none: no text, or too long)
-	ok:        bool,              // the entry was there, with this key
+	source:    string, // Markdown: the text as it is (the doc reads it in place: it must not move)
+	markdown:  ^markdown.Doc, // Markdown: `source` read into its blocks (heap)
+	diff:      ^diff.Doc, // Diff: the patch read into its lines (heap)
+	text:      string, // the whole text (what the edit view and the drag take)
+	qr:        string, // what its QR code holds ("" none: no text, or too long)
+	ok:        bool, // the entry was there, with this key
 }
 
 // How the preview shows a text: plain, as code in its language's colours, Markdown rendered, a diff's lines.
 Preview_Form :: enum u8 { Plain, Code, Markdown, Diff }
 
 Job_Kind :: enum u8 {
-	Open_Url,      // text: an address (a Markdown link) in the browser
-	Save_As,       // id, path: the entry's bytes into the file the user chose
-	Open,          // id: an address in the browser, else the entry as a file, with its program
-	Open_With,     // id, handler: the entry as a file, with that program
-	Reveal,        // path: a copied file in the file manager
-	Drag,          // id: what a drag of the entry carries
-	Join,          // ids: the texts of several entries as one
-	Write,         // path, data: a file of the window (its state)
-	Read_Prefs,    // the preferences file, read again
+	Open_Url, // text: an address (a Markdown link) in the browser
+	Save_As, // id, path: the entry's bytes into the file the user chose
+	Open, // id: an address in the browser, else the entry as a file, with its program
+	Open_With, // id, handler: the entry as a file, with that program
+	Reveal, // path: a copied file in the file manager
+	Drag, // id: what a drag of the entry carries
+	Join, // ids: the texts of several entries as one
+	Write, // path, data: a file of the window (its state)
+	Read_Prefs, // the preferences file, read again
 }
 
 // A job for the reader (heap; the reader frees it).
@@ -101,18 +101,18 @@ Job :: struct {
 
 // A job done (heap; job_done_free).
 Job_Done :: struct {
-	kind:     Job_Kind,
-	id:       u64,
-	ok:       bool,
-	message:  string,               // for the status bar ("" none)
-	text:     string,               // Join
-	drag:     platform.Drag_Data,   // Drag
-	prefs:    config.Prefs,         // Read_Prefs (ok: read)
+	kind:    Job_Kind,
+	id:      u64,
+	ok:      bool,
+	message: string, // for the status bar ("" none)
+	text:    string, // Join
+	drag:    platform.Drag_Data, // Drag
+	prefs:   config.Prefs, // Read_Prefs (ok: read)
 }
 
 // What the window takes from the mailbox at a turn of its loop. The caller owns each part (reader_results_free).
 Reader_Results :: struct {
-	failure:    string,   // the history cannot be opened: why ("" it can)
+	failure:    string, // the history cannot be opened: why ("" it can)
 	failed:     bool,
 	list:       History_List,
 	has_list:   bool,
@@ -120,29 +120,29 @@ Reader_Results :: struct {
 	has_view:   bool,
 	loaded:     Loaded_Entry,
 	has_loaded: bool,
-	done:       []Job_Done,   // in the order they were asked (temp slice)
+	done:       []Job_Done, // in the order they were asked (temp slice)
 }
 
 Reader :: struct {
-	pool:   tasks.Pool,         // one thread
-	job:    tasks.Job,          // reader_work: every ask runs it, the asks made during a run run it once more
-	up:     bool,               // the pool runs (reader_stop stops it)
-	window: ^platform.Window,   // woken when the mailbox has something (nil: a test reads it itself)
+	pool:   tasks.Pool, // one thread
+	job:    tasks.Job, // reader_work: every ask runs it, the asks made during a run run it once more
+	up:     bool, // the pool runs (reader_stop stops it)
+	window: ^platform.Window, // woken when the mailbox has something (nil: a test reads it itself)
 	mutex:  sync.Mutex,
 	stop:   bool,
-	dir:    string,             // the store's directory (heap)
+	dir:    string, // the store's directory (heap)
 
 	// asked (guarded by `mutex`)
 	reload_asked:   bool,
 	reload_version: u64,
 	query_asked:    bool,
-	query:          Reader_Query,
-	forgets:        collections.Array(Reader_Forget),
-	pins:           collections.Array(Reader_Pin),
-	load_asked:     bool,
-	load:           [2]u64,          // id, key
-	selected:       u64,             // the entry the window shows (the last load asked)
-	jobs:           collections.Array(Job),
+	query:      Reader_Query,
+	forgets:    collections.Array(Reader_Forget),
+	pins:       collections.Array(Reader_Pin),
+	load_asked: bool,
+	load:       [2]u64, // id, key
+	selected:   u64, // the entry the window shows (the last load asked)
+	jobs:       collections.Array(Job),
 
 	// the mailbox (guarded by `mutex`)
 	failure:    string,
@@ -157,10 +157,10 @@ Reader :: struct {
 
 	// the job's own
 	store:   history.Store,
-	started: bool,                      // the store was opened (or failed to)
+	started: bool, // the store was opened (or failed to)
 	opened:  bool,
 	lowered: collections.Array(string), // each entry's preview in lower case (the search's short words)
-	current: Reader_Query,              // the last query given (its text owned)
+	current: Reader_Query, // the last query given (its text owned)
 	serial:  u64,
 	version: u64,
 }
@@ -180,18 +180,18 @@ Reader_Pin :: struct { id: u64, pinned: bool }
 // Starts the reader on the store of `dir`: it opens it on its thread and puts the first list in the mailbox (or why
 // it cannot be opened).
 reader_start :: proc(r: ^Reader, window: ^platform.Window, dir: string) {
-	heap := os.heap_allocator()
-	r.window = window
-	r.dir = strings.clone(dir, heap) or_else ""
+	heap     := os.heap_allocator()
+	r.window  = window
+	r.dir     = strings.clone(dir, heap) or_else ""
 	r.forgets = collections.array_make(Reader_Forget, 0, heap)
-	r.pins = collections.array_make(Reader_Pin, 0, heap)
-	r.jobs = collections.array_make(Job, 0, heap)
-	r.done = collections.array_make(Job_Done, 0, heap)
+	r.pins    = collections.array_make(Reader_Pin, 0, heap)
+	r.jobs    = collections.array_make(Job, 0, heap)
+	r.done    = collections.array_make(Job_Done, 0, heap)
 	r.lowered = collections.array_make(string, 0, heap)
-	r.job = {work = reader_work, data = r}
+	r.job     = {work = reader_work, data = r}
 	tasks.start(&r.pool, {threads = 1})
 	r.up = true
-	reader_poke(r)   // (the first run opens the store)
+	reader_poke(r) // (the first run opens the store)
 }
 
 // A run of the job: what was asked is done, and what is asked meanwhile in one more run.
@@ -208,19 +208,23 @@ reader_stop :: proc(r: ^Reader) {
 	// pool's thread; a run of the job asked during a stop would not run)
 	tasks.add(&r.pool, reader_last, r)
 	tasks.stop(&r.pool)
-	r.up = false
+	r.up  = false
 	heap := os.heap_allocator()
 	memory.free(r.dir, heap)
 	if r.query_asked { memory.free(r.query.text, heap) }
 	collections.destroy(&r.forgets)
 	collections.destroy(&r.pins)
+
 	for &j in collections.to_slice(&r.jobs) { job_free(&j) }
+
 	collections.destroy(&r.jobs)
 	memory.free(r.failure, heap)
 	if r.has_list { history_list_free(&r.list) }
 	if r.has_view { history_view_free(&r.view) }
 	if r.has_loaded { loaded_free(&r.loaded) }
+
 	for &d in collections.to_slice(&r.done) { job_done_free(&d) }
+
 	collections.destroy(&r.done)
 	r^ = {}
 }
@@ -241,7 +245,7 @@ reader_query :: proc(r: ^Reader, seq: u64, query: string, filter: Filter, reset:
 	// (a reset asked and not yet computed stays asked: the newer query is still a new look)
 	keep_reset := r.query_asked && r.query.reset
 	if r.query_asked { memory.free(r.query.text, heap) }
-	r.query = {seq, strings.clone(query, heap) or_else "", filter, reset || keep_reset}
+	r.query       = {seq, strings.clone(query, heap) or_else "", filter, reset || keep_reset}
 	r.query_asked = true
 	reader_poke(r)
 }
@@ -250,7 +254,7 @@ reader_query :: proc(r: ^Reader, seq: u64, query: string, filter: Filter, reset:
 reader_forget :: proc(r: ^Reader, id: u64, seq: u64) {
 	sync.lock(&r.mutex)
 	defer sync.unlock(&r.mutex)
-	collections.append(&r.forgets, Reader_Forget{id, seq})
+	collections.append(&r.forgets, Reader_Forget {id, seq})
 	reader_poke(r)
 }
 
@@ -258,7 +262,7 @@ reader_forget :: proc(r: ^Reader, id: u64, seq: u64) {
 reader_pin :: proc(r: ^Reader, id: u64, pinned: bool) {
 	sync.lock(&r.mutex)
 	defer sync.unlock(&r.mutex)
-	collections.append(&r.pins, Reader_Pin{id, pinned})
+	collections.append(&r.pins, Reader_Pin {id, pinned})
 	reader_poke(r)
 }
 
@@ -274,11 +278,11 @@ reader_load :: proc(r: ^Reader, id: u64, key: u64) {
 // A job, after those asked before it. Its strings and slices are copied.
 reader_job :: proc(r: ^Reader, j: Job) {
 	heap := os.heap_allocator()
-	own := Job{kind = j.kind, id = j.id}
+	own  := Job {kind = j.kind, id = j.id}
 	if j.ids != nil { own.ids, _ = memory.make_slice(u64, len(j.ids), heap); copy(own.ids, j.ids) }
-	own.path = strings.clone(j.path, heap) or_else ""
+	own.path    = strings.clone(j.path, heap) or_else ""
 	own.handler = strings.clone(j.handler, heap) or_else ""
-	own.text = strings.clone(j.text, heap) or_else ""
+	own.text    = strings.clone(j.text, heap) or_else ""
 	if j.data != nil { own.data, _ = memory.make_slice(u8, len(j.data), heap); copy(own.data, j.data) }
 	sync.lock(&r.mutex)
 	defer sync.unlock(&r.mutex)
@@ -290,14 +294,14 @@ reader_job :: proc(r: ^Reader, j: Job) {
 reader_take :: proc(r: ^Reader) -> (out: Reader_Results) {
 	sync.lock(&r.mutex)
 	defer sync.unlock(&r.mutex)
-	out.failure, out.failed = r.failure, r.failed
-	r.failure, r.failed = "", false
-	out.list, out.has_list = r.list, r.has_list
-	r.list, r.has_list = {}, false
-	out.view, out.has_view = r.view, r.has_view
-	r.view, r.has_view = {}, false
+	out.failure, out.failed    = r.failure, r.failed
+	r.failure, r.failed        = "", false
+	out.list, out.has_list     = r.list, r.has_list
+	r.list, r.has_list         = {}, false
+	out.view, out.has_view     = r.view, r.has_view
+	r.view, r.has_view         = {}, false
 	out.loaded, out.has_loaded = r.loaded, r.has_loaded
-	r.loaded, r.has_loaded = {}, false
+	r.loaded, r.has_loaded     = {}, false
 	if r.done.count > 0 {
 		out.done, _ = memory.make_slice(Job_Done, r.done.count, context.temp_allocator)
 		copy(out.done, collections.to_slice(&r.done))
@@ -312,13 +316,17 @@ reader_results_free :: proc(res: ^Reader_Results) {
 	if res.has_list { history_list_free(&res.list) }
 	if res.has_view { history_view_free(&res.view) }
 	if res.has_loaded { loaded_free(&res.loaded) }
+
 	for &d in res.done { job_done_free(&d) }
+
 	res^ = {}
 }
 
 history_list_free :: proc(l: ^History_List) {
 	heap := os.heap_allocator()
+
 	for &e in collections.to_slice(&l.entries) { history.entry_free(&e, heap) }
+
 	collections.destroy(&l.entries)
 	collections.destroy(&l.at)
 	memory.free(l.dir, heap)
@@ -337,13 +345,13 @@ loaded_free :: proc(l: ^Loaded_Entry) {
 	memory.free(l.text, heap)
 	memory.free(l.qr, heap)
 	if l.markdown != nil {
-		markdown.doc_destroy(l.markdown)   // (its memory is its `alloc`: the heap)
+		markdown.doc_destroy(l.markdown) // (its memory is its `alloc`: the heap)
 		memory.free(l.markdown, heap)
 	}
-	memory.free(l.source, heap)   // (after the doc: it read this text)
+	memory.free(l.source, heap) // (after the doc: it read this text)
 	if l.diff != nil {
 		ctx := context
-		ctx.allocator = heap   // (diff.Doc frees with the context's allocator; it was made on the reader's heap)
+		ctx.allocator = heap // (diff.Doc frees with the context's allocator; it was made on the reader's heap)
 		push_context ctx {
 			diff.doc_destroy(l.diff)
 			memory.free(l.diff, heap)
@@ -385,13 +393,14 @@ job_free :: proc(j: ^Job) {
 // A run: the store opened at the first, then what was asked, a turn at a time.
 @(private = "file")
 reader_work :: proc(data: rawptr) {
-	r := (^Reader)(data)
+	r   := (^Reader)(data)
 	ctx := context
 	ctx.allocator = os.heap_allocator()
-	context = ctx
+	context       = ctx
 	// (Windows: COM on this thread, which the shell's open of a file wants; once per thread; nothing elsewhere)
 	platform.dragdrop_thread_init()
 	if !r.started { reader_open(r) }
+
 	for reader_turn(r) {}
 }
 
@@ -399,11 +408,13 @@ reader_work :: proc(data: rawptr) {
 @(private = "file")
 reader_last :: proc(data: rawptr) {
 	reader_work(data)
-	r := (^Reader)(data)
+	r   := (^Reader)(data)
 	ctx := context
 	ctx.allocator = os.heap_allocator()
-	context = ctx
+	context       = ctx
+
 	for s in collections.to_slice(&r.lowered) { memory.free(s, context.allocator) }
+
 	collections.destroy(&r.lowered)
 	memory.free(r.current.text, context.allocator)
 	if r.opened { history.close(&r.store) }
@@ -413,8 +424,8 @@ reader_last :: proc(data: rawptr) {
 @(private = "file")
 reader_open :: proc(r: ^Reader) {
 	r.started = true
-	ok, why := history.open(&r.store, r.dir)
-	r.opened = ok
+	ok, why  := history.open(&r.store, r.dir)
+	r.opened  = ok
 	if ok {
 		reader_lower(r)
 		r.serial = 1
@@ -437,20 +448,20 @@ reader_turn :: proc(r: ^Reader) -> bool {
 	sync.lock(&r.mutex)
 	// (stopping: the jobs still asked are done first; the views and loads nobody will read are not)
 	if !reader_has_work(r) || (r.stop && r.jobs.count == 0) { sync.unlock(&r.mutex); return false }
-	stopping := r.stop
+	stopping   := r.stop
 	forgets, _ := memory.make_slice(Reader_Forget, r.forgets.count, context.temp_allocator)
 	copy(forgets, collections.to_slice(&r.forgets))
 	collections.clear(&r.forgets)
 	pins, _ := memory.make_slice(Reader_Pin, r.pins.count, context.temp_allocator)
 	copy(pins, collections.to_slice(&r.pins))
 	collections.clear(&r.pins)
-	reload, version := r.reload_asked, r.reload_version
-	r.reload_asked = false
-	query, has_query := r.query, r.query_asked
+	reload, version       := r.reload_asked, r.reload_version
+	r.reload_asked         = false
+	query, has_query      := r.query, r.query_asked
 	r.query, r.query_asked = {}, false
-	load, has_load := r.load, r.load_asked
+	load, has_load        := r.load, r.load_asked
 	r.load_asked = false
-	selected := r.selected
+	selected    := r.selected
 	// (one job per turn: a query typed meanwhile is not kept behind a slow program's start)
 	job: Job
 	has_job := r.jobs.count > 0
@@ -463,6 +474,7 @@ reader_turn :: proc(r: ^Reader) -> bool {
 	woke := false
 	if r.opened && !stopping {
 		list_changed := false
+
 		for f in forgets {
 			if at := history.find(&r.store, f.id); at >= 0 {
 				history.forget(&r.store, f.id)
@@ -472,23 +484,26 @@ reader_turn :: proc(r: ^Reader) -> bool {
 			}
 			r.current.seq = max(r.current.seq, f.seq)
 		}
+
 		// (the view of a removal is asked even when the entry was gone: the window waits for its seq)
 		view_due := len(forgets) > 0
+
 		for p in pins {
 			if at := history.find(&r.store, p.id); at >= 0 { r.store.entries.data[at].pinned = p.pinned }
 		}
+
 		if reload {
 			history.reload(&r.store)
 			reader_lower(r)
-			r.version = version
+			r.version    = version
 			list_changed = true
 		}
 		if has_query {
 			memory.free(r.current.text, context.allocator)
 			r.current.text, r.current.filter = query.text, query.filter
-			r.current.seq = max(r.current.seq, query.seq)
+			r.current.seq   = max(r.current.seq, query.seq)
 			r.current.reset = r.current.reset || query.reset
-			view_due = true
+			view_due        = true
 		}
 		if list_changed { r.serial += 1 }
 		if list_changed || view_due {
@@ -528,7 +543,9 @@ reader_has_work :: proc(r: ^Reader) -> bool {
 @(private = "file")
 reader_lower :: proc(r: ^Reader) {
 	for s in collections.to_slice(&r.lowered) { memory.free(s, context.allocator) }
+
 	collections.clear(&r.lowered)
+
 	for e in collections.to_slice(&r.store.entries) { collections.append(&r.lowered, strings.to_lower(e.preview, context.allocator) or_else "") }
 }
 
@@ -540,9 +557,10 @@ reader_publish :: proc(r: ^Reader, with_list: bool, selected: u64) {
 	heap := os.heap_allocator()
 	l: History_List
 	if with_list {
-		l = History_List{version = r.version, serial = r.serial, dir = strings.clone(r.store.dir, heap) or_else ""}
+		l         = History_List {version = r.version, serial = r.serial, dir = strings.clone(r.store.dir, heap) or_else ""}
 		l.entries = collections.array_make(history.Entry, r.store.entries.count, heap)
-		l.at = collections.map_make(u64, int, r.store.entries.count, heap)
+		l.at      = collections.map_make(u64, int, r.store.entries.count, heap)
+
 		for e, i in collections.to_slice(&r.store.entries) {
 			collections.append(&l.entries, history.entry_clone(e, heap))
 			collections.set(&l.at, e.id, i)
@@ -569,22 +587,26 @@ reader_publish :: proc(r: ^Reader, with_list: bool, selected: u64) {
 // the full-text index are looked for in the whole text, the shorter ones in the lowered preview.
 @(private = "file")
 reader_view :: proc(r: ^Reader, keep: u64) -> History_View {
-	heap := os.heap_allocator()
-	q := r.current
-	v := History_View{seq = q.seq, serial = r.serial, reset = q.reset, keep_id = keep, keep_row = -1}
+	heap   := os.heap_allocator()
+	q      := r.current
+	v      := History_View {seq = q.seq, serial = r.serial, reset = q.reset, keep_id = keep, keep_row = -1}
 	v.shown = collections.array_make(int, 0, heap)
-	v.ids = collections.array_make(u64, 0, heap)
-	lowered_q, _ := strings.to_lower(q.text, context.temp_allocator)
-	words, _ := strings.fields(lowered_q, context.temp_allocator)
+	v.ids   = collections.array_make(u64, 0, heap)
+	lowered_q, _   := strings.to_lower(q.text, context.temp_allocator)
+	words, _       := strings.fields(lowered_q, context.temp_allocator)
 	found, indexed := history.search(&r.store, words)
+
 	outer: for e, i in collections.to_slice(&r.store.entries) {
 		if !filter_keeps(q.filter, e) { continue }
 		if indexed && !collections.has(&found, e.id) { continue }
+
 		for w in words { if len(w) < history.SEARCH_WORD_MIN && !strings.contains(r.lowered.data[i], w) { continue outer } }
+
 		if e.id == keep { v.keep_row = v.ids.count }
 		collections.append(&v.shown, i)
 		collections.append(&v.ids, e.id)
 	}
+
 	return v
 }
 
@@ -592,10 +614,10 @@ reader_view :: proc(r: ^Reader, keep: u64) -> History_View {
 @(private = "file")
 filter_keeps :: proc(f: Filter, e: history.Entry) -> bool {
 	switch f {
-	case .All:    return true
-	case .Text:   return e.kind == .Text || e.kind == .Html
+	case .All: return true
+	case .Text: return e.kind == .Text || e.kind == .Html
 	case .Images: return e.kind == .Image
-	case .Files:  return e.kind == .Files
+	case .Files: return e.kind == .Files
 	case .Pinned: return e.pinned
 	}
 	return true
@@ -604,7 +626,7 @@ filter_keeps :: proc(f: Filter, e: history.Entry) -> bool {
 @(private = "file")
 reader_entry :: proc(r: ^Reader, id: u64) -> ^history.Entry {
 	at := history.find(&r.store, id)
-	return at >= 0 ? &r.store.entries.data[at] : nil
+	return at >= 0 ? & r.store.entries.data[at]: nil
 }
 
 // The content of entry `id` for the preview, the edit view and the QR code. An image's picture is the decoder's.
@@ -618,15 +640,19 @@ reader_load_entry :: proc(r: ^Reader, id, key: u64) -> (out: Loaded_Entry) {
 	case .Image:
 	case .Files:
 		out.view_text = strings.clone(ui.text_shown(e.preview), context.allocator) or_else ""
-		out.text = strings.clone(e.preview, context.allocator) or_else ""
+		out.text      = strings.clone(e.preview, context.allocator) or_else ""
 	case .Text, .Html, .Other:
 		main := 0
+
 		for rep, i in e.reps { if rep.hash == e.key { main = i } }
+
 		data := history.blob_read(&r.store, e.reps[main].hash, context.temp_allocator)
 		// rich text reads as its text: the program's own when it gave one, else the markup without its tags
-		if e.kind == .Html && e.reps[main].mime == HTML_MIME { data = transmute([]u8)strip_tags(string(data)) }
+		if e.kind == .Html && e.reps[main].mime == HTML_MIME { data = transmute([]u8) strip_tags(string(data)) }
 		text := string(data[:min(len(data), VIEW_TEXT_MAX_BYTES)])
-		for len(text) > 0 && !utf8.is_valid(text) { text = text[:len(text) - 1] }   // (cut inside a character)
+
+		for len(text) > 0 && !utf8.is_valid(text) { text = text[:len(text) - 1] } // (cut inside a character)
+
 		// (as the window shows it: a "##" would end a box's shown text, so it is escaped here, once)
 		out.view_text = strings.clone(ui.text_shown(text), context.allocator) or_else ""
 		// (what the text is, guessed on it as it is: rich text stays plain, its markup is gone)
@@ -642,17 +668,17 @@ reader_load_entry :: proc(r: ^Reader, id, key: u64) -> (out: Loaded_Entry) {
 @(private = "file")
 preview_form :: proc(out: ^Loaded_Entry, text: string) {
 	lang, found := syntax.guess(text)
-	name := found ? language_name(lang) : ""
+	name        := found ?language_name(lang): ""
 	if name == "" { return }
 	switch name {
 	case "markdown":
-		out.form = .Markdown
-		out.source = strings.clone(text, context.allocator) or_else ""
+		out.form        = .Markdown
+		out.source      = strings.clone(text, context.allocator) or_else ""
 		out.markdown, _ = memory.new(markdown.Doc, context.allocator)
-		out.markdown.alloc = context.allocator   // (the reader's heap: the window frees it, and fills its caches, there too)
+		out.markdown.alloc = context.allocator // (the reader's heap: the window frees it, and fills its caches, there too)
 		markdown.read(out.markdown, out.source)
 	case "diff":
-		out.form = .Diff
+		out.form    = .Diff
 		out.diff, _ = memory.new(diff.Doc, context.allocator)
 		diff.doc_set(out.diff, text)
 		out.code, out.has_code = diff_language(text)
@@ -663,15 +689,16 @@ preview_form :: proc(out: ^Loaded_Entry, text: string) {
 }
 
 // A language's first name ("markdown", "diff", "odin"): what tells two languages apart.
-language_name :: proc(l: syntax.Language) -> string { return len(l.names) > 0 ? l.names[0] : "" }
+language_name :: proc(l: syntax.Language) -> string { return len(l.names) > 0 ?l.names[0]: "" }
 
 // The language of a diff's code: of the first file it names ("+++ b/src/x.odin", else "--- a/...").
 @(private = "file")
 diff_language :: proc(patch: string) -> (lang: syntax.Language, ok: bool) {
-	old := ""
+	old  := ""
 	rest := patch
+
 	for line in strings.lines_iterator(&rest) {
-		if strings.has_prefix(line, "@@") { break }   // (the headers are before the first hunk)
+		if strings.has_prefix(line, "@@") { break } // (the headers are before the first hunk)
 		path: string
 		switch {
 		case strings.has_prefix(line, "+++ "): path = line[4:]
@@ -680,6 +707,7 @@ diff_language :: proc(patch: string) -> (lang: syntax.Language, ok: bool) {
 		}
 		if l, found := diff_file_language(path); found { return l, true }
 	}
+
 	if old != "" { return diff_file_language(old) }
 	return
 }
@@ -746,14 +774,16 @@ reader_run_job :: proc(r: ^Reader, j: ^Job) -> (d: Job_Done) {
 	case .Join:
 		if !r.opened { break }
 		parts := collections.array_make(string, 0, context.temp_allocator)
+
 		for id in j.ids {
 			e := reader_entry(r, id)
 			if e == nil || (e.kind != .Text && e.kind != .Html) { continue }
 			if t := entry_whole_text(r, e); t != "" { collections.append(&parts, t) }
 		}
-		d.text = strings.join(collections.to_slice(&parts), "\n", context.allocator) or_else ""
-		d.ok = d.text != ""
-		d.message = d.ok ? fmt.to_string(i18n.tr(len(j.ids), "Copied {} entry", "Copied {} entries"), len(j.ids)) : (strings.clone(i18n.tr("Nothing to copy"), context.allocator) or_else "")
+
+		d.text    = strings.join(collections.to_slice(&parts), "\n", context.allocator) or_else ""
+		d.ok      = d.text != ""
+		d.message = d.ok ?fmt.to_string(i18n.tr(len(j.ids), "Copied {} entry", "Copied {} entries"), len(j.ids)): (strings.clone(i18n.tr("Nothing to copy"), context.allocator) or_else "")
 	}
 	return
 }
@@ -765,8 +795,8 @@ reader_entry_job :: proc(r: ^Reader, j: ^Job, e: ^history.Entry, d: ^Job_Done) {
 	case .Save_As:
 		data: []u8
 		if at := entry_open_rep(e); at >= 0 { data = history.blob_read(&r.store, e.reps[at].hash, context.temp_allocator) }
-		d.ok = data != nil && fsx.write_atomic(j.path, data)
-		d.message = d.ok ? fmt.to_string(i18n.tr("Saved {}"), file_name(j.path)) : fmt.to_string(i18n.tr("{} cannot be written"), file_name(j.path))
+		d.ok      = data != nil && fsx.write_atomic(j.path, data)
+		d.message = d.ok ?fmt.to_string(i18n.tr("Saved {}"), file_name(j.path)): fmt.to_string(i18n.tr("{} cannot be written"), file_name(j.path))
 	case .Open:
 		if e.kind == .Text {
 			if url := strings.trim_space(e.preview); is_address(url) {
@@ -787,7 +817,7 @@ reader_entry_job :: proc(r: ^Reader, j: ^Job, e: ^history.Entry, d: ^Job_Done) {
 	case .Drag:
 		// what the entry is: its text (and its markup for rich text), an image as a file of its own and as its PNG, copied
 		// files as their paths
-		data := &d.drag
+		data      := &d.drag
 		data.files = collections.array_make(string, 0, context.allocator)
 		switch e.kind {
 		case .Text:
@@ -802,6 +832,7 @@ reader_entry_job :: proc(r: ^Reader, j: ^Job, e: ^history.Entry, d: ^Job_Done) {
 			if p := history.rep_find(e^, "image/png"); p >= 0 { data.image = history.blob_read(&r.store, e.reps[p].hash) }
 		case .Files:
 			rest := e.preview
+
 			for line in strings.lines_iterator(&rest) {
 				if line != "" { collections.append(&data.files, strings.clone(line, context.allocator) or_else "") }
 			}

@@ -12,7 +12,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
-#import "std:os"
 #import "std:slice"
 i18n :: #import "trame:i18n"
 licence :: #import "trame:licence"
@@ -75,7 +74,7 @@ acted_on :: proc(app: ^App) -> []^history.Entry {
 		at := collections.array_make(int, 0, context.temp_allocator)
 
 		for entry in app.vl.selected.entries {
-			if entry.state != .Occupied { continue }
+			if entry.state != .Occupied do continue
 			if i, ok := collections.get(&app.list.at, entry.key); ok { collections.append(&at, i) }
 		}
 
@@ -127,20 +126,20 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 }
 
 action_run :: proc(app: ^App, a: Action) {
-	if !action_enabled(app, a) { return }
+	if !action_enabled(app, a) do return
 	on  := acted_on(app)
 	cur := selected(app) // (the cursor's: what the preview shows)
 	switch a {
 	case .Copy:
 		if len(on) == 1 { entry_copy(app, on[0].id); break }
-		if len(on) == 0 { break }
+		if len(on) == 0 do break
 		// (several: their texts as one new entry, a line between two, in the list's order; the reader reads them,
 		// app_job_done copies them; the cursor's row then alone selected, as after any copy)
 		ids, _ := memory.make_slice(u64, len(on), context.temp_allocator)
 
 		for e, i in on { ids[i] = e.id }
 
-		reader_job(&app.reader, {kind = .Join, ids = ids})
+		reader_job(&app.reader, {kind = .Join, .ids})
 		select_row(app, app.vl.sel)
 	case .Copy_Plain: entry_copy(app, cur.id, plain = true)
 	case .Edit: edit_begin(app, cur)
@@ -195,10 +194,10 @@ action_run :: proc(app: ^App, a: Action) {
 // The keys of the window's actions (scope .Window): in every page and mode, before anything else reads a key. The
 // palette's first: its keys are the toolkit's, read by its own reader.
 window_keys :: proc(app: ^App) {
-	if palette_keys(app) { return }
+	if palette_keys(app) do return
 
 	for a in Action {
-		if ACTIONS[a].scope != .Window { continue }
+		if ACTIONS[a].scope != .Window do continue
 		if ui.command_pressed(ACTIONS[a], !action_enabled(app, a)) { action_run(app, a); return }
 	}
 }
@@ -206,7 +205,7 @@ window_keys :: proc(app: ^App) {
 // The keys of the history's actions, when nothing else has the keyboard (window_keys read the window's).
 actions_keys :: proc(app: ^App) {
 	for a in Action {
-		if ACTIONS[a].scope == .Window { continue }
+		if ACTIONS[a].scope == .Window do continue
 		if ui.command_pressed(ACTIONS[a], !action_enabled(app, a)) { action_run(app, a); return }
 	}
 }
@@ -272,7 +271,7 @@ palette_give :: proc(app: ^App) {
 // Ctrl+K and Ctrl+Shift+P (the toolkit's command, read by its one reader): the palette opens, on what can act now, or
 // closes. True when they were pressed.
 palette_keys :: proc(app: ^App) -> bool {
-	if !ui.palette_keys(&app.palette) { return false }
+	if !ui.palette_keys(&app.palette) do return false
 	palette_give(app)
 	return true
 }
@@ -289,7 +288,7 @@ actions_build :: proc(app: ^App) {
 action_tip :: proc(a: Action) -> string { return ui.command_tip(ACTIONS[a]) }
 
 about_modal_build :: proc(app: ^App) {
-	if !app.about_open { return }
+	if !app.about_open do return
 	links := [1]ui.About_Link {
 		{label = i18n.tr("Repository"), url = PAPIER_REPO_URL, icon = lucide.GIT_BRANCH},
 	}

@@ -2,7 +2,6 @@
 // papiertool): the history needs no library of the system.
 #module sqlite
 
-#import "std:os"
 #import "std:sys/c"
 #import "std:strings"
 
@@ -101,7 +100,7 @@ errmsg :: proc(db: DB) -> string { return string(errmsg_c(db)) }
 // A statement, its values bound in order (i64, int, u64, bool, string, []u8).
 prepare :: proc(db: DB, sql: string, args: ..Arg) -> (s: Stmt, ok: bool) {
 	csql, _ := strings.clone_to_cstring(sql, context.temp_allocator)
-	if prepare_v2(db, csql, -1, &s, nil) != OK { return nil, false }
+	if prepare_v2(db, csql, -1, &s, nil) != OK do return nil, false
 
 	for a, i in args {
 		n := c.int(i + 1)
@@ -128,7 +127,7 @@ step :: proc(s: Stmt) -> bool { return step_c(s) == ROW }
 run :: proc(s: Stmt) -> bool {
 	for {
 		r := step_c(s)
-		if r == ROW { continue }
+		if r == ROW do continue
 		return r == DONE
 	}
 }
@@ -137,8 +136,7 @@ finalize :: proc(s: Stmt) { finalize_c(s) }
 
 // Runs one statement that returns no rows, with its values. True when it ran.
 run_sql :: proc(db: DB, sql: string, args: ..Arg) -> bool {
-	s, ok := prepare(db, sql, ..args)
-	if !ok { return false }
+	s := prepare(db, sql, ..args) or_return
 	defer finalize(s)
 	return run(s)
 }
@@ -150,13 +148,13 @@ column_u64 :: proc(s: Stmt, i: int) -> u64 { return u64(column_int64(s, c.int(i)
 // The text of a column, valid until the next step (clone it to keep it).
 column_text :: proc(s: Stmt, i: int) -> string {
 	p := column_text_c(s, c.int(i))
-	if p == nil { return "" }
+	if p == nil do return ""
 	return string(p[:column_bytes(s, c.int(i))])
 }
 
 // The bytes of a column, valid until the next step.
 column_blob :: proc(s: Stmt, i: int) -> []u8 {
 	p := column_blob_c(s, c.int(i))
-	if p == nil { return nil }
+	if p == nil do return nil
 	return ([^]u8)(p)[:column_bytes(s, c.int(i))]
 }

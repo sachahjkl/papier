@@ -4,7 +4,6 @@
 // running papier writes the history; the command line reads it and asks.
 
 fmt :: #import "std:format"
-#import "std:os"
 #import "std:strings"
 #import "std:text/strconv"
 instance :: #import "trame:instance"
@@ -43,13 +42,13 @@ command_format :: proc(c: Command, allocator: Allocator = context.temp_allocator
 
 command_parse :: proc(text: string) -> (c: Command, ok: bool) {
 	f, _ := strings.fields(text, context.temp_allocator)
-	if len(f) == 0 { return }
+	if len(f) == 0 do return
 
 	for name, v in COMMAND_NAMES {
-		if name != f[0] || v in WINDOW_VERBS { continue }
+		if name != f[0] || v in WINDOW_VERBS do continue
 		c.verb = v
 		if v in VERBS_WITH_ID {
-			if len(f) != 2 { return }
+			if len(f) != 2 do return
 			c.id = strconv.parse_u64(f[1]) or_return
 		} else if v in VERBS_WITH_TOKEN && len(f) == 2 {
 			c.token = f[1] // (the message's own bytes: watcher_token keeps a copy)
@@ -65,7 +64,7 @@ command_parse :: proc(text: string) -> (c: Command, ok: bool) {
 // A message of another process, as a command: papier's own lines, and the toolkit's quit (an installer's --quit sends
 // it without knowing papier's verbs).
 command_received :: proc(message: []u8) -> (c: Command, ok: bool) {
-	if string(message) == instance.MESSAGE_QUIT { return { verb = .Quit }, true }
+	if string(message) == instance.MESSAGE_QUIT do return { verb = .Quit }, true
 	return command_parse(string(message))
 }
 

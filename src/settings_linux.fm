@@ -4,7 +4,6 @@
 // The preferences of Linux: papier keeps the history and records the copies itself.
 
 #import "std:collections"
-#import "std:os"
 #import "std:strings"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"

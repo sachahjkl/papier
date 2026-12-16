@@ -24,7 +24,7 @@ find_text :: proc(text: string) -> (id: u64, found: bool) {
 	_, _ = open(&s, "")
 	defer close(&s)
 
-	for e in entries_slice(&s) { if e.preview == text { return e.id, true } }
+	for e in entries_slice(&s) { if e.preview == text do return e.id, true }
 
 	return
 }
@@ -36,7 +36,7 @@ the_system_history_is_read_and_changed :: proc(t: ^testing.T) {
 	changes: Atomic(int)
 	err := system_start(classify_text, proc(user: rawptr) { _ = (^Atomic(int))(user).add(1, .Relaxed) }, &changes)
 	testing.expectf(t, err == .None, "the system's history: {} (0x{:08x})", SYSTEM_ERROR_TEXT[err], system_failure())
-	if err != .None { return }
+	if err != .None do return
 	defer system_stop()
 	if !system_enabled() {
 		// (a runner's session may not have the history: the read goes through all the same, and says so)
@@ -49,7 +49,7 @@ the_system_history_is_read_and_changed :: proc(t: ^testing.T) {
 	w := platform.open_window("papier history test", {200, 120}) // (never shown: it owns the clipboard's text)
 	defer platform.destroy_window(w)
 	text := fmt.temp("papier test {} {}", os.pid(), time.instant_to_unix_nanoseconds(time.instant_now()))
-	testing.expect(t, platform.clipboard_set(w, {text = text}))
+	testing.expect(t, platform.clipboard_set(w, {.text}))
 
 	id: u64
 	found := false
@@ -66,7 +66,7 @@ the_system_history_is_read_and_changed :: proc(t: ^testing.T) {
 	}
 
 	testing.expect(t, found, "the copy is in the history")
-	if !found { return }
+	if !found do return
 
 	s: Store
 	_, _ = open(&s, "")

@@ -10,7 +10,6 @@
 
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 #import "std:strings"
 #import "std:sync"
 time :: #import "std:temporal"
@@ -59,7 +58,7 @@ watcher_settings :: proc(wt: ^Watcher, p: ^config.Prefs) {
 watcher_take_settings :: proc(wt: ^Watcher) -> bool {
 	sync.lock(&wt.mutex)
 	defer sync.unlock(&wt.mutex)
-	if !wt.has_next_settings { return false }
+	if !wt.has_next_settings do return false
 	settings_free(&wt.settings)
 	wt.settings, wt.next_settings, wt.has_next_settings = wt.next_settings, {}, false
 	return true
@@ -67,7 +66,7 @@ watcher_take_settings :: proc(wt: ^Watcher) -> bool {
 
 // A second start's activation token, for the window's next show (Wayland: the compositor gives it the keyboard).
 watcher_token :: proc(wt: ^Watcher, token: string) {
-	if token == "" { return }
+	if token == "" do return
 	sync.lock(&wt.mutex)
 	defer sync.unlock(&wt.mutex)
 	memory.free(wt.token, context.allocator)

@@ -8,7 +8,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
-#import "std:os"
 #import "std:sys/linux"
 #import "std:sys/posix"
 thread :: #import "std:threads"
@@ -33,7 +32,7 @@ watcher_start :: proc(wt: ^Watcher, owner: instance.Owner, window: ^platform.Win
 	wt.window   = window
 	wt.settings = prefs_read(prefs)
 	fd, err    := linux.eventfd(0, {.CLOEXEC, .NONBLOCK})
-	if err != .NONE { return false }
+	if err != .NONE do return false
 	wt.wake_fd = posix.FD(fd)
 	wt.thread  = thread.create_and_start_with_poly_data(wt, watcher_main, context)
 	return wt.thread != nil
@@ -77,7 +76,7 @@ watcher_main :: proc(wt: ^Watcher) {
 	defer instance.owner_stop(&wt.owner)
 
 	for !wt.stop.load(.Acquire) {
-		if !wlclip.poll_begin(&wt.client) { break }
+		if !wlclip.poll_begin(&wt.client) do break
 		pfd := [3]posix.pollfd {
 			{fd = wlclip.fd(&wt.client), events = posix.POLLIN},
 			{fd = posix.FD(wt.owner.listen), events = posix.POLLIN},
@@ -168,23 +167,22 @@ watcher_apply :: proc(wt: ^Watcher, c: Command) {
 @(private = "file")
 watcher_selection :: proc(wt: ^Watcher, w: wlclip.Which) {
 	offer, mimes, own, changed := wlclip.take(&wt.client, w)
-	if !changed || own { return }
+	if !changed || own do return
 	if offer == nil {
 		if w == .Clipboard && wt.settings.keep && wt.store.entries.count > 0 { _, _ = watcher_serve(wt, wt.store.entries.data[0].id, false) }
 		return
 	}
 	plan := plan_capture(mimes, wt.settings.capture)
-	if plan.skip != .None { return }
+	if plan.skip != .None do return
 	reps := collections.array_make(history.Rep_Data, 0, context.temp_allocator)
 
 	for want in plan.wanted[:plan.count] {
-		data, err := wlclip.receive(&wt.client, offer, want.read, wt.settings.max_bytes, RECEIVE_WAIT_MS, context.temp_allocator)
-		if err != .None { continue }
+		data := wlclip.receive(&wt.client, offer, want.read, wt.settings.max_bytes, RECEIVE_WAIT_MS, context.temp_allocator) or_continue
 		collections.append(&reps, history.Rep_Data {want.store, data})
 	}
 
 	kind, main, preview, ok := classify(collections.to_slice(&reps))
-	if !ok { return }
+	if !ok do return
 	if _, added := history.add(&wt.store, collections.to_slice(&reps), main, kind, preview, now_ms()); !added {
 		errln("papier: the history cannot be written")
 		return
@@ -215,14 +213,14 @@ text_reps :: proc(text: string) -> []history.Rep_Data {
 @(private = "file")
 watcher_serve :: proc(wt: ^Watcher, id: u64, to_top: bool, plain: bool = false) -> (served, moved: bool) {
 	at := history.find(&wt.store, id)
-	if at < 0 { return false, false }
+	if at < 0 do return false, false
 	e    := wt.store.entries.data[at]
 	reps := collections.array_make(wlclip.Served, 0, context.temp_allocator)
 
 	for r in e.reps {
-		if plain && r.mime != TEXT_MIME { continue }
+		if plain && r.mime != TEXT_MIME do continue
 		data := history.blob_read(&wt.store, r.hash, context.temp_allocator)
-		if data == nil { continue }
+		if data == nil do continue
 		collections.append(&reps, wlclip.Served {r.mime, data})
 
 		for alias in served_mimes(r.mime) { if alias != r.mime { collections.append(&reps, wlclip.Served { alias, data }) } }

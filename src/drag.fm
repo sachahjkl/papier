@@ -30,9 +30,9 @@ drag_build_begin :: proc(app: ^App) {
 
 // In a row's build: a press on it that moved far enough asks for its drag.
 drag_watch :: proc(app: ^App, row: ui.Signal, e: ^history.Entry) {
-	if !row.dragging { return }
+	if !row.dragging do return
 	if app.drag.asked == e.id { app.drag.held = true; return }
-	if app.drag.asked != 0 { return }
+	if app.drag.asked != 0 do return
 	limit := platform.drag_threshold(app.main.win)
 	d     := row.drag_delta * ui.scale()
 	if abs(d.x) > limit.x || abs(d.y) > limit.y {
@@ -43,7 +43,7 @@ drag_watch :: proc(app: ^App, row: ui.Signal, e: ^history.Entry) {
 
 // The reader's data for a drag: kept when it is the one asked, else let go.
 drag_arrived :: proc(app: ^App, done: ^Job_Done) {
-	if done.id != app.drag.asked || app.drag.has_ready { return }
+	if done.id != app.drag.asked || app.drag.has_ready do return
 	app.drag.ready, app.drag.has_ready = done.drag, true
 	done.drag = {}
 }
@@ -51,14 +51,14 @@ drag_arrived :: proc(app: ^App, done: ^Job_Done) {
 // Between two frames: the drag asked for, once its data came.
 drag_run :: proc(app: ^App) {
 	d := &app.drag
-	if d.asked == 0 { return }
+	if d.asked == 0 do return
 	// (the press ended, or went to another row, before the data came: no drag)
 	if !d.held { drag_reset(app); return }
-	if !d.has_ready { return }
+	if !d.has_ready do return
 	data := d.ready
 	d.ready, d.has_ready, d.asked = {}, false, 0
 	defer drag_data_free(&data)
-	if platform.drag_data_empty(data) { return }
+	if platform.drag_data_empty(data) do return
 	if _, ok := platform.drag_start(app.main.win, data, { .Copy }); !ok { say(app, i18n.tr("The entry cannot be dragged here")) }
 	host.host_settle(&app.main)
 }

@@ -1,7 +1,6 @@
 #module papier
 
 #import "base:target"
-fmt :: #import "std:format"
 #import "std:strings"
 #import "std:testing"
 

@@ -6,7 +6,6 @@
 // the width changes (state_write). It is read at start, before the window exists.
 
 fmt :: #import "std:format"
-#import "std:os"
 #import "std:strings"
 #import "std:text/strconv"
 #import "trame:fsx"
@@ -23,7 +22,7 @@ state_parse :: proc(text: string) -> (s: Window_State) {
 
 	for line in strings.lines_iterator(&rest) {
 		f, _ := strings.fields(line, context.temp_allocator)
-		if len(f) == 0 { continue }
+		if len(f) == 0 do continue
 		switch f[0] {
 		case "split":
 			if len(f) == 2 {

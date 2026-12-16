@@ -14,7 +14,6 @@
 
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 #import "std:slice"
 #import "std:strings"
 #import "std:sync"
@@ -61,7 +60,8 @@ System :: struct {
 
 // Reads the snapshot (`dir`: unused, the system has one history). It is empty until the watcher, or system_read_once,
 // read the system.
-open :: proc(s: ^Store, dir: string) -> (ok: bool, why: string) {
+@(rodata)
+open: proc(s: ^Store, dir: string) -> (ok: bool, why: string) = proc(s: ^Store, _: string) -> (ok: bool, why: string) {
 	s.entries = collections.array_make(Entry, 0, context.allocator)
 	reload(s)
 	return true, ""
@@ -85,7 +85,10 @@ reload :: proc(s: ^Store) {
 }
 
 // The bytes of a representation (nil when they are gone).
-blob_read :: proc(s: ^Store, hash: u64, allocator: Allocator = context.allocator) -> []u8 { return blob_read_in("", hash, allocator) }
+@(rodata)
+blob_read: proc(s: ^Store, hash: u64, allocator: Allocator = context.allocator) -> []u8 = proc(_: ^Store, hash: u64, allocator: Allocator) -> []u8 {
+	return blob_read_in("", hash, allocator)
+}
 
 // Matches Unix's Blob_Reader; Windows reads directly from the in-memory snapshot.
 Blob_Reader :: struct {}
@@ -97,16 +100,18 @@ blob_reader_read :: proc(_: ^Blob_Reader, dir: string, hash: u64, allocator: All
 blob_reader_close :: proc(_: ^Blob_Reader) {}
 
 // The same, from any thread.
-blob_read_in :: proc(dir: string, hash: u64, allocator: Allocator = context.allocator) -> []u8 {
+@(rodata)
+blob_read_in: proc(dir: string, hash: u64, allocator: Allocator = context.allocator) -> []u8 = proc(_: string, hash: u64, allocator: Allocator) -> []u8 {
 	sync.lock(&snapshot.mutex)
 	defer sync.unlock(&snapshot.mutex)
 	data, found := collections.get(&snapshot.blobs, hash)
-	if !found { return nil }
+	if !found do return nil
 	return slice.clone(data, allocator) or_else nil
 }
 
 // The system's history has no index of its own: the window searches the previews (used = false).
-search :: proc(s: ^Store, words: []string, allocator: Allocator = context.temp_allocator) -> (ids: collections.Map(u64, bool), used: bool) {
+@(rodata)
+search: proc(s: ^Store, words: []string, allocator: Allocator = context.temp_allocator) -> (ids: collections.Map(u64, bool), used: bool) = proc(_: ^Store, _: []string, allocator: Allocator) -> (ids: collections.Map(u64, bool), used: bool) {
 	return collections.map_make(u64, bool, 0, allocator), false
 }
 
@@ -180,7 +185,7 @@ system_enabled :: proc() -> bool {
 // Reads the system's history into the snapshot. The entries already read keep their bytes; a refusal keeps the
 // snapshot as it was. changed: the snapshot moved (another version).
 system_refresh :: proc() -> (changed: bool, err: System_Error) {
-	if system.statics == nil { return false, .No_Runtime }
+	if system.statics == nil do return false, .No_Runtime
 	op: rawptr
 	if hr := statics(system.statics).GetHistoryItemsAsync(system.statics, &op); !winrt.ok(hr) { system.failure = hr; return false, .Failed }
 	result: rawptr
@@ -194,7 +199,7 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 	case ITEMS_DISABLED: return false, .Disabled
 	}
 	list: rawptr
-	if !winrt.ok(rv.get_Items(result, &list)) { return false, .Failed }
+	if !winrt.ok(rv.get_Items(result, &list)) do return false, .Failed
 	defer winrt.release(list)
 
 	entries := collections.array_make(Entry, 0, context.allocator)
@@ -212,7 +217,7 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 
 	for i in 0..<winrt.vector_size(list) {
 		item: rawptr
-		if !winrt.ok(winrt.vector_at(list, i, &item)) || item == nil { continue }
+		if !winrt.ok(winrt.vector_at(list, i, &item)) || item == nil do continue
 		iv := winrt.vtable(item, IClipboardHistoryItem_Vtbl)
 		hid: winrt.HSTRING
 		iv.get_Id(item, &hid)
@@ -274,7 +279,7 @@ system_version :: proc() -> u64 {
 // Puts the entry `id` on the clipboard, as Win+V does (the system moves it to the top). False when it is gone.
 system_copy :: proc(id: u64) -> bool {
 	item, ok := collections.get(&system.items, id)
-	if !ok || system.statics == nil { return false }
+	if !ok || system.statics == nil do return false
 	status: i32
 	if !winrt.ok(statics(system.statics).SetHistoryItemAsContent(system.statics, item, &status)) { return false }
 	return status == 0 // (SetHistoryItemAsContentStatus.Success)
@@ -283,14 +288,14 @@ system_copy :: proc(id: u64) -> bool {
 // Removes the entry `id` from the system's history.
 system_delete :: proc(id: u64) -> bool {
 	item, ok := collections.get(&system.items, id)
-	if !ok || system.statics == nil { return false }
+	if !ok || system.statics == nil do return false
 	done: b8
 	return winrt.ok(statics(system.statics).DeleteItemFromHistory(system.statics, item, &done)) && bool(done)
 }
 
 // Removes every entry the user did not pin in the system's history.
 system_clear :: proc() -> bool {
-	if system.statics == nil { return false }
+	if system.statics == nil do return false
 	done: b8
 	return winrt.ok(statics(system.statics).ClearHistory(system.statics, &done)) && bool(done)
 }
@@ -315,9 +320,9 @@ snapshot_clear :: proc() {
 
 @(private = "file")
 same_entries :: proc(a, b: []Entry) -> bool {
-	if len(a) != len(b) { return false }
+	if len(a) != len(b) do return false
 
-	for e, i in a { if e.id != b[i].id || e.time_ms != b[i].time_ms { return false } }
+	for e, i in a { if e.id != b[i].id || e.time_ms != b[i].time_ms do return false }
 
 	return true
 }
@@ -329,7 +334,7 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 	stamp: i64
 	iv.get_Timestamp(item, &stamp)
 	view: rawptr
-	if !winrt.ok(iv.get_Content(item, &view)) || view == nil { return }
+	if !winrt.ok(iv.get_Content(item, &view)) || view == nil do return
 	defer winrt.release(view)
 	dv := winrt.vtable(view, IDataPackageView_Vtbl)
 
@@ -370,9 +375,9 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 	if collections.has(&formats, FORMAT_STORAGE_ITEMS) {
 		if list := storage_paths(view); list != "" { collections.append(&reps, Rep_Data { "text/uri-list", transmute([]u8) list }) }
 	}
-	if reps.count == 0 || system.classify == nil { return }
+	if reps.count == 0 || system.classify == nil do return
 	kind, main, preview, classified := system.classify(collections.to_slice(&reps))
-	if !classified { return }
+	if !classified do return
 	out, _ := memory.make_slice(Rep, reps.count, context.allocator)
 
 	for r, i in collections.to_slice(&reps) {
@@ -382,7 +387,7 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 	}
 
 	return Entry {
-		id = id, time_ms = (stamp - WINDOWS_TO_UNIX_100NS) / 10_000, kind = kind, key = out[main].hash,
+		.id, time_ms = (stamp - WINDOWS_TO_UNIX_100NS) / 10_000, .kind, key = out[main].hash,
 		preview = strings.clone(clip_preview(preview), context.allocator) or_else "", reps = out,
 	}, true
 }
@@ -417,7 +422,7 @@ stream_read_all :: proc(stream: rawptr) -> []u8 {
 		n: u32
 		hr := (^^IStream_Vtbl)(com)^.Read(com, &buf[0], len(buf), &n)
 		if n > 0 { collections.append_slice(&out, buf[:n]) }
-		if !winrt.ok(hr) || n == 0 || hr == S_FALSE { break }
+		if !winrt.ok(hr) || n == 0 || hr == S_FALSE do break
 	}
 
 	return collections.to_slice(&out)
@@ -435,7 +440,7 @@ storage_paths :: proc(view: rawptr) -> string {
 
 	for i in 0..<winrt.vector_size(list) {
 		item: rawptr
-		if !winrt.ok(winrt.vector_at(list, i, &item)) || item == nil { continue }
+		if !winrt.ok(winrt.vector_at(list, i, &item)) || item == nil do continue
 		h: winrt.HSTRING
 		if winrt.ok(winrt.vtable(item, IStorageItem_Vtbl).get_Path(item, &h)) {
 			path, _ := strings.replace_all(winrt.string_read(h, context.temp_allocator), "\\", "/", context.temp_allocator)

@@ -4,7 +4,6 @@
 // it (trame's src/md/features/everything-palette.md, go to). A button that is not the action states none.
 
 #import "std:memory"
-#import "std:os"
 #import "std:testing"
 #import "trame:font"
 #import "trame:ui"
@@ -18,7 +17,7 @@ an_action_s_button_states_its_act_name :: proc(t: ^testing.T) {
 	font.init(&f.fonts)
 	defer font.destroy(&f.fonts)
 	base, ok := font.load_embedded(&f.fonts, font.FALLBACK_UI_DATA)
-	if !testing.expect(t, ok, "fonts") { return }
+	if !testing.expect(t, ok, "fonts") do return
 	ui.apply_palette(&f.theme, ui.palette_of("Midnight"))
 	defer ui.theme_destroy(&f.theme)
 	ui.init(&f.s, &f.fonts, &f.theme)

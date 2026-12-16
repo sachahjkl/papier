@@ -1,6 +1,5 @@
 #module papier
 
-fmt :: #import "std:format"
 #import "std:slice"
 #import "std:testing"
 config :: #import "trame:config"

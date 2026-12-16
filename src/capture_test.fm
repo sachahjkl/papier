@@ -52,13 +52,13 @@ classify_picks_the_main_representation :: proc(t: ^testing.T) {
 
 	png   := []u8 {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0, 3, 0, 0, 0, 2}
 	image := []history.Rep_Data {{HTML_MIME, transmute([]u8) string("<img src=x>")}, {"image/png", png}}
-	kind, main, preview, ok = classify(image)
+	kind, main, preview, _ = classify(image)
 	testing.expect_value(t, kind, history.Kind.Image)
 	testing.expect_value(t, main, 1)
 	testing.expect_value(t, preview, "image/png 3 × 2")
 
 	rich := []history.Rep_Data {{TEXT_MIME, transmute([]u8) string("bold")}, {HTML_MIME, transmute([]u8) string("<b>bold</b>")}}
-	kind, main, _, ok = classify(rich)
+	kind, main, _, _ = classify(rich)
 	testing.expect_value(t, kind, history.Kind.Html)
 	testing.expect_value(t, main, 0)
 

@@ -133,7 +133,7 @@ cmd_list :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	count := 20
 	if len(args) > 0 { count = strconv.parse_int(args[0]) or_else count }
 	s: history.Store
-	if !open_store(prefs, &s) { return .Failed }
+	if !open_store(prefs, &s) do return .Failed
 	defer history.close(&s)
 	now     := now_ms()
 	entries := history.entries_slice(&s)
@@ -151,7 +151,7 @@ cmd_get :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	id, ok := strconv.parse_u64(args[0])
 	if !ok { errs(USAGE); return .Usage }
 	s: history.Store
-	if !open_store(prefs, &s) { return .Failed }
+	if !open_store(prefs, &s) do return .Failed
 	defer history.close(&s)
 	at := history.find(&s, id)
 	if at < 0 { errf("papier: no entry {}", id); return .Failed }

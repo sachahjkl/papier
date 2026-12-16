@@ -1,7 +1,5 @@
 #module papier
 
-fmt :: #import "std:format"
-#import "std:os"
 #import "std:strings"
 #import "std:testing"
 

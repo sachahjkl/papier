@@ -27,7 +27,7 @@ REPOSITORY :: "https://github.com/sachahjkl/papier"
 }
 
 @(private = "file")
-LINUX_DEFINES := [1]string {"THREADS_PTHREAD=true"}
+LINUX_DEFINES := ["THREADS_PTHREAD=true"]
 
 // What papier is to its tool and to the toolkit's standard commands, and what Windows shows of it. papier.com's rules
 // (its console launcher, which the toolkit builds and papier embeds): a command waits and gives its output and exit code
@@ -57,7 +57,7 @@ LICENCE_TOOL :: toolbox.Licence_Tool {
 }
 
 // papier's texts, from its code, into i18n/<language>.txt (the program embeds them: the main application module).
-I18N_DIRS := [1]string {"src"}
+I18N_DIRS := ["src"]
 I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 commands :: proc() -> []toolbox.Command {

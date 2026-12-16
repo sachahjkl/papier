@@ -79,7 +79,7 @@ slow_poke :: proc(s: ^Slow) { tasks.job_ask(&s.pool, &s.job) }
 
 // Stops the worker. (A thumbnailer or a reading under way ends first: neither can be cut short.)
 slow_stop :: proc(s: ^Slow) {
-	if !s.up { return }
+	if !s.up do return
 	sync.lock(&s.mutex)
 	s.stop = true
 	sync.unlock(&s.mutex)
@@ -118,7 +118,7 @@ slow_ocr :: proc(s: ^Slow, id: u64, dir: string, hash: u64, mime: string) {
 slow_take_ocr :: proc(s: ^Slow) -> (out: Ocr_Done, ok: bool) {
 	sync.lock(&s.mutex)
 	defer sync.unlock(&s.mutex)
-	if !s.ocr_ready { return }
+	if !s.ocr_ready do return
 	out, ok = s.ocr_done, true
 	s.ocr_done, s.ocr_ready = {}, false
 	return
@@ -133,9 +133,9 @@ slow_want_file_thumbs :: proc(s: ^Slow, asks: []File_Thumb_Ask) {
 	file_asks_clear(s)
 
 	next: for a in asks {
-		if a.key == s.file_making { continue }
+		if a.key == s.file_making do continue
 
-		for t in collections.to_slice(&s.files_done) { if t.hash == a.key { continue next } }
+		for t in collections.to_slice(&s.files_done) { if t.hash == a.key do continue next }
 
 		collections.append(&s.files_wanted, File_Thumb_Ask {a.key, strings.clone(a.path, heap) or_else ""})
 	}
@@ -147,7 +147,7 @@ slow_want_file_thumbs :: proc(s: ^Slow, asks: []File_Thumb_Ask) {
 slow_take_file_thumbs :: proc(s: ^Slow) -> []Thumb {
 	sync.lock(&s.mutex)
 	defer sync.unlock(&s.mutex)
-	if s.files_done.count == 0 { return nil }
+	if s.files_done.count == 0 do return nil
 	out, _ := memory.make_slice(Thumb, s.files_done.count, context.temp_allocator)
 	copy(out, collections.to_slice(&s.files_done))
 	collections.clear(&s.files_done)
@@ -230,7 +230,7 @@ ocr_read :: proc(ask: Ocr_Ask) -> (out: Ocr_Done) {
 	defer memory.free(img.rgba, context.allocator)
 	r, err := ocr.recognize(img.rgba, img.size.x, img.size.y, img.size.x * 4, .RGBA)
 	out.err = err
-	if err != .None { return }
+	if err != .None do return
 	out.lines        = len(r.lines)
 	out.text, r.text = r.text, ""
 	ocr.result_destroy(&r)

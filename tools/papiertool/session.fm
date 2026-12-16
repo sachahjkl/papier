@@ -73,7 +73,7 @@ wl_copy :: proc(s: ^toolbox.Program_Session, text: string, mime := "", file := "
 	stdin: os.File
 	if file != "" {
 		f, ferr := os.open(file)
-		if ferr != .None { return false }
+		if ferr != .None do return false
 		stdin = f
 	} else {
 		collections.append(&cmd, text)
@@ -82,9 +82,9 @@ wl_copy :: proc(s: ^toolbox.Program_Session, text: string, mime := "", file := "
 	p, err := tk_process.start({
 			command = collections.to_slice(&cmd),
 			env     = s.env,
-			stdin   = stdin,
+			.stdin,
 		})
-	if err != .None { return false }
+	if err != .None do return false
 	defer _ = os.process_close(&p)
 	state, werr := os.process_wait(&p, SESSION_WAIT)
 	return werr == .None && state.exited && state.exit_code == 0
@@ -96,7 +96,7 @@ wait_list :: proc(s: ^toolbox.Program_Session, done: proc(list: string, data: ra
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		out, code := run_in(s, PROGRAM, "list", "100")
-		if code == 0 && done(out, data) { return out, true }
+		if code == 0 && done(out, data) do return out, true
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 
@@ -108,7 +108,7 @@ lists :: proc(list: string, data: rawptr) -> bool { return strings.contains(list
 
 // Copies `text` and waits until the history has it.
 copy_and_wait :: proc(s: ^toolbox.Program_Session, text: string, mime := "", file := "", seen := "") -> bool {
-	if !wl_copy(s, text, mime, file) { return false }
+	if !wl_copy(s, text, mime, file) do return false
 	want  := seen != "" ?seen: text
 	_, ok := wait_list(s, lists, &want)
 	return ok

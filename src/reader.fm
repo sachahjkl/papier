@@ -200,7 +200,7 @@ reader_poke :: proc(r: ^Reader) { tasks.job_ask(&r.pool, &r.job) }
 
 // Stops the reader once the jobs asked are done (a state written at quit lands), and frees what nobody took.
 reader_stop :: proc(r: ^Reader) {
-	if !r.up { return }
+	if !r.up do return
 	sync.lock(&r.mutex)
 	r.stop = true
 	sync.unlock(&r.mutex)
@@ -597,8 +597,8 @@ reader_view :: proc(r: ^Reader, keep: u64) -> History_View {
 	found, indexed := history.search(&r.store, words)
 
 	outer: for e, i in collections.to_slice(&r.store.entries) {
-		if !filter_keeps(q.filter, e) { continue }
-		if indexed && !collections.has(&found, e.id) { continue }
+		if !filter_keeps(q.filter, e) do continue
+		if indexed && !collections.has(&found, e.id) do continue
 
 		for w in words { if len(w) < history.SEARCH_WORD_MIN && !strings.contains(r.lowered.data[i], w) { continue outer } }
 
@@ -634,7 +634,7 @@ reader_entry :: proc(r: ^Reader, id: u64) -> ^history.Entry {
 reader_load_entry :: proc(r: ^Reader, id, key: u64) -> (out: Loaded_Entry) {
 	out.id, out.key = id, key
 	e := reader_entry(r, id)
-	if e == nil || e.key != key { return }
+	if e == nil || e.key != key do return
 	out.ok = true
 	switch e.kind {
 	case .Image:
@@ -669,7 +669,7 @@ reader_load_entry :: proc(r: ^Reader, id, key: u64) -> (out: Loaded_Entry) {
 preview_form :: proc(out: ^Loaded_Entry, text: string) {
 	lang, found := syntax.guess(text)
 	name        := found ?language_name(lang): ""
-	if name == "" { return }
+	if name == "" do return
 	switch name {
 	case "markdown":
 		out.form        = .Markdown
@@ -698,7 +698,7 @@ diff_language :: proc(patch: string) -> (lang: syntax.Language, ok: bool) {
 	rest := patch
 
 	for line in strings.lines_iterator(&rest) {
-		if strings.has_prefix(line, "@@") { break } // (the headers are before the first hunk)
+		if strings.has_prefix(line, "@@") do break // (the headers are before the first hunk)
 		path: string
 		switch {
 		case strings.has_prefix(line, "+++ "): path = line[4:]
@@ -708,7 +708,7 @@ diff_language :: proc(patch: string) -> (lang: syntax.Language, ok: bool) {
 		if l, found := diff_file_language(path); found { return l, true }
 	}
 
-	if old != "" { return diff_file_language(old) }
+	if old != "" do return diff_file_language(old)
 	return
 }
 
@@ -718,7 +718,7 @@ diff_file_language :: proc(header: string) -> (syntax.Language, bool) {
 	path := header
 	if i := strings.index_byte(path, '\t'); i >= 0 { path = path[:i] }
 	path = strings.trim_space(path)
-	if path == "/dev/null" { return {}, false }
+	if path == "/dev/null" do return {}, false
 	return syntax.language_of_file(path)
 }
 
@@ -730,20 +730,20 @@ entry_whole_text :: proc(r: ^Reader, e: ^history.Entry) -> string {
 	if at := history.rep_find(e^, HTML_MIME); at >= 0 { html = string(history.blob_read(&r.store, e.reps[at].hash, context.temp_allocator)) }
 	if at := history.rep_find(e^, TEXT_MIME); at >= 0 {
 		text := string(history.blob_read(&r.store, e.reps[at].hash, context.temp_allocator))
-		if text != html { return text }
+		if text != html do return text
 	}
-	if html != "" { return strip_tags(html) }
+	if html != "" do return strip_tags(html)
 	return e.preview
 }
 
 // The file a program opens for the entry: a copied file itself, else its bytes written under open_dir (temp allocator).
 @(private = "file")
 entry_file :: proc(r: ^Reader, e: ^history.Entry) -> (path: string, ok: bool) {
-	if e.kind == .Files { return entry_file_name(e), true }
+	if e.kind == .Files do return entry_file_name(e), true
 	at := entry_open_rep(e)
-	if at < 0 { return }
+	if at < 0 do return
 	data := history.blob_read(&r.store, e.reps[at].hash, context.temp_allocator)
-	if data == nil { return }
+	if data == nil do return
 	dir := open_dir()
 	fsx.make_dirs(dir)
 	path = fmt.temp("{}/{}", dir, entry_file_name(e))
@@ -772,12 +772,12 @@ reader_run_job :: proc(r: ^Reader, j: ^Job) -> (d: Job_Done) {
 		if e == nil { d.message = strings.clone(i18n.tr("The entry is gone"), context.allocator) or_else ""; break }
 		reader_entry_job(r, j, e, &d)
 	case .Join:
-		if !r.opened { break }
+		if !r.opened do break
 		parts := collections.array_make(string, 0, context.temp_allocator)
 
 		for id in j.ids {
 			e := reader_entry(r, id)
-			if e == nil || (e.kind != .Text && e.kind != .Html) { continue }
+			if e == nil || (e.kind != .Text && e.kind != .Html) do continue
 			if t := entry_whole_text(r, e); t != "" { collections.append(&parts, t) }
 		}
 

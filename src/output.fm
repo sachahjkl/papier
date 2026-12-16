@@ -5,7 +5,6 @@
 // gave, or else to the parent's console (trame:process).
 
 fmt :: #import "std:format"
-#import "std:os"
 #import "trame:process"
 
 outf :: proc(format: string, args: ..any) {

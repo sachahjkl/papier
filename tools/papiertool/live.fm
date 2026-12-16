@@ -157,7 +157,7 @@ live_clipboard :: proc(l: ^Live) {
 
 		for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 			types, _ = run_in(l, "wl-paste", "-l")
-			if strings.contains(types, "image/png") { break }
+			if strings.contains(types, "image/png") do break
 			threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 		}
 
@@ -174,7 +174,7 @@ live_clipboard :: proc(l: ^Live) {
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		types, _ = run_in(l, "wl-paste", "-l")
-		if strings.trim_space(types) != "" { break }
+		if strings.trim_space(types) != "" do break
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 
@@ -215,7 +215,7 @@ live_window :: proc(l: ^Live) {
 	_, code := run_in(l, PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	c, ok := live_connect(l, "the window serves the DevTools protocol")
-	if !ok { return }
+	if !ok do return
 	check(l, cdp.wait_for(&c, "hello from papier live", SESSION_WAIT), "the window lists the history")
 	check(l, cdp.shot(&c, fmt.temp("{}/window.png", l.dir)), "a picture of the window")
 	check(l, cdp.type_text(&c, "bold"), "type in the search")
@@ -274,7 +274,7 @@ live_window :: proc(l: ^Live) {
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		prefs, _ = run_in(l, PROGRAM, "prefs")
-		if strings.contains(prefs, "appearance.theme = Graphite") { break }
+		if strings.contains(prefs, "appearance.theme = Graphite") do break
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 
@@ -309,8 +309,7 @@ live_window :: proc(l: ^Live) {
 		check(l, hcode == 0, "round {}: papier hide", round)
 		_, scode := run_in(l, PROGRAM, "show")
 		check(l, scode == 0, "round {}: papier show", round)
-		rc, rok := live_connect(l, fmt.temp("round {}: the DevTools server takes a connection", round))
-		if !rok { continue }
+		rc    := live_connect(l, fmt.temp("round {}: the DevTools server takes a connection", round)) or_continue
 		asked := time.monotonic_now()
 		check(l, cdp.wait_for(&rc, "hello from papier live", SESSION_WAIT), "round {}: a frame of the window again ({:.0f} ms)", round, time.duration_milliseconds(time.monotonic_since(asked)))
 		cdp.close(&rc)
@@ -331,7 +330,7 @@ live_preview :: proc(l: ^Live) {
 	_, code := run_in(l, PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	c, ok := live_connect(l, "the window serves the DevTools protocol")
-	if !ok { return }
+	if !ok do return
 	defer cdp.close(&c)
 	check(l, cdp.type_text(&c, "long preview"), "search the long entry")
 	check(l, cdp.wait_for(&c, "hello from papier live", SESSION_WAIT, gone = true), "it alone is listed")
@@ -339,7 +338,7 @@ live_preview :: proc(l: ^Live) {
 	left        := width * 0.3
 	at, shown   := wait_preview(&c, TOP, left)
 	check(l, shown, "its heading is in the preview, rendered")
-	if !shown { return }
+	if !shown do return
 	_, wheeled := cdp.call(&c, "Input.dispatchMouseEvent", fmt.temp(`{{"type":"mouseWheel","x":{},"y":{},"deltaX":0,"deltaY":100}}`, at.x + at.w * 0.5, at.y + at.h + 120))
 	check(l, wheeled, "a notch of the wheel over the preview")
 	check(l, wait_preview_up(&c, TOP, left, at.y), "the preview scrolls: its heading goes up")
@@ -353,7 +352,7 @@ live_preview :: proc(l: ^Live) {
 // The box of `text` in the preview: one that shows it and starts past `left` (the list may show it too).
 @(private = "file")
 preview_of :: proc(c: ^cdp.Client, text: string, left: f64) -> (at: cdp.Box, found: bool) {
-	for b in cdp.find(c, text) { if b.x >= left { return b, true } }
+	for b in cdp.find(c, text) { if b.x >= left do return b, true }
 
 	return
 }
@@ -417,7 +416,7 @@ live_close :: proc(l: ^Live) {
 	_, code = run_in(l, PROGRAM, "show")
 	check(l, code == 0, "papier show after the close")
 	c, ok := live_connect(l, "the DevTools server takes a connection after the close")
-	if !ok { return }
+	if !ok do return
 	check(l, cdp.wait_for(&c, "hello from papier live", SESSION_WAIT), "a frame of the window again")
 	cdp.close(&c)
 	_, _ = run_in(l, PROGRAM, "hide")
@@ -482,18 +481,18 @@ live_overlay :: proc(l: ^Live) -> (dir: string) {
 @(private = "file")
 output_size :: proc(s: ^toolbox.Program_Session) -> (w, h: int) {
 	out, code := run_in(s, "swaymsg", "-r", "-t", "get_outputs")
-	if code != 0 { return }
+	if code != 0 do return
 	v, err := json.parse(out, allocator = context.temp_allocator)
-	if err.kind != .None { return }
+	if err.kind != .None do return
 	list, ok := v.(json.Array)
-	if !ok || json.array_len(&list) == 0 { return }
+	if !ok || json.array_len(&list) == 0 do return
 	items  := json.array_slice(&list)
 	o, ok2 := items[0].(json.Object)
-	if !ok2 { return }
+	if !ok2 do return
 	rect_val, ok3 := json.object_get(&o, "rect")
-	if !ok3 { return }
+	if !ok3 do return
 	rect, ok4 := rect_val.(json.Object)
-	if !ok4 { return }
+	if !ok4 do return
 	if wv, wok := json.object_get(&rect, "width"); wok { w, _ = cdp.integer(wv) }
 	if hv, hok := json.object_get(&rect, "height"); hok { h, _ = cdp.integer(hv) }
 	return
@@ -515,7 +514,7 @@ wait_papier_window :: proc(l: ^Live, mapped, focused: bool) -> bool {
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
 		m, f := papier_window(l)
-		if m == mapped && (!mapped || f == focused) { return true }
+		if m == mapped && (!mapped || f == focused) do return true
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 
@@ -526,9 +525,9 @@ wait_papier_window :: proc(l: ^Live, mapped, focused: bool) -> bool {
 @(private = "file")
 papier_window :: proc(s: ^toolbox.Program_Session) -> (mapped, focused: bool) {
 	out, code := run_in(s, "swaymsg", "-r", "-t", "get_tree")
-	if code != 0 { return }
+	if code != 0 do return
 	tree, err := json.parse(out, allocator = context.temp_allocator)
-	if err.kind != .None { return }
+	if err.kind != .None do return
 	sway_walk(tree, &mapped, &focused)
 	return
 }
@@ -536,7 +535,7 @@ papier_window :: proc(s: ^toolbox.Program_Session) -> (mapped, focused: bool) {
 @(private = "file")
 sway_walk :: proc(v: json.Value, mapped, focused: ^bool) {
 	node, ok := v.(json.Object)
-	if !ok { return }
+	if !ok do return
 	if idv, has_id := json.object_get(&node, "app_id"); has_id {
 		if id, is := idv.(json.String); is && id == "papier" {
 			mapped^ = true

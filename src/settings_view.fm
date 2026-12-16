@@ -83,7 +83,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 // A preference was set or reset: papier's settings read again, handed to the watcher; the standard ones are applied by
 // standard_watch already. The preferences' writer saves the file at the next turn of the loop (app_run), off this thread.
 @(private = "file")
-settings_changed :: proc(user: rawptr, name: string) {
+settings_changed :: proc(user: rawptr, _: string) {
 	app := (^App)(user)
 	settings_free(&app.settings)
 	app.settings = prefs_read(&app.prefs)

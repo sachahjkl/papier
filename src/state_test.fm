@@ -21,7 +21,7 @@ the_lists_fold_reads_back :: proc(t: ^testing.T) {
 	folds := [4]ui.Side_Fold {{}, {folded = true}, {narrow = true}, {folded = true, narrow = true}}
 
 	for fold in folds {
-		s := Window_State {side = {width = 300, fold = fold}}
+		s := Window_State {side = {width = 300, .fold}}
 		testing.expect_value(t, state_parse(state_format(s)), s)
 	}
 

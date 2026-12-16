@@ -249,7 +249,7 @@ two_opens_of_a_new_history_both_succeed :: proc(t: ^testing.T) {
 		fsx.remove_tree(dir)
 		start: sync.Wait_Group
 		sync.wait_group_add(&start, 2)
-		a, b := Opener {dir = dir, start = &start}, Opener {dir = dir, start = &start}
+		a, b := Opener {.dir, start = &start}, Opener {.dir, start = &start}
 		ta   := thread.create_and_start_with_poly_data(&a, open_one, context)
 		tb   := thread.create_and_start_with_poly_data(&b, open_one, context)
 		thread.join(ta)
@@ -260,6 +260,6 @@ two_opens_of_a_new_history_both_succeed :: proc(t: ^testing.T) {
 		testing.expectf(t, b.ok, "round {}: the second open: {}", round, b.why)
 		memory.free(a.why, context.allocator)
 		memory.free(b.why, context.allocator)
-		if !a.ok || !b.ok { return }
+		if !a.ok || !b.ok do return
 	}
 }

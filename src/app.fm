@@ -14,7 +14,6 @@ fmt :: #import "std:format"
 #import "std:memory"
 #import "std:os"
 #import "std:slice"
-#import "std:strings"
 time :: #import "std:temporal"
 cli :: #import "trame:cli"
 config :: #import "trame:config"
@@ -157,7 +156,7 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	// window below, before the install's reading can end)
 	prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer)
 	// (general.language is in the registry now, and nothing is shown yet: every text from here on is in its language)
-	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES[:])
+	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
 	config.user_writer_start(&app.prefs_writer, &app.prefs, prefs_file())
 	app.prefs_path = prefs_file(context.allocator)
 	// (no file read here: the user's themes come at the first builds, read by a task)
@@ -464,14 +463,14 @@ PASTE_LOOK_MS :: 20
 // at once.
 @(private = "file")
 app_paste_follow :: proc(app: ^App) {
-	if !app.paste_due { return }
+	if !app.paste_due do return
 	waited  := time.duration_milliseconds(time.monotonic_since(app.paste_asked))
 	windows := platform.toplevels(app.main.win, context.temp_allocator)
 	back    := len(windows) == 0 // (no list: nothing to wait for)
 
 	for t in windows { if t.active && t.app_id != APP_NAME { back = true; break } }
 
-	if !back && waited < PASTE_FOCUS_WAIT_MS { return }
+	if !back && waited < PASTE_FOCUS_WAIT_MS do return
 	app.paste_due = false
 	hk, ok       := platform.hotkey_parse(app.settings.paste_keys)
 	if !ok { log.errorf("papier: paste.keys: {:q} is not a key combination (Ctrl+V, Ctrl+Shift+V, Shift+Insert...)", app.settings.paste_keys); return }
@@ -486,7 +485,7 @@ Toggle_Act :: enum { Show, Raise, Hide }
 // The shortcut's decision. A window shown behind another (the person clicked elsewhere) is what they want back: it
 // comes to the front, as a hidden one is shown. Only the window they are in goes.
 toggle_act :: proc(shown, focused: bool) -> Toggle_Act {
-	if !shown { return .Show }
+	if !shown do return .Show
 	return focused ? .Hide: .Raise
 }
 
@@ -556,7 +555,7 @@ app_hide :: proc(app: ^App) {
 @(private = "file")
 app_hide_now :: proc(app: ^App) {
 	app.hide_due = false
-	if !app.visible { return }
+	if !app.visible do return
 	app_remember(app)
 	host.host_hide(&app.main)
 	app.visible = false
@@ -568,7 +567,7 @@ app_hide_now :: proc(app: ^App) {
 @(private = "file")
 app_remember :: proc(app: ^App) {
 	win := app.main.win
-	if win == nil || !platform.is_window_visible(win) { return }
+	if win == nil || !platform.is_window_visible(win) do return
 	if !app.overlay { prefs_page.placement_keep(&app.placement, &app.prefs, win) }
 	state_write(app)
 }
@@ -577,7 +576,7 @@ app_remember :: proc(app: ^App) {
 @(private = "file")
 app_reload :: proc(app: ^App) {
 	v := watcher_version(&app.watcher)
-	if v == app.seen { return }
+	if v == app.seen do return
 	app.seen = v
 	reader_reload(&app.reader, v)
 }
@@ -623,7 +622,7 @@ app_ocr_follow :: proc(app: ^App) -> bool {
 		}
 	}
 	d, ok := slow_take_ocr(&app.slow)
-	if !ok { return changed }
+	if !ok do return changed
 	defer ocr_done_free(&d)
 	app.ocr_reading = 0
 	switch {
@@ -714,15 +713,15 @@ tray_menu_items :: proc() -> [3]platform.Tray_Menu_Item {
 // it was given.
 @(private = "file")
 app_tray_menu :: proc(app: ^App) {
-	if app.tray == nil { return }
+	if app.tray == nil do return
 	app.tray_language = i18n.version()
 	items := tray_menu_items()
-	platform.tray_set_menu(app.tray, items[:])
+	platform.tray_set_menu(app.tray, items)
 }
 
 @(private = "file")
 app_tray :: proc(app: ^App) {
-	if app.tray == nil { return }
+	if app.tray == nil do return
 	if app.tray_language != i18n.version() { app_tray_menu(app) }
 
 	for e in platform.tray_poll(app.tray) {

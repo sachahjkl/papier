@@ -264,14 +264,14 @@ a_mermaid_block_is_a_diagram :: proc(t: ^testing.T) {
 	id_idx, _ := collections.get(&s.list.at, id)
 	e         := &s.list.entries.data[id_idx]
 	reader_load(&r, e.id, e.key)
-	if !testing.expect(t, shown_wait_loaded(&s, &r, id), "the text comes") { return }
+	if !testing.expect(t, shown_wait_loaded(&s, &r, id), "the text comes") do return
 	testing.expect_value(t, s.loaded.form, Preview_Form.Markdown)
 	d := s.loaded.markdown
-	if !testing.expect(t, d != nil, "its markdown doc is read") { return }
+	if !testing.expect(t, d != nil, "its markdown doc is read") do return
 	mermaid_blocks := 0
 
 	for bl, n in collections.to_slice(&d.blocks) {
-		if bl.kind != .Code || !markdown.is_mermaid(bl.lang) { continue }
+		if bl.kind != .Code || !markdown.is_mermaid(bl.lang) do continue
 		mermaid_blocks += 1
 		code := markdown.block_text(d, n)
 		if mermaid_blocks == 1 {
@@ -366,7 +366,7 @@ shown_take :: proc(s: ^Shown, r: ^Reader) -> bool {
 shown_wait :: proc(s: ^Shown, r: ^Reader, done: proc(s: ^Shown) -> bool) -> bool {
 	for _ in 0..<1000 {
 		shown_take(s, r)
-		if done(s) { return true }
+		if done(s) do return true
 		threads.sleep(2 * time.Millisecond)
 	}
 
@@ -385,7 +385,7 @@ shown_wait_view :: proc(s: ^Shown, r: ^Reader) -> bool {
 shown_wait_loaded :: proc(s: ^Shown, r: ^Reader, id: u64) -> bool {
 	for _ in 0..<1000 {
 		shown_take(s, r)
-		if s.loaded.id == id { return true }
+		if s.loaded.id == id do return true
 		threads.sleep(2 * time.Millisecond)
 	}
 

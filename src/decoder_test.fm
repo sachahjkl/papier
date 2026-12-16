@@ -178,12 +178,12 @@ thumbnails_are_made_for_the_rows_in_view :: proc(t: ^testing.T) {
 
 	for _ in 0..<500 {
 		collections.append_slice(&got, decoder_take_thumbs(&d))
-		if got.count == 3 { break }
+		if got.count == 3 do break
 		threads.sleep(5 * time.Millisecond)
 	}
 
 	testing.expect_value(t, got.count, 3)
-	if got.count != 3 { return }
+	if got.count != 3 do return
 	testing.expect(t, got.data[0].ok && got.data[0].size == {THUMB_PX, THUMB_PX}, "shrunk to THUMB_PX, in the rows' order")
 	testing.expect_value(t, len(got.data[0].rgba), THUMB_PX * THUMB_PX * 4)
 	testing.expect(t, got.data[1].ok && got.data[1].size == {32, 32}, "a small one as it is")

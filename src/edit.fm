@@ -10,7 +10,6 @@
 // Rich text is edited as its text: what is saved is text.
 
 fmt :: #import "std:format"
-#import "std:os"
 #import "std:strings"
 #import "std:text/utf8"
 i18n :: #import "trame:i18n"
@@ -31,7 +30,7 @@ Edit :: struct {
 // Opens the edit view on the text of `e` (text and rich text), the selected entry: at once when the reader has loaded
 // it, else when its text comes (app_follow_reader).
 edit_begin :: proc(app: ^App, e: ^history.Entry) {
-	if e.kind != .Text && e.kind != .Html { return }
+	if e.kind != .Text && e.kind != .Html do return
 	if !loaded_for(app, e) { app.edit.pending = e.id; return }
 	app.edit.pending = 0
 	ui.text_edit_set(&app.edit.area, app.loaded.text)
@@ -41,7 +40,7 @@ edit_begin :: proc(app: ^App, e: ^history.Entry) {
 
 edit_end :: proc(app: ^App) {
 	app.edit.pending = 0
-	if !app.edit.active { return }
+	if !app.edit.active do return
 	app.edit.active = false
 	ui.text_edit_set(&app.edit.area, "")
 	ui.text_edit_clear_history(&app.edit.area)
@@ -51,7 +50,7 @@ edit_copy :: proc(app: ^App) {
 	text := ui.text_edit_string(&app.edit.area)
 	if strings.trim_space(text) == "" { say(app, i18n.tr("Nothing to copy")); return }
 	paste := app.settings.paste_on_select
-	watcher_send(&app.watcher, {verb = .Add_Text, text = text, paste = paste})
+	watcher_send(&app.watcher, {verb = .Add_Text, .text, .paste})
 	edit_end(app)
 	if app.settings.close_on_copy || paste { app_hide(app) } else { announce(app, i18n.tr("Copied")) }
 }
@@ -59,7 +58,7 @@ edit_copy :: proc(app: ^App) {
 edit_save :: proc(app: ^App) {
 	text := ui.text_edit_string(&app.edit.area)
 	if strings.trim_space(text) == "" { say(app, i18n.tr("An empty entry is not saved: remove it instead")); return }
-	watcher_send(&app.watcher, {verb = .Replace_Text, id = app.edit.id, text = text})
+	watcher_send(&app.watcher, {verb = .Replace_Text, id = app.edit.id, .text})
 	edit_end(app)
 	announce(app, i18n.tr("Saved"))
 }

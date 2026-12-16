@@ -44,7 +44,7 @@ read_file_bytes :: proc(allocator: Allocator, path: string) -> ([]u8, bool) {
 run_shots :: proc(args: []string) -> cli.Exit {
 	out := SHOTS_OUT
 	if len(args) == 2 && args[0] == "--out" { out = args[1] }
-	if !papier_build(release = true) { return .Failed }
+	if !papier_build(release = true) do return .Failed
 	s: toolbox.Program_Session
 	defer toolbox.program_session_stop(&s)
 	if why := session_start(&s, SHOTS_DIR, { "appearance.mode\tdark" }); why != "" {
@@ -163,10 +163,10 @@ run_shots :: proc(args: []string) -> cli.Exit {
 		fmt.eprintln("papiertool shots: {}", lwhy)
 		failed = true
 	}
-	if failed { return .Failed }
+	if failed do return .Failed
 
 	// the site shows the same pictures (not pictures written elsewhere: --out leaves the site as it is)
-	if out != SHOTS_OUT { return .Done }
+	if out != SHOTS_OUT do return .Done
 	_ = os.make_directory_all(SHOTS_SITE)
 
 	for name in ([]string { "main", "images", "search", "menu", "edit", "palette", "qr", "markdown", "settings", "light" }) {

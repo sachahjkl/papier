@@ -7,7 +7,6 @@
 
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 #import "std:strings"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
@@ -95,8 +94,8 @@ views_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
 prefs_open :: proc(p: ^config.Prefs, args: []string, descriptions: Allocator = context.allocator) -> (rest: collections.Array(string), problems: collections.Array(string)) {
 	p^ = config.prefs_make()
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
-	config.register(p, PREF_DEFS[:])
-	config.register(p, PREF_DEFS_SYSTEM[:])
+	config.register(p, PREF_DEFS)
+	config.register(p, PREF_DEFS_SYSTEM)
 	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
 	_, file_problems := config.load_file(p, prefs_file(), .User)
 	rest, problems    = config.apply_args(p, args, context.temp_allocator)

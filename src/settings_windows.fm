@@ -4,7 +4,6 @@
 // The preferences of Windows: the system keeps the history (its length, what it records: Settings > System >
 // Clipboard); papier only shows it, at a shortcut of its own.
 
-#import "std:os"
 #import "std:strings"
 config :: #import "trame:config"
 i18n :: #import "trame:i18n"
@@ -21,4 +20,5 @@ prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator =
 }
 
 // The system has one history, and papier no directory of its own for it.
-history_dir :: proc(persist: bool, allocator: Allocator = context.temp_allocator) -> string { return "" }
+@(rodata)
+history_dir: proc(persist: bool, allocator: Allocator = context.temp_allocator) -> string = proc(_: bool, _: Allocator) -> string { return "" }

@@ -56,7 +56,7 @@ entry_menu_open :: proc(app: ^App, e: ^history.Entry, pos: ui.Vec2, from_keyboar
 @(private = "file")
 entry_menu_open_with_chosen :: proc(user: rawptr, _: string, h: desktop.Handler) {
 	app := (^App)(user)
-	if app.menu.id == 0 { return }
+	if app.menu.id == 0 do return
 	reader_job(&app.reader, {kind = .Open_With, id = app.menu.id, handler = h.id})
 }
 
@@ -80,7 +80,7 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 		if n := app.vl.selected.count; n > 1 {
 			item(app, .Copy, fmt.temp(i18n.tr(n, "Copy the {} text as one", "Copy the {} texts as one"), n))
 			ui.menu_separator()
-			if PINS { item(app, .Pin, fmt.temp(i18n.tr(n, "Pin or unpin the {} entry", "Pin or unpin the {} entries"), n)) }
+			#if PINS { item(app, .Pin, fmt.temp(i18n.tr(n, "Pin or unpin the {} entry", "Pin or unpin the {} entries"), n)) }
 			item(app, .Remove, fmt.temp(i18n.tr(n, "Remove the {} entry", "Remove the {} entries"), n))
 			item(app, .Select_One)
 			return
@@ -105,7 +105,7 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 		}
 		item(app, .Save_As)
 		ui.menu_separator()
-		if PINS { item(app, .Pin, e.pinned ?i18n.tr("Unpin"): i18n.tr("Pin")) }
+		#if PINS { item(app, .Pin, e.pinned ?i18n.tr("Unpin"): i18n.tr("Pin")) }
 		item(app, .Remove)
 	}
 }
@@ -128,7 +128,7 @@ copy_new_text :: proc(app: ^App, text: string, message: string, chosen: bool = t
 	// (`chosen`: as an entry chosen, the window goes and the text is pasted where papier was called from; what papier
 	// read for the user (an image's text, a code's content) goes on the clipboard only, the window staying)
 	paste := chosen && app.settings.paste_on_select
-	watcher_send(&app.watcher, {verb = .Add_Text, text = text, paste = paste})
+	watcher_send(&app.watcher, {verb = .Add_Text, .text, .paste})
 	if chosen && (app.settings.close_on_copy || paste) { app_hide(app) }
 	announce(app, "{}", message)
 }
@@ -136,7 +136,7 @@ copy_new_text :: proc(app: ^App, text: string, message: string, chosen: bool = t
 // Puts the entry back on the clipboard (the watcher serves it) and hides the window. `plain`: its text only.
 entry_copy :: proc(app: ^App, id: u64, plain: bool = false) {
 	paste := app.settings.paste_on_select
-	watcher_send(&app.watcher, {verb = plain ? .Copy_Plain: .Copy, id = id, paste = paste})
+	watcher_send(&app.watcher, {verb = plain ? .Copy_Plain: .Copy, .id, .paste})
 	// (a paste goes to the program papier was called from: the window goes first)
 	if app.settings.close_on_copy || paste { app_hide(app) } else { announce(app, i18n.tr("Copied")) }
 }
@@ -148,13 +148,13 @@ entry_open :: proc(app: ^App, e: ^history.Entry) {
 }
 
 entry_open_with :: proc(app: ^App, e: ^history.Entry, handler: string) {
-	reader_job(&app.reader, {kind = .Open_With, id = e.id, handler = handler})
+	reader_job(&app.reader, {kind = .Open_With, id = e.id, .handler})
 }
 
 // The system's dialog, off the window's thread (a modal loop or another process); the reader writes the file the user
 // names. The entry is the one the dialog was asked for, whatever is selected when it answers.
 entry_save_as :: proc(app: ^App, e: ^history.Entry) {
-	if entry_open_rep(e) < 0 { return }
+	if entry_open_rep(e) < 0 do return
 	app.save_id = e.id
 	ui.file_dialog(&app.main.state, .Save, {owner = app.main.win, title = i18n.tr("Save the entry"), suggested_name = entry_file_name(e), overwrite_prompt = true}, entry_save_chosen, app)
 }
@@ -162,7 +162,7 @@ entry_save_as :: proc(app: ^App, e: ^history.Entry) {
 @(private = "file")
 entry_save_chosen :: proc(r: platform.Dialog_Result, user: rawptr) {
 	app := (^App)(user)
-	if r.status != .Chosen || len(r.paths) == 0 { return }
+	if r.status != .Chosen || len(r.paths) == 0 do return
 	reader_job(&app.reader, {kind = .Save_As, id = app.save_id, path = r.paths[0]})
 }
 
@@ -176,7 +176,7 @@ entry_open_rep :: proc(e: ^history.Entry) -> int {
 	case .Html: if at := history.rep_find(e^, HTML_MIME); at >= 0 { return at }
 	}
 
-	for r, i in e.reps { if r.hash == e.key { return i } }
+	for r, i in e.reps { if r.hash == e.key do return i }
 
 	return len(e.reps) > 0 ?0: -1
 }
@@ -227,7 +227,7 @@ extension_of :: proc(mime: string) -> string {
 
 // One line that is an http(s) address.
 is_address :: proc(s: string) -> bool {
-	if strings.contains_any(s, " \t\n") { return false }
+	if strings.contains_any(s, " \t\n") do return false
 	return strings.has_prefix(s, "https://") || strings.has_prefix(s, "http://")
 }
 

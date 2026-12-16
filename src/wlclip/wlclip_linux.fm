@@ -14,10 +14,8 @@
 // `poll_end`. Events update `clipboard` / `primary`; the caller reads them with `take`, then `receive`s what it wants.
 #module wlclip
 
-#import "base:runtime"
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 #import "std:strings"
 #import "std:sys/posix"
 time :: #import "std:temporal"
@@ -67,10 +65,10 @@ Lib :: struct {
 
 @(private)
 lib_load :: proc() -> bool {
-	if lib.handle != nil { return true }
+	if lib.handle != nil do return true
 	h := posix.dlopen("libwayland-client.so.0", posix.RTLD_LOCAL + {.NOW})
 	if h == nil { h = posix.dlopen("libwayland-client.so", posix.RTLD_LOCAL + { .NOW }) }
-	if h == nil { return false }
+	if h == nil do return false
 	sym :: proc(h: posix.Symbol_Table, name: cstring) -> rawptr { return posix.dlsym(h, name) }
 	l := Lib {handle = h}
 	l.display_connect    = transmute(proc "c" (name: cstring) -> Display)(sym(h, "wl_display_connect"))
@@ -231,7 +229,7 @@ disconnect :: proc(c: ^Client) {
 	for w in Which { served_free(c, w) }
 
 	for entry in c.offers.entries {
-		if entry.state != .Occupied { continue }
+		if entry.state != .Occupied do continue
 		mimes := entry.value
 
 		for m in collections.to_slice(&mimes) { memory.free(m, context.allocator) }
@@ -254,7 +252,7 @@ fd :: proc(c: ^Client) -> posix.FD { return posix.FD(lib.display_get_fd(c.displa
 // Before a poll: what is queued is dispatched, the requests are sent. False when the connection is gone.
 poll_begin :: proc(c: ^Client) -> bool {
 	for lib.display_prepare_read(c.display) != 0 {
-		if lib.display_dispatch_pending(c.display) < 0 { return false }
+		if lib.display_dispatch_pending(c.display) < 0 do return false
 	}
 
 	lib.display_flush(c.display)
@@ -264,7 +262,7 @@ poll_begin :: proc(c: ^Client) -> bool {
 // After the poll: `readable` is whether `fd` was. The events read are dispatched. False when the connection is gone.
 poll_end :: proc(c: ^Client, readable: bool) -> bool {
 	if readable {
-		if lib.display_read_events(c.display) < 0 { return false }
+		if lib.display_read_events(c.display) < 0 do return false
 	} else {
 		lib.display_cancel_read(c.display)
 	}
@@ -274,7 +272,7 @@ poll_end :: proc(c: ^Client, readable: bool) -> bool {
 // The selection `w` if it changed since the last call: its offer and MIME types (valid until the next poll_end).
 take :: proc(c: ^Client, w: Which) -> (offer: Proxy, mimes: []string, own, changed: bool) {
 	s := &c.sel[w]
-	if !s.changed { return }
+	if !s.changed do return
 	s.changed = false
 	if s.offer != nil {
 		if list, ok := collections.get(&c.offers, s.offer); ok {
@@ -289,13 +287,13 @@ Receive_Error :: enum u8 { None, Failed, Too_Big, Timeout }
 // Reads the bytes of `mime` of `offer`. The connection keeps being served meanwhile (the offer may be this client's
 // own source, which must answer). Stops past `max_bytes` (0: no limit) or after `wait_ms` without a byte.
 receive :: proc(c: ^Client, offer: Proxy, mime: string, max_bytes: int, wait_ms: int, allocator: Allocator = context.allocator) -> (data: []u8, err: Receive_Error) {
-	if offer == nil { return nil, .Failed }
+	if offer == nil do return nil, .Failed
 	fds: [2]posix.FD
-	if posix.pipe(&fds) != 0 { return nil, .Failed }
+	if posix.pipe(&fds) != 0 do return nil, .Failed
 	read_fd, write_fd := fds[0], fds[1]
 	defer posix.close(read_fd)
 	cmime, _ := strings.clone_to_cstring(mime, context.temp_allocator)
-	lib.proxy_marshal_flags(offer, OFFER_RECEIVE, nil, lib.proxy_get_version(offer), 0, cmime, i32(write_fd))
+	lib.proxy_marshal_flags(offer, OFFER_RECEIVE, nil, lib.proxy_get_version(offer), 0, cmime, write_fd)
 	lib.display_flush(c.display)
 	posix.close(write_fd) // (the compositor has its own copy: ours must go for the read to see the end)
 	buf := collections.array_make(u8, 0, allocator)
@@ -307,15 +305,15 @@ receive :: proc(c: ^Client, offer: Proxy, mime: string, max_bytes: int, wait_ms:
 		pfd := [2]posix.pollfd {{fd = read_fd, events = posix.POLLIN}, {fd = fd(c), events = posix.POLLIN}}
 		n   := posix.poll(&pfd[0], 2, 100)
 		if !poll_end(c, n > 0 && (pfd[1].revents & posix.POLLIN) != 0) { collections.destroy(&buf); return nil, .Failed }
-		if n < 0 { continue }
+		if n < 0 do continue
 		if (pfd[0].revents & (posix.POLLIN | posix.POLLHUP | posix.POLLERR)) == 0 {
 			if time.duration_milliseconds(time.monotonic_since(last)) > f64(wait_ms) { collections.destroy(&buf); return nil, .Timeout }
 			continue
 		}
 		got := posix.read(read_fd, &chunk[0], len(chunk))
 		if got < 0 { collections.destroy(&buf); return nil, .Failed }
-		if got == 0 { return collections.to_slice(&buf), .None }
-		if max_bytes > 0 && buf.count + int(got) > max_bytes { collections.destroy(&buf); return nil, .Too_Big }
+		if got == 0 do return collections.to_slice(&buf), .None
+		if max_bytes > 0 && buf.count + got > max_bytes { collections.destroy(&buf); return nil, .Too_Big }
 		collections.append_slice(&buf, chunk[:got])
 		last = time.monotonic_now()
 	}
@@ -324,12 +322,12 @@ receive :: proc(c: ^Client, offer: Proxy, mime: string, max_bytes: int, wait_ms:
 // Takes the selection `w` and serves `reps` (copied) until another client takes it. Several MIME types may name the
 // same bytes (aliases): give each its own Served.
 set_selection :: proc(c: ^Client, reps: []Served, w: Which = .Clipboard) -> bool {
-	if c.manager == nil || len(reps) == 0 { return false }
-	if w == .Primary && !has_primary(c) { return false }
+	if c.manager == nil || len(reps) == 0 do return false
+	if w == .Primary && !has_primary(c) do return false
 	t := &tables[c.protocol]
 	served_free(c, w)
 	src := lib.proxy_marshal_flags(c.manager, MANAGER_CREATE_DATA_SOURCE, &t.source, lib.proxy_get_version(c.manager), 0, nil)
-	if src == nil { return false }
+	if src == nil do return false
 	lib.proxy_add_listener(src, &source_listener, c)
 	out, _ := memory.make_slice(Served, len(reps), context.allocator)
 
@@ -377,7 +375,7 @@ Registry_Listener :: struct {
 @(private) registry_listener := Registry_Listener {on_global, on_global_remove}
 
 @(private)
-on_global :: proc "c" (data: rawptr, r: Proxy, name: u32, iface: cstring, version: u32) {
+on_global :: proc "c" (data: rawptr, _: Proxy, name: u32, iface: cstring, version: u32) {
 	c := (^Client)(data)
 	switch string(iface) {
 	case "wl_seat": if c.seat_name == 0 { c.seat_name = name }
@@ -387,7 +385,7 @@ on_global :: proc "c" (data: rawptr, r: Proxy, name: u32, iface: cstring, versio
 }
 
 @(private)
-on_global_remove :: proc "c" (data: rawptr, r: Proxy, name: u32) {}
+on_global_remove :: proc "c" (_: rawptr, _: Proxy, _: u32) {}
 
 @(private)
 Device_Listener :: struct {
@@ -412,7 +410,7 @@ Source_Listener :: struct {
 @(private) source_listener := Source_Listener {on_send, on_cancelled}
 
 @(private)
-on_data_offer :: proc "c" (data: rawptr, d: Proxy, offer: Proxy) {
+on_data_offer :: proc "c" (data: rawptr, _: Proxy, offer: Proxy) {
 	c      := (^Client)(data)
 	context = c.ctx
 	lib.proxy_add_listener(offer, &offer_listener, c)
@@ -434,7 +432,7 @@ selection_set :: proc(c: ^Client, w: Which, offer: Proxy) {
 	if s.offer != nil && s.offer != offer { offer_drop(c, s.offer) }
 	// The compositor cancels the source it replaces before it names the new selection: a source still held now is
 	// the one this offer comes from.
-	s^ = {offer = offer, own = c.source[w] != nil, changed = true}
+	s^ = {.offer, own = c.source[w] != nil, changed = true}
 }
 
 @(private)
@@ -449,21 +447,21 @@ offer_drop :: proc(c: ^Client, offer: Proxy) {
 }
 
 @(private)
-on_selection :: proc "c" (data: rawptr, d: Proxy, offer: Proxy) {
+on_selection :: proc "c" (data: rawptr, _: Proxy, offer: Proxy) {
 	c      := (^Client)(data)
 	context = c.ctx
 	selection_set(c, .Clipboard, offer)
 }
 
 @(private)
-on_primary_selection :: proc "c" (data: rawptr, d: Proxy, offer: Proxy) {
+on_primary_selection :: proc "c" (data: rawptr, _: Proxy, offer: Proxy) {
 	c      := (^Client)(data)
 	context = c.ctx
 	selection_set(c, .Primary, offer)
 }
 
 @(private)
-on_finished :: proc "c" (data: rawptr, d: Proxy) { (^Client)(data).finished = true }
+on_finished :: proc "c" (data: rawptr, _: Proxy) { (^Client)(data).finished = true }
 
 @(private)
 on_send :: proc "c" (data: rawptr, s: Proxy, mime: cstring, fd: i32) {
@@ -472,7 +470,7 @@ on_send :: proc "c" (data: rawptr, s: Proxy, mime: cstring, fd: i32) {
 	defer posix.close(posix.FD(fd))
 
 	for w in Which {
-		if c.source[w] != s { continue }
+		if c.source[w] != s do continue
 
 		for r in c.served[w] {
 			if r.mime == string(mime) { write_all(posix.FD(fd), r.data, c.write_ms); return }
@@ -494,10 +492,10 @@ write_all :: proc(fd: posix.FD, data: []u8, wait_ms: int) {
 	at := 0
 
 	for at < len(data) {
-		pfd := posix.pollfd {fd = fd, events = posix.POLLOUT}
+		pfd := posix.pollfd {.fd, events = posix.POLLOUT}
 		if posix.poll(&pfd, 1, i32(wait_ms)) <= 0 || (pfd.revents & (posix.POLLERR | posix.POLLHUP)) != 0 { return }
 		n := posix.write(fd, raw_data(data[at:]), uint(min(PIPE_CHUNK_BYTES, len(data) - at)))
-		if n <= 0 { return }
-		at += int(n)
+		if n <= 0 do return
+		at += n
 	}
 }

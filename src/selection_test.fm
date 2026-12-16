@@ -26,7 +26,7 @@ the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
 
 	for i in 0..<4 {
 		id := u64(101 + i)
-		collections.append(&app.list.entries, history.Entry {id = id, kind = i == 3 ?history.Kind.Image: history.Kind.Text, preview = "x"})
+		collections.append(&app.list.entries, history.Entry {.id, kind = i == 3 ?history.Kind.Image: history.Kind.Text, preview = "x"})
 		collections.set(&app.list.at, id, i)
 		collections.append(&app.shown, i)
 		collections.append(&app.ids, id)

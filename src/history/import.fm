@@ -13,7 +13,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
-#import "std:os"
 #import "std:strings"
 #import "std:text/strconv"
 #import "trame:fsx"
@@ -30,28 +29,27 @@ OLD_INDEX_MAGIC :: "papier-index 1"
 import_old :: proc(s: ^Store, dir: string) -> (imported: int, ok: bool) {
 	index_path := strings.concatenate([]string {dir, "/", OLD_INDEX_FILE}, context.temp_allocator) or_else ""
 	text, read := fsx.read_all(index_path, context.temp_allocator)
-	if !read { return 0, true } // (none)
+	if !read do return 0, true // (none)
 	old := parse_old_index(string(text))
-	if !begin(s) { return 0, false }
+	if !begin(s) do return 0, false
 	next    := meta_next_id(s)
 	written := true
 
 	for e in old {
-		if row_exists(s, "SELECT 1 FROM entries WHERE key = ?", e.key) { continue }
+		if row_exists(s, "SELECT 1 FROM entries WHERE key = ?", e.key) do continue
 		reps := collections.array_make(Rep, 0, context.temp_allocator)
 		body := e.preview
 
 		for r in e.reps {
-			data, found := fsx.read_all(fmt.temp("{}/{}/{:016x}", dir, OLD_BLOBS_DIR, r.hash), context.temp_allocator)
-			if !found { continue }
+			data := fsx.read_all(fmt.temp("{}/{}/{:016x}", dir, OLD_BLOBS_DIR, r.hash), context.temp_allocator) or_continue
 			if !sqlite.run_sql(s.db, "INSERT OR IGNORE INTO blobs (hash, data) VALUES (?, ?)", r.hash, data) { written = false; break }
 			collections.append(&reps, r)
 			// the whole text, for the search
 			if e.kind == .Text && strings.has_prefix(r.mime, "text/plain") { body = string(data) }
 		}
 
-		if !written { break }
-		if reps.count == 0 { continue }
+		if !written do break
+		if reps.count == 0 do continue
 		n     := e
 		n.reps = collections.to_slice(&reps)
 		if n.id == 0 || row_exists(s, "SELECT 1 FROM entries WHERE id = ?", n.id) { next += 1; n.id = next }
@@ -61,7 +59,7 @@ import_old :: proc(s: ^Store, dir: string) -> (imported: int, ok: bool) {
 	}
 
 	written = written && sqlite.run_sql(s.db, "INSERT OR REPLACE INTO meta (k, v) VALUES ('next_id', ?)", next)
-	if !end(s, written) { return 0, false }
+	if !end(s, written) do return 0, false
 	fsx.delete_file(index_path)
 	fsx.remove_tree(strings.concatenate([]string {dir, "/", OLD_BLOBS_DIR}, context.temp_allocator) or_else "")
 	return imported, true
@@ -70,7 +68,7 @@ import_old :: proc(s: ^Store, dir: string) -> (imported: int, ok: bool) {
 @(private = "file")
 meta_next_id :: proc(s: ^Store) -> (next: u64) {
 	q, ok := sqlite.prepare(s.db, "SELECT max(coalesce((SELECT v FROM meta WHERE k = 'next_id'), 0), coalesce((SELECT max(id) FROM entries), 0))")
-	if !ok { return 0 }
+	if !ok do return 0
 	defer sqlite.finalize(q)
 	if sqlite.step(q) { next = sqlite.column_u64(q, 0) }
 	return
@@ -78,8 +76,7 @@ meta_next_id :: proc(s: ^Store) -> (next: u64) {
 
 @(private = "file")
 row_exists :: proc(s: ^Store, sql: string, arg: u64) -> bool {
-	q, ok := sqlite.prepare(s.db, sql, arg)
-	if !ok { return false }
+	q := sqlite.prepare(s.db, sql, arg) or_return
 	defer sqlite.finalize(q)
 	return sqlite.step(q)
 }
@@ -105,7 +102,7 @@ parse_old_index :: proc(text: string) -> []Entry {
 	for line in strings.lines_iterator(&rest) {
 		if first {
 			first = false
-			if line != OLD_INDEX_MAGIC { return nil }
+			if line != OLD_INDEX_MAGIC do return nil
 			continue
 		}
 		f, _ := strings.split(line, "\t", context.temp_allocator)
@@ -116,13 +113,13 @@ parse_old_index :: proc(text: string) -> []Entry {
 			t, ok2    := strconv.parse_i64(f[2])
 			key, ok3  := strconv.parse_u64(f[5], 16)
 			kind, ok4 := kind_of(f[4])
-			if !(ok1 && ok2 && ok3 && ok4) { continue }
-			cur = Entry {id = id, time_ms = t, pinned = f[3] == "1", kind = kind, key = key, preview = unescape(f[6])}
+			if !(ok1 && ok2 && ok3 && ok4) do continue
+			cur = Entry {.id, time_ms = t, pinned = f[3] == "1", .kind, .key, preview = unescape(f[6])}
 		case len(f) == 4 && f[0] == "R":
-			if cur == nil { continue }
+			if cur == nil do continue
 			h, ok1 := strconv.parse_u64(f[1], 16)
 			n, ok2 := strconv.parse_int(f[2])
-			if !(ok1 && ok2) { continue }
+			if !(ok1 && ok2) do continue
 			collections.append(&reps, Rep {unescape(f[3]), h, n})
 		}
 	}

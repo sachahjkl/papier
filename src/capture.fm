@@ -5,19 +5,18 @@
 // entry is served under when it goes back on the clipboard.
 
 fmt :: #import "std:format"
-#import "std:os"
 #import "std:strings"
 #import "trame:platform"
 #import "history"
 
 // The text types, best first. The first is the one an entry stores; the others are aliases for older programs (X11
 // through XWayland).
-TEXT_MIMES :: [5]string {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"}
+TEXT_MIMES :: ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"]
 TEXT_MIME :: "text/plain;charset=utf-8"
 HTML_MIME :: "text/html"
-FILES_MIMES :: [2]string {"text/uri-list", "x-special/gnome-copied-files"}
+FILES_MIMES :: ["text/uri-list", "x-special/gnome-copied-files"]
 // Image types, best first: one is kept as offered (PNG keeps alpha; a screenshot tool or a browser offers PNG).
-IMAGE_MIMES :: [7]string {"image/png", "image/webp", "image/jpeg", "image/gif", "image/bmp", "image/x-bmp", "image/svg+xml"}
+IMAGE_MIMES :: ["image/png", "image/webp", "image/jpeg", "image/gif", "image/bmp", "image/x-bmp", "image/svg+xml"]
 // What KeePassXC and other password managers set on a secret (KDE's convention).
 SECRET_HINT_MIME :: "x-kde-passwordManagerHint"
 
@@ -48,16 +47,16 @@ plan_capture :: proc(offered: []string, o: Capture_Options) -> (p: Plan) {
 	add :: proc(p: ^Plan, read, store: string) { p.wanted[p.count] = { read, store }; p.count += 1 }
 	if o.files {
 		files := FILES_MIMES
-		if m := first_of(offered, files[:]); m != "" { add(&p, m, m) }
+		if m := first_of(offered, files); m != "" { add(&p, m, m) }
 	}
 	if o.text {
 		texts := TEXT_MIMES
-		if m := first_of(offered, texts[:]); m != "" { add(&p, m, TEXT_MIME) }
+		if m := first_of(offered, texts); m != "" { add(&p, m, TEXT_MIME) }
 	}
 	if o.html && has_mime(offered, HTML_MIME) { add(&p, HTML_MIME, HTML_MIME) }
 	if o.image {
 		images := IMAGE_MIMES
-		m      := first_of(offered, images[:])
+		m      := first_of(offered, images)
 		if m == "" { for x in offered { if strings.has_prefix(x, "image/") { m = x; break } } }
 		if m != "" { add(&p, m, m) }
 	}
@@ -71,7 +70,7 @@ classify :: proc(reps: []history.Rep_Data, allocator: Allocator = context.temp_a
 	files, text, html, image := -1, -1, -1, -1
 
 	for r, i in reps {
-		if len(r.data) == 0 { continue }
+		if len(r.data) == 0 do continue
 		switch {
 		case r.mime == TEXT_MIME: text = i
 		case r.mime == HTML_MIME: html = i
@@ -85,7 +84,7 @@ classify :: proc(reps: []history.Rep_Data, allocator: Allocator = context.temp_a
 	switch {
 	case files >= 0:
 		paths := platform.uri_list_to_paths(string(reps[files].data), allocator)
-		if len(paths) == 0 { break }
+		if len(paths) == 0 do break
 		return .Files, files, strings.join(paths, "\n", allocator) or_else "", true
 	case text >= 0 && strings.trim_space(string(reps[text].data)) != "":
 		return html >= 0 ? .Html: .Text, text, string(reps[text].data), true
@@ -101,7 +100,7 @@ classify :: proc(reps: []history.Rep_Data, allocator: Allocator = context.temp_a
 
 // The types an entry goes back on the clipboard under: each stored type, and the aliases of its text.
 served_mimes :: proc(rep_mime: string) -> []string {
-	if rep_mime == TEXT_MIME { return text_aliases[:] }
+	if rep_mime == TEXT_MIME do return text_aliases[:]
 	return nil
 }
 
@@ -109,17 +108,17 @@ served_mimes :: proc(rep_mime: string) -> []string {
 
 is_files_mime :: proc(m: string) -> bool {
 	files := FILES_MIMES
-	return has_mime(files[:], m)
+	return has_mime(files, m)
 }
 
 has_mime :: proc(list: []string, m: string) -> bool {
-	for x in list { if x == m { return true } }
+	for x in list { if x == m do return true }
 
 	return false
 }
 
 first_of :: proc(offered, wanted: []string) -> string {
-	for w in wanted { if has_mime(offered, w) { return w } }
+	for w in wanted { if has_mime(offered, w) do return w }
 
 	return ""
 }
@@ -142,7 +141,7 @@ strip_tags :: proc(html: string, allocator: Allocator = context.temp_allocator) 
 		c := html[i]
 		if c == '<' {
 			end := strings.index_byte(html[i:], '>')
-			if end < 0 { break }
+			if end < 0 do break
 			if !inline_tag(html[i + 1:i + end]) { blank = strings.builder_len(&b) > 0 }
 			i += end
 			continue

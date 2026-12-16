@@ -8,7 +8,6 @@
 
 #import "std:collections"
 #import "std:memory"
-#import "std:os"
 #import "std:strings"
 #import "trame:draw"
 #import "trame:render"
@@ -34,7 +33,7 @@ Thumb_Texture :: struct {
 
 @(private = "file")
 thumbs_ensure :: proc(t: ^Thumbs) {
-	if t.ready { return }
+	if t.ready do return
 	t.kept      = collections.map_make(u64, Thumb_Texture, 0, context.allocator)
 	t.failed    = collections.map_make(u64, bool, 0, context.allocator)
 	t.asks      = collections.array_make(Thumb_Ask, 0, context.allocator)
@@ -44,7 +43,7 @@ thumbs_ensure :: proc(t: ^Thumbs) {
 
 thumbs_destroy :: proc(app: ^App) {
 	t := &app.thumbs
-	if !t.ready { return }
+	if !t.ready do return
 
 	for entry in t.kept.entries { if entry.state == .Occupied { render.destroy_texture(&app.shared.r, entry.value.tex) } }
 
@@ -57,7 +56,7 @@ thumbs_destroy :: proc(app: ^App) {
 
 // The image representation of an entry (-1: none).
 image_rep :: proc(e: ^history.Entry) -> int {
-	for r, i in e.reps { if strings.has_prefix(r.mime, "image/") { return i } }
+	for r, i in e.reps { if strings.has_prefix(r.mime, "image/") do return i }
 
 	return -1
 }
@@ -82,11 +81,11 @@ thumb_mark :: proc(app: ^App, e: ^history.Entry, width: f32) -> bool {
 	#partial switch e.kind {
 	case .Image:
 		at = image_rep(e)
-		if at < 0 { return false }
+		if at < 0 do return false
 		key = e.reps[at].hash
 	case .Files:
 		path = entry_file_name(e) // (the first file; a row in view: one hash of a path per build)
-		if path == "" { return false }
+		if path == "" do return false
 		key = file_thumb_key(path)
 	case:
 		return false
@@ -101,7 +100,7 @@ thumb_mark :: proc(app: ^App, e: ^history.Entry, width: f32) -> bool {
 		ui.custom("thumb", thumb_draw, d)
 		return true
 	}
-	if collections.has(&t.failed, key) { return false }
+	if collections.has(&t.failed, key) do return false
 	if e.kind == .Image {
 		collections.append(&t.asks, Thumb_Ask {key, app.list.dir, e.reps[at].mime})
 	} else {
@@ -112,7 +111,7 @@ thumb_mark :: proc(app: ^App, e: ^history.Entry, width: f32) -> bool {
 
 // At the end of the list's build: the rows in view that want a thumbnail, to the decoder and to the slow worker.
 thumbs_end :: proc(app: ^App) {
-	if !app.thumbs.ready { return }
+	if !app.thumbs.ready do return
 	decoder_want_thumbs(&app.decoder, collections.to_slice(&app.thumbs.asks))
 	slow_want_file_thumbs(&app.slow, collections.to_slice(&app.thumbs.file_asks))
 }
@@ -131,7 +130,7 @@ thumbs_take :: proc(app: ^App) -> bool {
 	for &m in collections.to_slice(&made) {
 		defer thumb_free(&m)
 		if !m.ok { collections.set(&t.failed, m.hash, true); continue }
-		if collections.has(&t.kept, m.hash) { continue }
+		if collections.has(&t.kept, m.hash) do continue
 		tex := render.create_texture_rgba(&app.shared.r, m.size.x, m.size.y)
 		render.update_texture_rgba(&app.shared.r, tex, 0, 0, m.size.x, m.size.y, m.rgba)
 		collections.set(&t.kept, m.hash, Thumb_Texture {tex, {f32(m.size.x), f32(m.size.y)}, t.build})
@@ -162,7 +161,7 @@ thumb_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	r      := b.rect
 	margin := (r.max.y - r.min.y) * THUMB_MARGIN
 	room   := r.max - r.min - {2 * margin, 2 * margin}
-	if room.x <= 0 || room.y <= 0 || d.size.x <= 0 || d.size.y <= 0 { return }
+	if room.x <= 0 || room.y <= 0 || d.size.x <= 0 || d.size.y <= 0 do return
 	size := d.size * min(room.x / d.size.x, room.y / d.size.y)
 	at   := r.min + {margin, margin} + (room - size) * 0.5
 	draw.image(dc, d.tex, {at, at + size}, radius = min(size.x, size.y) * 0.12)

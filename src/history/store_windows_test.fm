@@ -12,7 +12,7 @@ time :: #import "std:temporal"
 
 // The classification of the test: a text is a text, its preview its words.
 @(private = "file")
-classify_text :: proc(reps: []Rep_Data, allocator: Allocator = context.temp_allocator) -> (kind: Kind, main: int, preview: string, ok: bool) {
+classify_text :: proc(reps: []Rep_Data, _: Allocator = context.temp_allocator) -> (kind: Kind, main: int, preview: string, ok: bool) {
 	for r, i in reps { if strings.has_prefix(r.mime, "text/plain") { return .Text, i, string(r.data), true } }
 
 	return .Other, -1, "", false

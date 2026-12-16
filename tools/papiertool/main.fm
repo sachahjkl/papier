@@ -64,12 +64,12 @@ commands :: proc() -> []toolbox.Command {
 	p := project()
 	// Keep the licences with the same toolkit and runtime that built the executable.
 	files := collections.array_make([2]string, 6, context.temp_allocator)
-	collections.append_slice(&files, [][2]string {
+	_ = collections.append_slice(&files, [][2]string {
 			{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
 			{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
 		})
 	#if target.OS == .Windows {
-		collections.append(&files, [2]string {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
+		_ = collections.append(&files, [2]string {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
 	}
 	r := release.commands({
 			project = p, dist = "build/dist", files = collections.to_slice(&files),
@@ -78,7 +78,7 @@ commands :: proc() -> []toolbox.Command {
 		})
 	b    := papier_build_commands()
 	list := collections.array_make(toolbox.Command, 16, context.temp_allocator)
-	collections.append_slice(&list, []toolbox.Command {
+	_ = collections.append_slice(&list, []toolbox.Command {
 			b[0], b[1], b[2],
 			toolbox.logo_command(logo()),
 			r[0], r[1], r[2],
@@ -92,10 +92,10 @@ commands :: proc() -> []toolbox.Command {
 			site_command(),
 		})
 	l := toolbox.licence_commands(LICENCE_TOOL)
-	collections.append_slice(&list, []toolbox.Command {l[0], l[1]})
+	_ = collections.append_slice(&list, []toolbox.Command {l[0], l[1]})
 	// (the real program in a sway nobody sees: Linux)
 	#if target.OS == .Linux {
-		collections.append_slice(&list, []toolbox.Command {
+		_ = collections.append_slice(&list, []toolbox.Command {
 				toolbox.Command {name = "shots", usage = "[--out folder]: the pictures of the README and the site, the program's own frames in a sway nobody sees", run = run_shots},
 				toolbox.Command {name = "live", usage = "[--keep] [--no-build]: the real program in a sway nobody sees: copies of each kind, a secret, the window hidden and shown", run = run_live},
 			})

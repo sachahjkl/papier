@@ -125,8 +125,8 @@ reload :: proc(s: ^Store) {
 				kind = Kind(clamp(sqlite.column_i64(q, 3), 0, i64(Kind.Other))), key = sqlite.column_u64(q, 4),
 				preview = strings.clone(sqlite.column_text(q, 5), context.allocator) or_else "",
 			}
-			collections.set(&at, e.id, s.entries.count)
-			collections.append(&s.entries, e)
+			_ = collections.set(&at, e.id, s.entries.count)
+			_ = collections.append(&s.entries, e)
 			s.next_id = max(s.next_id, e.id)
 		}
 
@@ -139,10 +139,10 @@ reload :: proc(s: ^Store) {
 			if !collections.has(&at, id) do continue
 			list := collections.get_ptr(&reps, id)
 			if list == nil {
-				collections.set(&reps, id, collections.array_make(Rep, 0, context.temp_allocator))
+				_ = collections.set(&reps, id, collections.array_make(Rep, 0, context.temp_allocator))
 				list = collections.get_ptr(&reps, id)
 			}
-			collections.append(list, Rep {strings.clone(sqlite.column_text(q, 1), context.allocator) or_else "", sqlite.column_u64(q, 2), int(sqlite.column_i64(q, 3))})
+			_ = collections.append(list, Rep {strings.clone(sqlite.column_text(q, 1), context.allocator) or_else "", sqlite.column_u64(q, 2), int(sqlite.column_i64(q, 3))})
 		}
 
 		sqlite.finalize(q)
@@ -230,7 +230,7 @@ add :: proc(s: ^Store, reps: []Rep_Data, main: int, kind: Kind, preview: string,
 		entry_free(&s.entries.data[at])
 		collections.ordered_remove(&s.entries, at)
 	}
-	collections.insert(&s.entries, 0, e)
+	_ = collections.insert(&s.entries, 0, e)
 	return e.id, true
 }
 
@@ -241,7 +241,7 @@ touch :: proc(s: ^Store, id: u64, now_ms: i64) -> bool {
 	e        := s.entries.data[at]
 	e.time_ms = now_ms
 	collections.ordered_remove(&s.entries, at)
-	collections.insert(&s.entries, 0, e)
+	_ = collections.insert(&s.entries, 0, e)
 	return true
 }
 
@@ -290,7 +290,7 @@ remove_where :: proc(s: ^Store, drop: proc(e: Entry, kept: ^int, data: rawptr) -
 	ids  := collections.array_make(u64, 0, context.temp_allocator)
 	kept := 0
 
-	for e in collections.to_slice(&s.entries) { if drop(e, &kept, data) { collections.append(&ids, e.id) } }
+	for e in collections.to_slice(&s.entries) { if drop(e, &kept, data) { _ = collections.append(&ids, e.id) } }
 
 	if ids.count == 0 || !begin(s) do return 0
 	ok := true
@@ -401,14 +401,14 @@ search :: proc(s: ^Store, words: []string, allocator: Allocator = context.temp_a
 
 	for w in words {
 		if len(w) < SEARCH_WORD_MIN do continue
-		if used { strings.builder_write_string(&b, " AND ") }
+		if used { _, _ = strings.builder_write_string(&b, " AND ") }
 		used = true
 		// a phrase of one word: its quotes doubled (FTS5's string)
-		strings.builder_write_byte(&b, '"')
+		_ = strings.builder_write_byte(&b, '"')
 
-		for i in 0..<len(w) { if w[i] == '"' { strings.builder_write_byte(&b, '"') }; strings.builder_write_byte(&b, w[i]) }
+		for i in 0..<len(w) { if w[i] == '"' { _ = strings.builder_write_byte(&b, '"') }; _ = strings.builder_write_byte(&b, w[i]) }
 
-		strings.builder_write_byte(&b, '"')
+		_ = strings.builder_write_byte(&b, '"')
 	}
 
 	ids = collections.map_make(u64, bool, 0, allocator)
@@ -417,7 +417,7 @@ search :: proc(s: ^Store, words: []string, allocator: Allocator = context.temp_a
 	if !ok do return
 	defer sqlite.finalize(q)
 
-	for sqlite.step(q) { collections.set(&ids, sqlite.column_u64(q, 0), true) }
+	for sqlite.step(q) { _ = collections.set(&ids, sqlite.column_u64(q, 0), true) }
 
 	return
 }

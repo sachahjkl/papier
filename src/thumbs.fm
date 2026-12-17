@@ -102,9 +102,9 @@ thumb_mark :: proc(app: ^App, e: ^history.Entry, width: f32) -> bool {
 	}
 	if collections.has(&t.failed, key) do return false
 	if e.kind == .Image {
-		collections.append(&t.asks, Thumb_Ask {key, app.list.dir, e.reps[at].mime})
+		_ = collections.append(&t.asks, Thumb_Ask {key, app.list.dir, e.reps[at].mime})
 	} else {
-		collections.append(&t.file_asks, File_Thumb_Ask {key, path})
+		_ = collections.append(&t.file_asks, File_Thumb_Ask {key, path})
 	}
 	return false
 }
@@ -122,18 +122,18 @@ thumbs_take :: proc(app: ^App) -> bool {
 	images := decoder_take_thumbs(&app.decoder)
 	files  := slow_take_file_thumbs(&app.slow)
 	made   := collections.array_make(Thumb, len(images) + len(files), context.temp_allocator)
-	collections.append_slice(&made, images)
-	collections.append_slice(&made, files)
+	_ = collections.append_slice(&made, images)
+	_ = collections.append_slice(&made, files)
 	t := &app.thumbs
 	if made.count > 0 { thumbs_ensure(t) }
 
 	for &m in collections.to_slice(&made) {
 		defer thumb_free(&m)
-		if !m.ok { collections.set(&t.failed, m.hash, true); continue }
+		if !m.ok { _ = collections.set(&t.failed, m.hash, true); continue }
 		if collections.has(&t.kept, m.hash) do continue
 		tex := render.create_texture_rgba(&app.shared.r, m.size.x, m.size.y)
 		render.update_texture_rgba(&app.shared.r, tex, 0, 0, m.size.x, m.size.y, m.rgba)
-		collections.set(&t.kept, m.hash, Thumb_Texture {tex, {f32(m.size.x), f32(m.size.y)}, t.build})
+		_ = collections.set(&t.kept, m.hash, Thumb_Texture {tex, {f32(m.size.x), f32(m.size.y)}, t.build})
 	}
 
 	for t.kept.count > THUMBS_KEPT {

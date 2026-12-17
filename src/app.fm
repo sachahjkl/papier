@@ -30,6 +30,7 @@ ocr :: #import "trame:ocr"
 #import "trame:platform"
 prefs_page :: #import "trame:prefs_page"
 #import "trame:render"
+timefmt :: #import "trame:timefmt"
 #import "trame:ui"
 papier_update :: #import "update"
 
@@ -93,6 +94,7 @@ App :: struct {
 	list_next: History_List, // a newer list, while it waits for the view of the newest query (has_list_next)
 	has_list_next: bool,
 	seen: u64, // the watcher's version last asked of the reader
+	age_clock: i64, // the wall time captured for the next frame
 	exit: cli.Exit,
 
 	// the interface
@@ -236,12 +238,14 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	if !hidden { app_show(app) }
 	if setup_asked { setup_open(app) }
 
+	_ = ui.chores()
 	for !app.quit {
+		sent := watcher_flush(&app.watcher)
 		if app.visible {
-			host.hosts_wait({h})
+			if sent { host.hosts_wait({h}) }
 		} else {
 			// (a paste waiting for the focus: woken to look again, at most PASTE_LOOK_MS later)
-			platform.wait_event(win, app.paste_due ?PASTE_LOOK_MS: 0)
+			platform.wait_event(win, app.paste_due || !sent ?PASTE_LOOK_MS: 0)
 
 			// (what came while hidden is nothing for the interface, but the shortcut)
 			for e in platform.poll_events(win, false) { if e.kind == .Hotkey { app_toggle(app) } }
@@ -261,7 +265,11 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 		// (a window the compositor asked to close still has its frame: host_frame takes the close back and calls
 		// close_asked, which hides it. Skipped, the close stayed, every wait ended at once, and the loop spun without
 		// a frame to free its temporary memory)
-		if app.visible && !app.hide_due && !app.quit { host.host_frame(h) }
+		if app.visible && !app.hide_due && !app.quit {
+			monotonic_ms := i64(time.monotonic_now()) / i64(time.Millisecond)
+			app.age_clock = timefmt.utc_at_monotonic_ms(monotonic_ms)
+			host.host_frame(h)
+		}
 		// (the fold or the width the frame changed: a write is the reader's, never the build's)
 		if app.state_due { app.state_due = false; state_write(app) }
 		drag_run(app)
@@ -396,7 +404,7 @@ app_input :: proc(h: ^host.Host, events: []platform.Event) -> []platform.Event {
 
 	for e in events {
 		if e.kind == .Hotkey { app_toggle(app); continue }
-		collections.append(&out, e)
+		_ = collections.append(&out, e)
 	}
 
 	return collections.to_slice(&out)

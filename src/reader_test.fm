@@ -292,6 +292,21 @@ a_mermaid_block_is_a_diagram :: proc(t: ^testing.T) {
 ////////////////////////////////
 // What the tests share
 
+@(test)
+reader_stop_finishes_writes_in_order :: proc(t: ^testing.T) {
+	store, dir := reader_test_store(t, "writes")
+	defer reader_test_store_free(&store, dir)
+	path := fmt.temp("{}/state", dir)
+	r: Reader
+	reader_start(&r, nil, dir)
+	reader_job(&r, {kind = .Write, .path, data = transmute([]u8) string("old")})
+	reader_job(&r, {kind = .Write, .path, data = transmute([]u8) string("new")})
+	reader_stop(&r)
+	text, err := os.read_entire_file(path, context.temp_allocator)
+	testing.expect(t, err == .None)
+	testing.expect_value(t, string(text), "new")
+}
+
 // What the window would show: the list, the one that waits for its view, the rows, the last entry loaded.
 @(private = "file")
 Shown :: struct {
@@ -351,7 +366,7 @@ shown_take :: proc(s: ^Shown, r: ^Reader) -> bool {
 			s.shown, s.ids = v.shown, v.ids
 			v.shown, v.ids = {}, {}
 			s.view_serial, s.applied_seq, s.has_view = v.serial, v.seq, true
-			collections.append(&s.applied, v.seq)
+			_ = collections.append(&s.applied, v.seq)
 		}
 	}
 	if res.has_loaded {

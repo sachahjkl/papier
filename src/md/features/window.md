@@ -10,7 +10,14 @@ date. These rules keep what the window shows consistent.
 - A new list comes with its view, in one hold of the mailbox: the window never shows the view of one list with another.
 - An entry the user removes leaves the reader's list at once, and the view comes again without it. The window does not
   wait for the watcher's transaction to see it go.
-- A request to the reader never waits: the window takes the mailbox's mutex for a copy, never for a search.
+- The window publishes reader requests to a lock-free inbox. One scheduled run takes each batch in submission order.
+  The reader keeps the newest query and preview request. At shutdown it finishes queued writes before closing the store.
+- The reader publishes results under the mailbox mutex. It does not hold that mutex while searching or reading a file.
+- The decoder takes the newest preview request and visible thumbnail list from separate slots. It takes neither
+  from the window while decoding an image.
+- Clipboard actions enter a FIFO inbox. A worker wakes the clipboard watcher, so a frame never signals its
+  system handle or takes the watcher's mutex.
+- The list and preview use the wall-clock sample from Trame's time worker to format entry ages.
 
 ## The search
 

@@ -1,6 +1,6 @@
 #module papier
 
-// Images are decoded by a job on a pool of one thread of their own (trame:tasks): a 4K screenshot takes about 180 ms to
+// Images are decoded on a pool of one thread of their own (trame:tasks): a 4K screenshot takes about 180 ms to
 // decode, and the selection must move at once. The window asks for one picture at a time and the newest ask wins: a
 // selection that passes over ten images decodes the last one only. When a picture is ready, the decoder wakes the
 // window, which makes its texture.
@@ -10,6 +10,7 @@
 //
 // The preview's picture is also read for a QR code (a screenshot of a code, a ticket): its text comes with the picture.
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -24,20 +25,19 @@ tasks :: #import "trame:tasks"
 
 Decoder :: struct {
 	pool:     tasks.Pool, // one thread: a decode never waits behind the reader or the slow worker
-	job:      tasks.Job, // decoder_work: asked at each ask, merged while it runs
+	scheduled: bool,
+	preview_request: ^Decode_Ask,
+	thumb_request: ^collections.Array(Thumb_Ask),
 	up:       bool,
 	window:   ^platform.Window, // woken when a picture is ready (platform.wake is thread-safe)
 	mutex:    sync.Mutex,
 	stop:     bool,
-	ask:      Decode_Ask, // the newest ask, while `asked`
-	asked:    bool,
 	done:     Decoded, // the newest picture, while `ready`
 	ready:    bool,
 	qr:       Picture_Qr, // the text of a QR code in the newest picture, while `qr_ready`
 	qr_ready: bool,
 	thumbs_wanted: collections.Array(Thumb_Ask), // the rows in view without a thumbnail, first first (heap)
 	thumbs_done:   collections.Array(Thumb), // thumbnails made, not yet taken (heap)
-	thumb_making:  u64, // the image being shrunk (0: none)
 	blobs:         history.Blob_Reader, // worker thread's persistent SQLite handle
 }
 
@@ -76,16 +76,19 @@ Decoded :: struct {
 
 decoder_start :: proc(d: ^Decoder, window: ^platform.Window) {
 	d.window        = window
-	d.thumbs_wanted = collections.array_make(Thumb_Ask, 0, os.heap_allocator())
 	d.thumbs_done   = collections.array_make(Thumb, 0, os.heap_allocator())
-	d.job = {work = decoder_work, data = d}
-	tasks.start(&d.pool, {threads = 1})
+	tasks.start(&d.pool, {threads = 1, submission_capacity = 1})
 	d.up = true
 }
 
 // What was asked is decoded, and what is asked meanwhile in one more run.
-@(private = "file")
-decoder_poke :: proc(d: ^Decoder) { tasks.job_ask(&d.pool, &d.job) }
+@(private = "file", nonblocking)
+decoder_schedule :: proc(d: ^Decoder) {
+	if !intrinsics.atomic_exchange(&d.scheduled, true) {
+		queued := tasks.submit(&d.pool, decoder_work, d)
+		assert(queued, "decoder request already scheduled")
+	}
+}
 
 decoder_stop :: proc(d: ^Decoder) {
 	if !d.up do return
@@ -96,13 +99,12 @@ decoder_stop :: proc(d: ^Decoder) {
 	tasks.stop(&d.pool, proc(_: rawptr) {})
 	history.blob_reader_close(&d.blobs)
 	d.up  = false
-	heap := os.heap_allocator()
-	if d.asked { memory.free(d.ask.dir, heap); memory.free(d.ask.mime, heap) }
+	decode_ask_free(d.preview_request)
+	thumb_request_free(d.thumb_request)
 	if d.ready { decoded_free(&d.done) }
 	if d.qr_ready { picture_qr_free(&d.qr) }
-	d.asked, d.ready, d.qr_ready = false, false, false
-	thumb_asks_clear(d)
-	collections.destroy(&d.thumbs_wanted)
+	d.preview_request, d.thumb_request, d.ready, d.qr_ready = nil, nil, false, false
+	thumb_asks_free(&d.thumbs_wanted)
 
 	for &t in collections.to_slice(&d.thumbs_done) { thumb_free(&t) }
 
@@ -110,31 +112,38 @@ decoder_stop :: proc(d: ^Decoder) {
 }
 
 @(private = "file")
-thumb_asks_clear :: proc(d: ^Decoder) {
+thumb_asks_free :: proc(asks: ^collections.Array(Thumb_Ask)) {
 	heap := os.heap_allocator()
 
-	for a in collections.to_slice(&d.thumbs_wanted) { memory.free(a.dir, heap); memory.free(a.mime, heap) }
+	for a in collections.to_slice(asks) { memory.free(a.dir, heap); memory.free(a.mime, heap) }
 
-	collections.clear(&d.thumbs_wanted)
+	collections.destroy(asks)
+}
+
+@(private = "file")
+thumb_request_free :: proc(request: ^collections.Array(Thumb_Ask)) {
+	if request == nil do return
+	thumb_asks_free(request)
+	memory.free(request, os.heap_allocator())
 }
 
 // The thumbnails the rows in view want, first first, in place of those asked before. One being made, or made and not
 // taken, is not made again.
+@(nonblocking)
 decoder_want_thumbs :: proc(d: ^Decoder, asks: []Thumb_Ask) {
+	if !d.up do return
 	heap := os.heap_allocator()
-	sync.lock(&d.mutex)
-	defer sync.unlock(&d.mutex)
-	thumb_asks_clear(d)
-
-	next: for a in asks {
-		if a.hash == d.thumb_making do continue
-
-		for t in collections.to_slice(&d.thumbs_done) { if t.hash == a.hash do continue next }
-
-		collections.append(&d.thumbs_wanted, Thumb_Ask {a.hash, strings.clone(a.dir, heap) or_else "", strings.clone(a.mime, heap) or_else ""})
+	request := memory.new(collections.Array(Thumb_Ask), heap) or { return }
+	request^ = collections.array_make(Thumb_Ask, len(asks), heap)
+	for a in asks {
+		owned := Thumb_Ask {a.hash, strings.clone(a.dir, heap) or_else "", strings.clone(a.mime, heap) or_else ""}
+		if collections.append(request, owned) != .None {
+			memory.free(owned.dir, heap)
+			memory.free(owned.mime, heap)
+		}
 	}
-
-	if d.thumbs_wanted.count > 0 { decoder_poke(d) }
+	thumb_request_free(intrinsics.atomic_exchange(&d.thumb_request, request))
+	decoder_schedule(d)
 }
 
 // The thumbnails made since the last take (temp slice; the caller owns each: thumb_free).
@@ -179,14 +188,23 @@ thumb_of :: proc(key: u64, rgba: []u8, size: [2]int) -> (t: Thumb) {
 }
 
 // Asks for the picture of entry `id`, in place of any ask not yet started.
+@(nonblocking)
 decoder_ask :: proc(d: ^Decoder, id: u64, dir: string, hash: u64, mime: string) {
+	if !d.up do return
 	heap := os.heap_allocator()
-	sync.lock(&d.mutex)
-	defer sync.unlock(&d.mutex)
-	if d.asked { memory.free(d.ask.dir, heap); memory.free(d.ask.mime, heap) }
-	d.ask   = {id, strings.clone(dir, heap) or_else "", hash, strings.clone(mime, heap) or_else ""}
-	d.asked = true
-	decoder_poke(d)
+	request := memory.new(Decode_Ask, heap) or { return }
+	request^ = {id, strings.clone(dir, heap) or_else "", hash, strings.clone(mime, heap) or_else ""}
+	decode_ask_free(intrinsics.atomic_exchange(&d.preview_request, request))
+	decoder_schedule(d)
+}
+
+@(private = "file")
+decode_ask_free :: proc(ask: ^Decode_Ask) {
+	if ask == nil do return
+	heap := os.heap_allocator()
+	memory.free(ask.dir, heap)
+	memory.free(ask.mime, heap)
+	memory.free(ask, heap)
 }
 
 // The newest picture decoded, if one is ready. The caller owns it.
@@ -258,27 +276,46 @@ decoder_work :: proc(data: rawptr) {
 	context       = ctx
 
 	for {
+		if incoming := intrinsics.atomic_exchange(&d.thumb_request, nil); incoming != nil {
+			thumb_asks_free(&d.thumbs_wanted)
+			d.thumbs_wanted = incoming^
+			memory.free(incoming, context.allocator)
+		}
 		sync.lock(&d.mutex)
-		if d.stop || (!d.asked && d.thumbs_wanted.count == 0) { sync.unlock(&d.mutex); return }
+		if d.stop { sync.unlock(&d.mutex); return }
+		request := intrinsics.atomic_exchange(&d.preview_request, nil)
 		// (the preview first: the one picture the user looks at)
-		if !d.asked {
+		if request == nil {
+			if d.thumbs_wanted.count == 0 {
+				sync.unlock(&d.mutex)
+				intrinsics.atomic_store(&d.scheduled, false)
+				if intrinsics.atomic_load(&d.preview_request) == nil && intrinsics.atomic_load(&d.thumb_request) == nil do return
+				if intrinsics.atomic_exchange(&d.scheduled, true) do return
+				continue
+			}
 			ask := d.thumbs_wanted.data[0]
 			collections.ordered_remove(&d.thumbs_wanted, 0)
-			d.thumb_making = ask.hash
+			ready := false
+			for t in collections.to_slice(&d.thumbs_done) {
+				if t.hash == ask.hash { ready = true; break }
+			}
 			sync.unlock(&d.mutex)
+			if ready {
+				memory.free(ask.dir, context.allocator)
+				memory.free(ask.mime, context.allocator)
+				continue
+			}
 			t := thumb_make(&d.blobs, ask)
 			memory.free(ask.dir, context.allocator)
 			memory.free(ask.mime, context.allocator)
 			sync.lock(&d.mutex)
-			collections.append(&d.thumbs_done, t)
-			d.thumb_making = 0
+			_ = collections.append(&d.thumbs_done, t)
 			sync.unlock(&d.mutex)
 			if d.window != nil { platform.wake(d.window) }
 			memory.free_all(context.temp_allocator)
 			continue
 		}
-		ask    := d.ask
-		d.asked = false
+		ask := request^
 		sync.unlock(&d.mutex)
 
 		out := Decoded {id = ask.id}
@@ -293,15 +330,14 @@ decoder_work :: proc(data: rawptr) {
 			}
 			memory.free(bytes, context.allocator)
 		}
-		memory.free(ask.dir, context.allocator)
-		memory.free(ask.mime, context.allocator)
+		decode_ask_free(request)
 
 		sync.lock(&d.mutex)
 		if d.ready { decoded_free(&d.done) } // (a picture the window never took: a newer one replaces it)
 		d.done, d.ready = out, true
 		// (the search for a code comes after: on a 4K screenshot it takes about 100 ms, which the picture does not wait
 		// for; a newer picture asked meanwhile makes it pointless)
-		search := gray != nil && !d.asked && !d.stop
+		search := gray != nil && intrinsics.atomic_load(&d.preview_request) == nil && !d.stop
 		sync.unlock(&d.mutex)
 		if d.window != nil { platform.wake(d.window) } // (nil: a test reads the picture itself)
 		if search {

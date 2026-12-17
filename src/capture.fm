@@ -150,8 +150,8 @@ strip_tags :: proc(html: string, allocator: Allocator = context.temp_allocator) 
 			blank = strings.builder_len(&b) > 0
 			continue
 		}
-		if blank { strings.builder_write_byte(&b, ' '); blank = false }
-		strings.builder_write_byte(&b, c)
+		if blank { _ = strings.builder_write_byte(&b, ' '); blank = false }
+		_ = strings.builder_write_byte(&b, c)
 	}
 
 	return strings.to_string(&b)

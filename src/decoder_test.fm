@@ -177,7 +177,7 @@ thumbnails_are_made_for_the_rows_in_view :: proc(t: ^testing.T) {
 	defer { for &m in collections.to_slice(&got) { thumb_free(&m) }; collections.destroy(&got) }
 
 	for _ in 0..<500 {
-		collections.append_slice(&got, decoder_take_thumbs(&d))
+		_ = collections.append_slice(&got, decoder_take_thumbs(&d))
 		if got.count == 3 do break
 		threads.sleep(5 * time.Millisecond)
 	}

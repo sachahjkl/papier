@@ -8,6 +8,7 @@
 // once it says so. An OCR ask goes first; the newest one replaces one not yet started. The thumbnails of files are asked
 // at each build for the rows in view, in place of those asked before, as the decoder's.
 
+#import "base:intrinsics"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -21,7 +22,9 @@ tasks :: #import "trame:tasks"
 
 Slow :: struct {
 	pool:      tasks.Pool, // one thread: a thumbnailer that hangs holds nothing else
-	job:       tasks.Job, // slow_work: asked at each ask, merged while it runs
+	scheduled: bool,
+	ocr_request: ^Ocr_Ask,
+	file_request: ^collections.Array(File_Thumb_Ask),
 	up:        bool,
 	started:   bool, // the job asked the system whether it reads text
 	window:    ^platform.Window, // woken when a result is ready (nil: a test reads it itself)
@@ -29,13 +32,10 @@ Slow :: struct {
 	stop:      bool,
 	ocr_known: Atomic(bool), // the worker asked the system whether it can read text
 	ocr_available: Atomic(bool), // and it can
-	ocr_ask:       Ocr_Ask, // the newest OCR ask, while ocr_asked (heap)
-	ocr_asked:     bool,
 	ocr_done:      Ocr_Done, // the last text read, while ocr_ready (heap)
 	ocr_ready:     bool,
 	files_wanted:  collections.Array(File_Thumb_Ask), // the rows in view without a thumbnail, first first (heap)
 	files_done:    collections.Array(Thumb), // thumbnails made, not yet taken (heap)
-	file_making:   u64, // the key of the one being made (0: none)
 }
 
 // A copied file's thumbnail to make: its key (history.hash_bytes of the path: the thumbnails' map holds images too) and
@@ -65,17 +65,20 @@ file_thumb_key :: proc(path: string) -> u64 { return history.hash_bytes(transmut
 slow_start :: proc(s: ^Slow, window: ^platform.Window) {
 	heap    := os.heap_allocator()
 	s.window = window
-	s.files_wanted = collections.array_make(File_Thumb_Ask, 0, heap)
 	s.files_done   = collections.array_make(Thumb, 0, heap)
-	s.job = {work = slow_work, data = s}
-	tasks.start(&s.pool, {threads = 1})
+	tasks.start(&s.pool, {threads = 1, submission_capacity = 1})
 	s.up = true
-	slow_poke(s) // (the first run asks whether the system reads text)
+	slow_schedule(s) // (the first run asks whether the system reads text)
 }
 
 // What was asked is done, and what is asked meanwhile in one more run.
-@(private = "file")
-slow_poke :: proc(s: ^Slow) { tasks.job_ask(&s.pool, &s.job) }
+@(private = "file", nonblocking)
+slow_schedule :: proc(s: ^Slow) {
+	if !intrinsics.atomic_exchange(&s.scheduled, true) {
+		queued := tasks.submit(&s.pool, slow_work, s)
+		assert(queued, "slow worker request already scheduled")
+	}
+}
 
 // Stops the worker. (A thumbnailer or a reading under way ends first: neither can be cut short.)
 slow_stop :: proc(s: ^Slow) {
@@ -86,11 +89,11 @@ slow_stop :: proc(s: ^Slow) {
 	// (a run under way ends at its next look at `stop`; one waiting is dropped)
 	tasks.stop(&s.pool, proc(_: rawptr) {})
 	s.up = false
-	if s.ocr_asked { ocr_ask_free(&s.ocr_ask) }
+	ocr_ask_free(s.ocr_request)
+	file_request_free(s.file_request)
 	if s.ocr_ready { ocr_done_free(&s.ocr_done) }
-	s.ocr_asked, s.ocr_ready = false, false
-	file_asks_clear(s)
-	collections.destroy(&s.files_wanted)
+	s.ocr_request, s.file_request, s.ocr_ready = nil, nil, false
+	file_asks_free(&s.files_wanted)
 
 	for &t in collections.to_slice(&s.files_done) { thumb_free(&t) }
 
@@ -104,14 +107,14 @@ slow_ocr_state :: proc(s: ^Slow) -> (known, available: bool) {
 
 // Reads the text of the picture of entry `id` (the store of `dir`, the representation `hash` of type `mime`), in place
 // of an ask not yet started.
+@(nonblocking)
 slow_ocr :: proc(s: ^Slow, id: u64, dir: string, hash: u64, mime: string) {
+	if !s.up do return
 	heap := os.heap_allocator()
-	sync.lock(&s.mutex)
-	defer sync.unlock(&s.mutex)
-	if s.ocr_asked { ocr_ask_free(&s.ocr_ask) }
-	s.ocr_ask   = {id, strings.clone(dir, heap) or_else "", hash, strings.clone(mime, heap) or_else ""}
-	s.ocr_asked = true
-	slow_poke(s)
+	request := memory.new(Ocr_Ask, heap) or { return }
+	request^ = {id, strings.clone(dir, heap) or_else "", hash, strings.clone(mime, heap) or_else ""}
+	ocr_ask_free(intrinsics.atomic_exchange(&s.ocr_request, request))
+	slow_schedule(s)
 }
 
 // The text read, if a reading ended. The caller owns it.
@@ -126,21 +129,18 @@ slow_take_ocr :: proc(s: ^Slow) -> (out: Ocr_Done, ok: bool) {
 
 // The thumbnails of copied files the rows in view want, first first, in place of those asked before. One being made, or
 // made and not taken, is not asked again.
+@(nonblocking)
 slow_want_file_thumbs :: proc(s: ^Slow, asks: []File_Thumb_Ask) {
+	if !s.up do return
 	heap := os.heap_allocator()
-	sync.lock(&s.mutex)
-	defer sync.unlock(&s.mutex)
-	file_asks_clear(s)
-
-	next: for a in asks {
-		if a.key == s.file_making do continue
-
-		for t in collections.to_slice(&s.files_done) { if t.hash == a.key do continue next }
-
-		collections.append(&s.files_wanted, File_Thumb_Ask {a.key, strings.clone(a.path, heap) or_else ""})
+	request := memory.new(collections.Array(File_Thumb_Ask), heap) or { return }
+	request^ = collections.array_make(File_Thumb_Ask, len(asks), heap)
+	for a in asks {
+		path := strings.clone(a.path, heap) or_else ""
+		if collections.append(request, File_Thumb_Ask {a.key, path}) != .None { memory.free(path, heap) }
 	}
-
-	if s.files_wanted.count > 0 { slow_poke(s) }
+	file_request_free(intrinsics.atomic_exchange(&s.file_request, request))
+	slow_schedule(s)
 }
 
 // The thumbnails made since the last take (temp slice; the caller owns each: thumb_free).
@@ -156,17 +156,25 @@ slow_take_file_thumbs :: proc(s: ^Slow) -> []Thumb {
 
 @(private = "file")
 ocr_ask_free :: proc(a: ^Ocr_Ask) {
+	if a == nil do return
 	heap := os.heap_allocator()
 	memory.free(a.dir, heap)
 	memory.free(a.mime, heap)
-	a^ = {}
+	memory.free(a, heap)
 }
 
 @(private = "file")
-file_asks_clear :: proc(s: ^Slow) {
-	for a in collections.to_slice(&s.files_wanted) { memory.free(a.path, os.heap_allocator()) }
+file_asks_free :: proc(asks: ^collections.Array(File_Thumb_Ask)) {
+	for a in collections.to_slice(asks) { memory.free(a.path, os.heap_allocator()) }
 
-	collections.clear(&s.files_wanted)
+	collections.destroy(asks)
+}
+
+@(private = "file")
+file_request_free :: proc(request: ^collections.Array(File_Thumb_Ask)) {
+	if request == nil do return
+	file_asks_free(request)
+	memory.free(request, os.heap_allocator())
 }
 
 // A run: at the first, whether the system reads text; then the reading and the thumbnails asked, one at a time, until
@@ -187,15 +195,26 @@ slow_work :: proc(data: rawptr) {
 	}
 
 	for {
+		if incoming := intrinsics.atomic_exchange(&s.file_request, nil); incoming != nil {
+			file_asks_free(&s.files_wanted)
+			s.files_wanted = incoming^
+			memory.free(incoming, context.allocator)
+		}
 		sync.lock(&s.mutex)
-		if s.stop || (!s.ocr_asked && s.files_wanted.count == 0) { sync.unlock(&s.mutex); return }
-		// (the text the user asked for first: a thumbnail is only a row's mark)
-		if s.ocr_asked {
-			ask := s.ocr_ask
-			s.ocr_ask, s.ocr_asked = {}, false
+		if s.stop { sync.unlock(&s.mutex); return }
+		request := intrinsics.atomic_exchange(&s.ocr_request, nil)
+		if request == nil && s.files_wanted.count == 0 {
 			sync.unlock(&s.mutex)
-			out := ocr_read(ask)
-			ocr_ask_free(&ask)
+			intrinsics.atomic_store(&s.scheduled, false)
+			if intrinsics.atomic_load(&s.ocr_request) == nil && intrinsics.atomic_load(&s.file_request) == nil do return
+			if intrinsics.atomic_exchange(&s.scheduled, true) do return
+			continue
+		}
+		// (the text the user asked for first: a thumbnail is only a row's mark)
+		if request != nil {
+			sync.unlock(&s.mutex)
+			out := ocr_read(request^)
+			ocr_ask_free(request)
 			sync.lock(&s.mutex)
 			if s.ocr_ready { ocr_done_free(&s.ocr_done) }
 			s.ocr_done, s.ocr_ready = out, true
@@ -203,14 +222,17 @@ slow_work :: proc(data: rawptr) {
 		} else {
 			ask := s.files_wanted.data[0]
 			collections.ordered_remove(&s.files_wanted, 0)
-			s.file_making = ask.key
+			ready := false
+			for t in collections.to_slice(&s.files_done) {
+				if t.hash == ask.key { ready = true; break }
+			}
 			sync.unlock(&s.mutex)
+			if ready { memory.free(ask.path, context.allocator); continue }
 			t := Thumb {hash = ask.key}
 			if th, ok := desktop.thumbnail(ask.path, 2 * THUMB_PX); ok { t = thumb_of(ask.key, th.rgba, th.size) }
 			memory.free(ask.path, context.allocator)
 			sync.lock(&s.mutex)
-			collections.append(&s.files_done, t)
-			s.file_making = 0
+			_ = collections.append(&s.files_done, t)
 			sync.unlock(&s.mutex)
 		}
 		if s.window != nil { platform.wake(s.window) }

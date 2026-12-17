@@ -79,7 +79,7 @@ reload :: proc(s: ^Store) {
 	sync.lock(&snapshot.mutex)
 	defer sync.unlock(&snapshot.mutex)
 
-	for e in collections.to_slice(&snapshot.entries) { collections.append(&s.entries, entry_clone(e)) }
+	for e in collections.to_slice(&snapshot.entries) { _ = collections.append(&s.entries, entry_clone(e)) }
 
 	s.version = snapshot.version
 }
@@ -210,7 +210,7 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 	{
 		sync.lock(&snapshot.mutex)
 
-		for e, i in collections.to_slice(&snapshot.entries) { collections.set(&known, e.id, i) }
+		for e, i in collections.to_slice(&snapshot.entries) { _ = collections.set(&known, e.id, i) }
 
 		sync.unlock(&snapshot.mutex)
 	}
@@ -227,7 +227,7 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 		if !seen {
 			system.next_id += 1
 			id = system.next_id
-			collections.set(&system.ids, strings.clone(key, context.allocator) or_else "", id)
+			_ = collections.set(&system.ids, strings.clone(key, context.allocator) or_else "", id)
 		}
 		if at, ok := collections.get(&known, id); ok {
 			sync.lock(&snapshot.mutex)
@@ -236,20 +236,20 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 			for r in e.reps {
 				if !collections.has(&blobs, r.hash) {
 					if raw, rok := collections.get(&snapshot.blobs, r.hash); rok {
-						collections.set(&blobs, r.hash, slice.clone(raw, context.allocator) or_else nil)
+						_ = collections.set(&blobs, r.hash, slice.clone(raw, context.allocator) or_else nil)
 					}
 				}
 			}
 
-			collections.append(&entries, entry_clone(e))
+			_ = collections.append(&entries, entry_clone(e))
 			sync.unlock(&snapshot.mutex)
 		} else if e, read := item_read(item, id, &blobs); read {
-			collections.append(&entries, e)
+			_ = collections.append(&entries, e)
 		} else {
 			winrt.release(item)
 			continue
 		}
-		collections.set(&items, id, item)
+		_ = collections.set(&items, id, item)
 	}
 
 	slice.sort_by(collections.to_slice(&entries), proc(a, b: Entry) -> bool { return a.time_ms > b.time_ms || (a.time_ms == b.time_ms && a.id > b.id) })
@@ -343,7 +343,7 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 		for i in 0..<winrt.vector_size(list) {
 			h: winrt.HSTRING
 			if winrt.ok(winrt.vector_at(list, i, &h)) {
-				collections.set(&formats, winrt.string_read(h, context.temp_allocator), true)
+				_ = collections.set(&formats, winrt.string_read(h, context.temp_allocator), true)
 				winrt.string_delete(h)
 			}
 		}
@@ -356,7 +356,7 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 		op: rawptr
 		h: winrt.HSTRING
 		if winrt.ok(dv.GetTextAsync(view, &op)) && winrt.ok(winrt.await(op, string_handler, &h)) {
-			collections.append(&reps, Rep_Data {"text/plain;charset=utf-8", transmute([]u8) winrt.string_read(h, context.temp_allocator)})
+			_ = collections.append(&reps, Rep_Data {"text/plain;charset=utf-8", transmute([]u8) winrt.string_read(h, context.temp_allocator)})
 			winrt.string_delete(h)
 		}
 	}
@@ -365,15 +365,15 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 		h: winrt.HSTRING
 		if winrt.ok(dv.GetHtmlFormatAsync(view, &op)) && winrt.ok(winrt.await(op, string_handler, &h)) {
 			block := winrt.string_read(h, context.temp_allocator)
-			collections.append(&reps, Rep_Data {"text/html", transmute([]u8) platform.html_format_fragment(block)})
+			_ = collections.append(&reps, Rep_Data {"text/html", transmute([]u8) platform.html_format_fragment(block)})
 			winrt.string_delete(h)
 		}
 	}
 	if collections.has(&formats, FORMAT_BITMAP) {
-		if data := bitmap_read(view); data != nil { collections.append(&reps, Rep_Data { image_mime(data), data }) }
+		if data := bitmap_read(view); data != nil { _ = collections.append(&reps, Rep_Data { image_mime(data), data }) }
 	}
 	if collections.has(&formats, FORMAT_STORAGE_ITEMS) {
-		if list := storage_paths(view); list != "" { collections.append(&reps, Rep_Data { "text/uri-list", transmute([]u8) list }) }
+		if list := storage_paths(view); list != "" { _ = collections.append(&reps, Rep_Data { "text/uri-list", transmute([]u8) list }) }
 	}
 	if reps.count == 0 || system.classify == nil do return
 	kind, main, preview, classified := system.classify(collections.to_slice(&reps))
@@ -382,7 +382,7 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 
 	for r, i in collections.to_slice(&reps) {
 		h := hash_bytes(r.data)
-		if !collections.has(blobs, h) { collections.set(blobs, h, slice.clone(r.data, context.allocator) or_else nil) }
+		if !collections.has(blobs, h) { _ = collections.set(blobs, h, slice.clone(r.data, context.allocator) or_else nil) }
 		out[i] = {strings.clone(r.mime, context.allocator) or_else "", h, len(r.data)}
 	}
 
@@ -421,7 +421,7 @@ stream_read_all :: proc(stream: rawptr) -> []u8 {
 	for {
 		n: u32
 		hr := (^^IStream_Vtbl)(com)^.Read(com, &buf[0], len(buf), &n)
-		if n > 0 { collections.append_slice(&out, buf[:n]) }
+		if n > 0 { _ = collections.append_slice(&out, buf[:n]) }
 		if !winrt.ok(hr) || n == 0 || hr == S_FALSE do break
 	}
 
@@ -445,8 +445,8 @@ storage_paths :: proc(view: rawptr) -> string {
 		if winrt.ok(winrt.vtable(item, IStorageItem_Vtbl).get_Path(item, &h)) {
 			path, _ := strings.replace_all(winrt.string_read(h, context.temp_allocator), "\\", "/", context.temp_allocator)
 			if path != "" {
-				strings.builder_write_string(&b, platform.file_uri(strings.concatenate([]string {"/", path}, context.temp_allocator) or_else ""))
-				strings.builder_write_string(&b, "\r\n")
+				_, _ = strings.builder_write_string(&b, platform.file_uri(strings.concatenate([]string {"/", path}, context.temp_allocator) or_else ""))
+				_, _ = strings.builder_write_string(&b, "\r\n")
 			}
 			winrt.string_delete(h)
 		}

@@ -8,6 +8,7 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
+#import "std:os"
 #import "std:sys/linux"
 #import "std:sys/posix"
 thread :: #import "std:threads"
@@ -27,19 +28,23 @@ Watcher_System :: struct {
 }
 
 watcher_start :: proc(wt: ^Watcher, owner: instance.Owner, window: ^platform.Window, prefs: ^config.Prefs) -> bool {
-	watcher_init_common(wt)
+	if !watcher_init_common(wt) do return false
 	wt.owner    = owner
 	wt.window   = window
 	wt.settings = prefs_read(prefs)
 	fd, err    := linux.eventfd(0, {.CLOEXEC, .NONBLOCK})
-	if err != .NONE do return false
+	if err != .NONE { watcher_free(wt); return false }
 	wt.wake_fd = posix.FD(fd)
 	wt.thread  = thread.create_and_start_with_poly_data(wt, watcher_main, context)
-	return wt.thread != nil
+	if wt.thread != nil do return true
+	posix.close(wt.wake_fd)
+	watcher_free(wt)
+	return false
 }
 
 // Stops the thread and waits for it.
 watcher_stop :: proc(wt: ^Watcher) {
+	watcher_inbox_close(wt)
 	wt.stop.store(true, .Release)
 	watcher_poke(wt)
 	if wt.thread != nil {
@@ -109,7 +114,7 @@ watcher_drain :: proc(wt: ^Watcher) {
 
 	for c in watcher_take_queue(wt) {
 		watcher_apply(wt, c)
-		memory.free(c.text, context.allocator)
+		memory.free(c.text, os.heap_allocator())
 	}
 }
 
@@ -178,7 +183,7 @@ watcher_selection :: proc(wt: ^Watcher, w: wlclip.Which) {
 
 	for want in plan.wanted[:plan.count] {
 		data := wlclip.receive(&wt.client, offer, want.read, wt.settings.max_bytes, RECEIVE_WAIT_MS, context.temp_allocator) or_continue
-		collections.append(&reps, history.Rep_Data {want.store, data})
+		_ = collections.append(&reps, history.Rep_Data {want.store, data})
 	}
 
 	kind, main, preview, ok := classify(collections.to_slice(&reps))
@@ -221,9 +226,9 @@ watcher_serve :: proc(wt: ^Watcher, id: u64, to_top: bool, plain: bool = false) 
 		if plain && r.mime != TEXT_MIME do continue
 		data := history.blob_read(&wt.store, r.hash, context.temp_allocator)
 		if data == nil do continue
-		collections.append(&reps, wlclip.Served {r.mime, data})
+		_ = collections.append(&reps, wlclip.Served {r.mime, data})
 
-		for alias in served_mimes(r.mime) { if alias != r.mime { collections.append(&reps, wlclip.Served { alias, data }) } }
+		for alias in served_mimes(r.mime) { if alias != r.mime { _ = collections.append(&reps, wlclip.Served { alias, data }) } }
 	}
 
 	if !wlclip.set_selection(&wt.client, collections.to_slice(&reps)) { return false, false }

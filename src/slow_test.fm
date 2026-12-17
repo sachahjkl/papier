@@ -37,7 +37,7 @@ the_slow_worker_says_what_it_can :: proc(t: ^testing.T) {
 	defer { for &m in collections.to_slice(&got) { thumb_free(&m) }; collections.destroy(&got) }
 
 	for _ in 0..<1000 {
-		collections.append_slice(&got, slow_take_file_thumbs(&s))
+		_ = collections.append_slice(&got, slow_take_file_thumbs(&s))
 		if got.count > 0 do break
 		threads.sleep(5 * time.Millisecond)
 	}

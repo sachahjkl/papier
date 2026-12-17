@@ -26,10 +26,10 @@ the_acts_take_every_entry_selected :: proc(t: ^testing.T) {
 
 	for i in 0..<4 {
 		id := u64(101 + i)
-		collections.append(&app.list.entries, history.Entry {.id, kind = i == 3 ?history.Kind.Image: history.Kind.Text, preview = "x"})
-		collections.set(&app.list.at, id, i)
-		collections.append(&app.shown, i)
-		collections.append(&app.ids, id)
+		_ = collections.append(&app.list.entries, history.Entry {.id, kind = i == 3 ?history.Kind.Image: history.Kind.Text, preview = "x"})
+		_ = collections.set(&app.list.at, id, i)
+		_ = collections.append(&app.shown, i)
+		_ = collections.append(&app.ids, id)
 	}
 
 	ids_of :: proc(on: []^history.Entry) -> (out: [4]u64, n: int) {

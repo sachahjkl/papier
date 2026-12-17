@@ -43,7 +43,7 @@ import_old :: proc(s: ^Store, dir: string) -> (imported: int, ok: bool) {
 		for r in e.reps {
 			data := fsx.read_all(fmt.temp("{}/{}/{:016x}", dir, OLD_BLOBS_DIR, r.hash), context.temp_allocator) or_continue
 			if !sqlite.run_sql(s.db, "INSERT OR IGNORE INTO blobs (hash, data) VALUES (?, ?)", r.hash, data) { written = false; break }
-			collections.append(&reps, r)
+			_ = collections.append(&reps, r)
 			// the whole text, for the search
 			if e.kind == .Text && strings.has_prefix(r.mime, "text/plain") { body = string(data) }
 		}
@@ -91,7 +91,7 @@ parse_old_index :: proc(text: string) -> []Entry {
 		if e, ok := cur.?; ok {
 			e.reps, _ = memory.make_slice(Rep, reps.count, context.temp_allocator)
 			copy(e.reps, collections.to_slice(reps))
-			collections.append(out, e)
+			_ = collections.append(out, e)
 		}
 		cur^ = nil
 		collections.clear(reps)
@@ -120,7 +120,7 @@ parse_old_index :: proc(text: string) -> []Entry {
 			h, ok1 := strconv.parse_u64(f[1], 16)
 			n, ok2 := strconv.parse_int(f[2])
 			if !(ok1 && ok2) do continue
-			collections.append(&reps, Rep {unescape(f[3]), h, n})
+			_ = collections.append(&reps, Rep {unescape(f[3]), h, n})
 		}
 	}
 
@@ -134,13 +134,13 @@ unescape :: proc(s: string) -> string {
 	b := strings.builder_make(0, context.temp_allocator)
 
 	for i := 0; i < len(s); i += 1 {
-		if s[i] != '\\' || i + 1 == len(s) { strings.builder_write_byte(&b, s[i]); continue }
+		if s[i] != '\\' || i + 1 == len(s) { _ = strings.builder_write_byte(&b, s[i]); continue }
 		i += 1
 		switch s[i] {
-		case 't': strings.builder_write_byte(&b, '\t')
-		case 'n': strings.builder_write_byte(&b, '\n')
-		case 'r': strings.builder_write_byte(&b, '\r')
-		case: strings.builder_write_byte(&b, s[i])
+		case 't': _ = strings.builder_write_byte(&b, '\t')
+		case 'n': _ = strings.builder_write_byte(&b, '\n')
+		case 'r': _ = strings.builder_write_byte(&b, '\r')
+		case: _ = strings.builder_write_byte(&b, s[i])
 		}
 	}
 

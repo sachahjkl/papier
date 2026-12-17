@@ -57,10 +57,10 @@ rail_start :: proc(t: ^testing.T, r: ^Rail_Test) -> ^session.Session {
 
 	for text, i in texts {
 		id := u64(101 + i)
-		collections.append(&app.list.entries, history.Entry {.id, kind = i == 1 ? .Html: .Text, preview = text, pinned = i == 2})
-		collections.set(&app.list.at, id, i)
-		collections.append(&app.shown, i)
-		collections.append(&app.ids, id)
+		_ = collections.append(&app.list.entries, history.Entry {.id, kind = i == 1 ? .Html: .Text, preview = text, pinned = i == 2})
+		_ = collections.set(&app.list.at, id, i)
+		_ = collections.append(&app.shown, i)
+		_ = collections.append(&app.ids, id)
 	}
 
 	app.ids_version = 1

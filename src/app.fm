@@ -121,13 +121,13 @@ App :: struct {
 	menu: Entry_Menu, // the entry's menu
 	edit: Edit, // the edit view
 	settings_open: bool, // the settings in place of the history
+	settings_due:  bool, // the build changed the preferences; the loop applies them after the frame
 	about_open:    bool, // the shared About modal
 	settings_page: prefs_page.Page,
 	sel_rect:      ui.Rect, // the selected row, as last built (where the Menu key opens the menu)
 	room:        f32, // the page's width at this build (the window's, but what views docked at a side take), logical pixels
 	install:     prefs_page.Install, // the install: its offer, its dialog, the settings' page
 	changelog:   prefs_page.Changelog, // What's new: CHANGELOG.md on a page of the settings, said once after an update
-	logo_made:   bool, // the install's logo and vendor mark are made (setup_logo; kept in `install`)
 	start:       ^host.Program_Start, // its restart_after_exit starts this program again once it has ended
 	updates:     prefs_page.Updates, // program updates handling
 	hotkey_held: bool, // Windows: window.shortcut is registered
@@ -215,6 +215,7 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	decoder_start(&app.decoder, win)
 	slow_start(&app.slow, win)
 	app_shortcut(app)
+	setup_logo(app)
 	// (which copy runs comes with the install's reading below: updates_follow applies update.auto once it is known)
 	prefs_page.updates_start(&app.updates, {
 			product = papier_update.PRODUCT, repository = "sachahjkl/papier", version = APP_VERSION,
@@ -271,6 +272,11 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 			app.age_clock = timefmt.utc_at_monotonic_ms(monotonic_ms)
 			host.host_frame(h)
 		}
+		if app.settings_due {
+			app.settings_due = false
+			settings_apply(app)
+			host.host_settle(h)
+		}
 		// (the fold or the width the frame changed: a write is the reader's, never the build's)
 		if app.state_due { app.state_due = false; state_write(app) }
 		drag_run(app)
@@ -286,12 +292,12 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	devtools.stop(app.devtools)
 	view_clear(app)
 	thumbs_destroy(app)
-	setup_logo_destroy(app)
 	entry_menu_free(&app.menu) // (its applications' icons are this renderer's: before the window goes)
 	markdown.diagrams_destroy(&app.diagrams)
 	// (a Save as dialog's answer comes to the window's state: the chores end before it does)
 	ui.chores_stop()
 	prefs_page.install_end(&app.install) // (its thread waited for, before the window's State goes)
+	setup_logo_destroy(app)
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
 	// (after the last build, while the window's State is there: which views were open is written, their windows close)

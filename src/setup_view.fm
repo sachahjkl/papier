@@ -44,30 +44,22 @@ SETUP_CHOICES := [1]setup.Choice {
 
 // The install's view, the window shown (--setup, Settings > Apps' Uninstall), with its logo.
 setup_open :: proc(app: ^App) {
-	if !app.logo_made { setup_logo(app) }
 	prefs_page.install_open(&app.install)
 	app.main.settle = max(app.main.settle, FRAMES_AT_SHOW)
 }
 
-// The install's machinery each frame (the work that ended, its view's answer). The start's offer opens the view from a
-// task's answer, before a logo was made: it is made then, and the view draws it from its next build.
+// The install's work and the answer from its view.
 setup_build :: proc(app: ^App) {
-	if prefs_page.install_open_now(&app.install) && !app.logo_made { setup_logo(app) }
 	if prefs_page.install_frame(&app.install) == .Launched { app.quit = true } // (the installed copy starts at the end: app_run)
 }
 
-// The logo of the view and the vendor's mark of its "By" line, textures of the window's renderer (made once, at the
-// view's first show or the settings' first build: the Installation page signs with the mark too). The logo is freed
-// with the window (setup_logo_destroy), the mark by prefs_page.install_end.
+// Prepare both textures at startup because the settings and setup builds cannot create Vulkan resources.
 setup_logo :: proc(app: ^App) {
-	app.logo_made = true
 	if logo, ok := setup.logo_make(&app.shared.r, LOGO_PNG_LARGE, { f32(LOGO_SIZE), f32(LOGO_SIZE) }); ok { app.install.logo = logo }
-	// (a view already open draws with what setup.open got: install_vendor_mark gives it the mark itself)
-	if app.install.dialog.open { setup.set_logo(&app.install.dialog, app.install.logo) }
 	prefs_page.install_vendor_mark(&app.install, &app.shared.r, VENDOR_MARK_PNG)
 }
 
-// Before the window's renderer goes.
+// Release the logo after the install dialog closes and before the renderer goes.
 setup_logo_destroy :: proc(app: ^App) {
 	setup.logo_destroy(&app.shared.r, &app.install.logo)
 }

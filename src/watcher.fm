@@ -59,18 +59,22 @@ Watcher_Inbox :: struct {
 	mutex:     sync.Mutex,
 	watcher:   ^Watcher, // valid under mutex until shutdown
 	commands:  ^Watcher_Command,
+	settings:  ^Settings,
 	scheduled: bool,
 }
 
 // The window's preferences changed: the watcher takes their values at its next turn. The window's writer saves the file
 // on its own thread; the watcher waits for no read of it.
 watcher_settings :: proc(wt: ^Watcher, p: ^config.Prefs) {
-	s := prefs_read(p)
-	sync.lock(&wt.mutex)
-	defer sync.unlock(&wt.mutex)
-	if wt.has_next_settings { settings_free(&wt.next_settings) }
-	wt.next_settings, wt.has_next_settings = s, true
-	watcher_poke(wt)
+	box := wt.inbox
+	if box == nil do return
+	settings := memory.new(Settings, os.heap_allocator()) or { return }
+	settings^ = prefs_read(p)
+	if previous := intrinsics.atomic_exchange(&box.settings, settings); previous != nil {
+		settings_free(previous)
+		memory.free(previous, os.heap_allocator())
+	}
+	_ = watcher_flush(wt)
 }
 
 // On the watcher's thread: the settings the window handed, in place of its own. True when there were some.
@@ -122,11 +126,16 @@ watcher_send :: proc(wt: ^Watcher, c: Command) {
 	_ = watcher_flush(wt)
 }
 
-// False leaves the commands in the inbox for the next turn of the window's loop.
+@(private = "file", nonblocking)
+watcher_inbox_pending :: proc(box: ^Watcher_Inbox) -> bool {
+	return intrinsics.atomic_load(&box.commands) != nil || intrinsics.atomic_load(&box.settings) != nil
+}
+
+// False leaves the work in the inbox for the next turn of the window's loop.
 @(nonblocking)
 watcher_flush :: proc(wt: ^Watcher) -> bool {
 	box := wt.inbox
-	if box == nil || intrinsics.atomic_load(&box.commands) == nil do return true
+	if box == nil || !watcher_inbox_pending(box) do return true
 	if intrinsics.atomic_exchange(&box.scheduled, true) do return true
 	_ = box.refs.add(1, .Relaxed)
 	if ui.chore_submit(watcher_deliver, box) do return true
@@ -146,7 +155,8 @@ watcher_deliver :: proc(data: rawptr) {
 	heap := os.heap_allocator()
 
 	for {
-		node := intrinsics.atomic_exchange(&box.commands, nil)
+		node     := intrinsics.atomic_exchange(&box.commands, nil)
+		settings := intrinsics.atomic_exchange(&box.settings, nil)
 		first: ^Watcher_Command
 
 		for node != nil {
@@ -155,8 +165,13 @@ watcher_deliver :: proc(data: rawptr) {
 			first, node = node, next
 		}
 
-		if first != nil {
+		if first != nil || settings != nil {
 			sync.lock(&wt.mutex)
+			if settings != nil {
+				if wt.has_next_settings { settings_free(&wt.next_settings) }
+				wt.next_settings, wt.has_next_settings = settings^, true
+				memory.free(settings, heap)
+			}
 
 			for first != nil {
 				next := first.next
@@ -169,7 +184,7 @@ watcher_deliver :: proc(data: rawptr) {
 			watcher_poke(wt)
 		}
 		intrinsics.atomic_store(&box.scheduled, false)
-		if intrinsics.atomic_load(&box.commands) == nil || intrinsics.atomic_exchange(&box.scheduled, true) do return
+		if !watcher_inbox_pending(box) || intrinsics.atomic_exchange(&box.scheduled, true) do return
 	}
 }
 
@@ -185,8 +200,13 @@ watcher_inbox_close :: proc(wt: ^Watcher) {
 	sync.lock(&box.mutex)
 	box.watcher = nil
 	node       := intrinsics.atomic_exchange(&box.commands, nil)
+	settings   := intrinsics.atomic_exchange(&box.settings, nil)
 	sync.unlock(&box.mutex)
 	heap := os.heap_allocator()
+	if settings != nil {
+		settings_free(settings)
+		memory.free(settings, heap)
+	}
 
 	for node != nil {
 		next := node.next

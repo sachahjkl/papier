@@ -131,3 +131,15 @@ their own to float it.
   (GNOME) gets the ordinary window, and the log says why.
 - The overlay opens shown (`host_open`); papier hides it before its first frame, and it shows at `app_show` as the
   ordinary window does. A hide takes its layer surface away; a show makes a new one.
+
+## Installation graphics
+
+Papier prepares the embedded installation logo and vendor mark during renderer startup. A settings or setup build
+can then use the textures without creating Vulkan resources in its nonblocking scope.
+Trame keeps the pixels for device recovery and retires the textures after in-flight frames finish.
+The textures stay with the renderer across window resizes and hides.
+
+## Settings changes
+
+The settings callback records that preferences changed. The window applies the latest values after the frame.
+It publishes a snapshot to the clipboard watcher's inbox. The delivery worker takes the mutex and wakes the watcher.

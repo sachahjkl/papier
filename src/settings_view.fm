@@ -2,8 +2,8 @@
 
 // The settings: Trame's page of the preferences (trame:prefs_page), in place of the history. The gear of the title
 // bar or Ctrl+, opens it; the arrow, Escape or Ctrl+, again goes back. Each change is applied at once: the toolkit's
-// standard settings by prefs_page.standard_watch, papier's by settings_changed (the window reads its settings again and
-// hands them to the watcher). The preferences' writer saves the file off this thread.
+// standard settings by prefs_page.standard_watch, papier's after the frame by settings_apply.
+// The preferences' writer saves the file off this thread.
 
 #import "std:collections"
 i18n :: #import "trame:i18n"
@@ -59,8 +59,6 @@ settings_problem :: proc(user: rawptr, name: string) -> string {
 
 // The page, as large as the body.
 settings_build :: proc(app: ^App) {
-	// (the Installation page signs with the vendor's mark: made with the logo, once)
-	if !app.logo_made { setup_logo(app) }
 	ui.next({width = ui.fill(), height = ui.fill()})
 	prefs_page.build(&app.settings_page, &app.prefs, settings_options(app))
 }
@@ -80,11 +78,13 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 	}
 }
 
-// A preference was set or reset: papier's settings read again, handed to the watcher; the standard ones are applied by
-// standard_watch already. The preferences' writer saves the file at the next turn of the loop (app_run), off this thread.
+// The build can report several changes, so apply the latest preferences once after the frame.
 @(private = "file")
 settings_changed :: proc(user: rawptr, _: string) {
-	app := (^App)(user)
+	(^App)(user).settings_due = true
+}
+
+settings_apply :: proc(app: ^App) {
 	settings_free(&app.settings)
 	app.settings = prefs_read(&app.prefs)
 	watcher_settings(&app.watcher, &app.prefs)

@@ -3,6 +3,11 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.47.4] - 2026-12-17 21:32
+
+### Changed
+- **Clipboard history responds during searches.** The reader and preview decoder take the latest requests while clipboard actions keep their order.
+
 ## [0.47.3] - 2026-12-16 23:22
 
 ### Fixed
@@ -685,6 +690,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.47.4]: https://github.com/sachahjkl/papier/releases/tag/v0.47.4
 [0.47.3]: https://github.com/sachahjkl/papier/releases/tag/v0.47.3
 [0.47.2]: https://github.com/sachahjkl/papier/releases/tag/v0.47.2
 [0.47.1]: https://github.com/sachahjkl/papier/releases/tag/v0.47.1

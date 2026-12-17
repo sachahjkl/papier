@@ -201,10 +201,10 @@ one_line :: proc(text: string, max_runes: int, allocator: Allocator = context.te
 
 	for c in text {
 		if c == '\n' || c == '\r' || c == '\t' || c == ' ' { blank = true; continue }
-		if blank && strings.builder_len(&b) > 0 { strings.builder_write_byte(&b, ' '); n += 1 }
+		if blank && strings.builder_len(&b) > 0 { _ = strings.builder_write_byte(&b, ' '); n += 1 }
 		blank = false
-		if n >= max_runes { strings.builder_write_string(&b, "…"); break }
-		strings.builder_write_rune(&b, c)
+		if n >= max_runes { _, _ = strings.builder_write_string(&b, "…"); break }
+		_, _ = strings.builder_write_rune(&b, c)
 		n += 1
 	}
 

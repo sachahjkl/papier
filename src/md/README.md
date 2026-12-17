@@ -38,6 +38,7 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
   history in a frame. Two exceptions: the start reads the window's state and the preferences before the window exists
   (they give its size), and a drag out of the list runs the system's loop, which blocks by nature.
 - The three workers are separate so that none waits behind another: an OCR of seconds never delays a preview.
+- Run history and file fixtures on a worker. An offscreen frame marks its thread as an interface thread until the thread ends.
 - A new list and its view come together in one hold of the mailbox: the window never shows one list with the view of
   another.
 - A copy from papier's own source is not recorded again; an empty selection gets the last entry back.

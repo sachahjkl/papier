@@ -10,6 +10,7 @@
 
 fmt :: #import "std:format"
 #import "std:memory"
+#import "std:os"
 win :: #import "std:sys/windows"
 thread :: #import "std:threads"
 config :: #import "trame:config"
@@ -24,18 +25,22 @@ Watcher_System :: struct {
 }
 
 watcher_start :: proc(wt: ^Watcher, owner: instance.Owner, window: ^platform.Window, prefs: ^config.Prefs) -> bool {
-	watcher_init_common(wt)
+	if !watcher_init_common(wt) do return false
 	wt.owner    = owner
 	wt.window   = window
 	wt.settings = prefs_read(prefs)
 	wt.wake     = win.CreateEventW(nil, false, false, nil)
-	if wt.wake == nil do return false
+	if wt.wake == nil { watcher_free(wt); return false }
 	wt.thread = thread.create_and_start_with_poly_data(wt, watcher_main, context)
-	return wt.thread != nil
+	if wt.thread != nil do return true
+	_ = win.CloseHandle(wt.wake)
+	watcher_free(wt)
+	return false
 }
 
 // Stops the thread and waits for it.
 watcher_stop :: proc(wt: ^Watcher) {
+	watcher_inbox_close(wt)
 	wt.stop.store(true, .Release)
 	watcher_poke(wt)
 	if wt.thread != nil {
@@ -70,7 +75,7 @@ watcher_main :: proc(wt: ^Watcher) {
 
 		for c in watcher_take_queue(wt) {
 			watcher_apply(wt, c)
-			memory.free(c.text, context.allocator)
+			memory.free(c.text, os.heap_allocator())
 		}
 
 		if wt.stale.exchange(false, .Acq_Rel) { watcher_refresh(wt) }

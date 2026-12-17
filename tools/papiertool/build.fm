@@ -172,8 +172,8 @@ papier_test :: proc() -> bool {
 	{
 		exe  := fmt.temp("{}/test_src{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
 		defs := collections.array_make(string, 12, context.temp_allocator)
-		collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
-		collections.append(&defs, "TOOLKIT_BLOCKING_CHECK=true")
+		_ = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
+		_ = collections.append(&defs, "TOOLKIT_BLOCKING_CHECK=true")
 		opts := toolbox.Formula_Build_Options {
 			pkg         = "src",
 			out         = exe,
@@ -193,7 +193,7 @@ papier_test :: proc() -> bool {
 		exe  := fmt.temp("{}/test_src_history{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)
 		defs := collections.array_make(string, 4, context.temp_allocator)
 		#if target.OS == .Linux {
-			collections.append(&defs, "THREADS_PTHREAD=true")
+			_ = collections.append(&defs, "THREADS_PTHREAD=true")
 		}
 		opts := toolbox.Formula_Build_Options {
 			pkg         = "src/history",
@@ -220,7 +220,7 @@ catalogues_check :: proc(c: toolbox.I18n_Catalogues) -> bool {
 	files := collections.array_make(string, 0, context.temp_allocator)
 
 	for e in entries {
-		if !e.is_dir && strings.has_suffix(e.name, ".txt") { collections.append(&files, e.name) }
+		if !e.is_dir && strings.has_suffix(e.name, ".txt") { _ = collections.append(&files, e.name) }
 	}
 
 	if files.count == 0 {

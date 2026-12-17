@@ -38,7 +38,7 @@ prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator =
 	raw_mimes, _ := strings.split(config.string_of(p, "capture.ignore_mimes"), ",", context.temp_allocator)
 
 	for m in raw_mimes {
-		if t := strings.trim_space(m); t != "" { collections.append(&ignore, strings.clone(t, allocator) or_else "") }
+		if t := strings.trim_space(m); t != "" { _ = collections.append(&ignore, strings.clone(t, allocator) or_else "") }
 	}
 
 	s.capture.ignore_mimes = collections.to_slice(&ignore)

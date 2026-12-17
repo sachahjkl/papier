@@ -314,7 +314,7 @@ receive :: proc(c: ^Client, offer: Proxy, mime: string, max_bytes: int, wait_ms:
 		if got < 0 { collections.destroy(&buf); return nil, .Failed }
 		if got == 0 do return collections.to_slice(&buf), .None
 		if max_bytes > 0 && buf.count + got > max_bytes { collections.destroy(&buf); return nil, .Too_Big }
-		collections.append_slice(&buf, chunk[:got])
+		_ = collections.append_slice(&buf, chunk[:got])
 		last = time.monotonic_now()
 	}
 }
@@ -414,7 +414,7 @@ on_data_offer :: proc "c" (data: rawptr, _: Proxy, offer: Proxy) {
 	c      := (^Client)(data)
 	context = c.ctx
 	lib.proxy_add_listener(offer, &offer_listener, c)
-	collections.set(&c.offers, offer, collections.array_make(string, 0, context.allocator))
+	_ = collections.set(&c.offers, offer, collections.array_make(string, 0, context.allocator))
 }
 
 @(private)
@@ -422,7 +422,7 @@ on_offer_mime :: proc "c" (data: rawptr, o: Proxy, mime: cstring) {
 	c      := (^Client)(data)
 	context = c.ctx
 	if list := collections.get_ptr(&c.offers, o); list != nil {
-		collections.append(list, strings.clone(string(mime), context.allocator) or_else "")
+		_ = collections.append(list, strings.clone(string(mime), context.allocator) or_else "")
 	}
 }
 

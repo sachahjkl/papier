@@ -558,7 +558,7 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 	drag_build_begin(app)
 	rows, ok := ui.vlist("###list", &app.vl, collections.to_slice(&app.ids), ids_version = app.ids_version)
 	if !ok do return
-	now := now_ms()
+	now := app.age_clock
 	thumbs_begin(app)
 	defer thumbs_end(app)
 
@@ -782,7 +782,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 			if ui.style({ font_size = em * 0.88 }) {
 				lang := loaded_for(app, e) ?form_label(app.loaded): ""
 				if lang != "" { lang = fmt.temp("{} · ", lang) }
-				age := timefmt.age(f64(now_ms() - e.time_ms))
+				age := timefmt.age(f64(app.age_clock - e.time_ms))
 				if age != "now" { age = fmt.temp(i18n.tr("{} ago"), age) } // ("now": less than a minute)
 				types := fmt.temp(i18n.tr(len(e.reps), "{} type", "{} types"), len(e.reps))
 				ui.label(fmt.temp("{}{} · {} · {}###meta", lang, timefmt.size(i64(history.entry_size(e^))), types, age))

@@ -75,15 +75,15 @@ acted_on :: proc(app: ^App) -> []^history.Entry {
 
 		for entry in app.vl.selected.entries {
 			if entry.state != .Occupied do continue
-			if i, ok := collections.get(&app.list.at, entry.key); ok { collections.append(&at, i) }
+			if i, ok := collections.get(&app.list.at, entry.key); ok { _ = collections.append(&at, i) }
 		}
 
 		slice.sort(collections.to_slice(&at)) // (the list's order is its entries' order)
 
-		for i in collections.to_slice(&at) { collections.append(&out, &app.list.entries.data[i]) }
+		for i in collections.to_slice(&at) { _ = collections.append(&out, &app.list.entries.data[i]) }
 	}
 	if out.count == 0 {
-		if e := selected(app); e != nil { collections.append(&out, e) }
+		if e := selected(app); e != nil { _ = collections.append(&out, e) }
 	}
 	return collections.to_slice(&out)
 }

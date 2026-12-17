@@ -1,6 +1,6 @@
 #module papier
 
-// The reader: a job on a pool of one thread (trame:tasks) that does every read and write of the window, so that the window's
+// The reader: a pool of one thread (trame:tasks) that does every read and write of the window, so that the window's
 // thread never waits on the disk, a database or a program (docs/architecture.md). One thread: the history's connection is
 // used by one thread at a time, and the jobs run in the order they were asked. It owns the window's connection to the
 // history (the watcher writes it, the reader reads it) and keeps the list, each preview in lower case for the search.
@@ -18,6 +18,7 @@
 // the window when it puts something there. A list and its view are put there together: the window never shows a view
 // of one list with another.
 
+#import "base:intrinsics"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -125,14 +126,15 @@ Reader_Results :: struct {
 
 Reader :: struct {
 	pool:   tasks.Pool, // one thread
-	job:    tasks.Job, // reader_work: every ask runs it, the asks made during a run run it once more
+	requests: ^Reader_Request, // the window publishes; the reader takes one batch at a time
+	scheduled: bool, // a dispatch is queued or running
 	up:     bool, // the pool runs (reader_stop stops it)
 	window: ^platform.Window, // woken when the mailbox has something (nil: a test reads it itself)
 	mutex:  sync.Mutex,
 	stop:   bool,
 	dir:    string, // the store's directory (heap)
 
-	// asked (guarded by `mutex`)
+	// Requests coalesced by the reader before it starts a turn.
 	reload_asked:   bool,
 	reload_version: u64,
 	query_asked:    bool,
@@ -174,6 +176,21 @@ Reader_Forget :: struct { id: u64, seq: u64 }
 @(private = "file")
 Reader_Pin :: struct { id: u64, pinned: bool }
 
+@(private = "file")
+Reader_Request_Kind :: enum { Start, Stop, Reload, Query, Forget, Pin, Load, Job }
+
+@(private = "file")
+Reader_Request :: struct {
+	next:    ^Reader_Request,
+	kind:    Reader_Request_Kind,
+	version: u64,
+	query:   Reader_Query,
+	forget:  Reader_Forget,
+	pin:     Reader_Pin,
+	load:    [2]u64,
+	job:     Job,
+}
+
 ////////////////////////////////
 // The window's side
 
@@ -188,25 +205,42 @@ reader_start :: proc(r: ^Reader, window: ^platform.Window, dir: string) {
 	r.jobs    = collections.array_make(Job, 0, heap)
 	r.done    = collections.array_make(Job_Done, 0, heap)
 	r.lowered = collections.array_make(string, 0, heap)
-	r.job     = {work = reader_work, data = r}
-	tasks.start(&r.pool, {threads = 1})
+	tasks.start(&r.pool, {threads = 1, submission_capacity = 1})
 	r.up = true
-	reader_poke(r) // (the first run opens the store)
+	reader_submit(r, {kind = .Start})
 }
 
-// A run of the job: what was asked is done, and what is asked meanwhile in one more run.
-@(private = "file")
-reader_poke :: proc(r: ^Reader) { tasks.job_ask(&r.pool, &r.job) }
+// Only the window publishes. The pool releases the submission slot before the dispatch reads the inbox.
+@(private = "file", nonblocking)
+reader_submit :: proc(r: ^Reader, request: Reader_Request) {
+	if !r.up do return
+	heap := os.heap_allocator()
+	node := memory.new(Reader_Request, heap) or { assert(false, "cannot allocate a reader request"); return }
+	node^ = request
+	switch node.kind {
+	case .Query:
+		node.query.text = strings.clone(request.query.text, heap) or_else ""
+	case .Job:
+		node.job = job_clone(request.job, heap)
+	case .Start, .Stop, .Reload, .Forget, .Pin, .Load:
+	}
+	head := intrinsics.atomic_load(&r.requests)
+	for {
+		node.next = head
+		previous, published := intrinsics.atomic_compare_exchange_strong(&r.requests, head, node)
+		if published do break
+		head = previous
+	}
+	if !intrinsics.atomic_exchange(&r.scheduled, true) {
+		queued := tasks.submit(&r.pool, reader_dispatch, r)
+		assert(queued, "reader request already scheduled")
+	}
+}
 
 // Stops the reader once the jobs asked are done (a state written at quit lands), and frees what nobody took.
 reader_stop :: proc(r: ^Reader) {
 	if !r.up do return
-	sync.lock(&r.mutex)
-	r.stop = true
-	sync.unlock(&r.mutex)
-	// (after the job's run that waits, if one does: the last run does the jobs still asked, then closes the store, on the
-	// pool's thread; a run of the job asked during a stop would not run)
-	tasks.add(&r.pool, reader_last, r)
+	reader_submit(r, {kind = .Stop})
 	tasks.stop(&r.pool)
 	r.up  = false
 	heap := os.heap_allocator()
@@ -230,64 +264,51 @@ reader_stop :: proc(r: ^Reader) {
 }
 
 // Read the list again: the watcher's version moved to `version`.
+@(nonblocking)
 reader_reload :: proc(r: ^Reader, version: u64) {
-	sync.lock(&r.mutex)
-	defer sync.unlock(&r.mutex)
-	r.reload_asked, r.reload_version = true, version
-	reader_poke(r)
+	reader_submit(r, {kind = .Reload, .version})
 }
 
 // The view of `query` and `filter` on the reader's list, in place of any query not yet computed.
+@(nonblocking)
 reader_query :: proc(r: ^Reader, seq: u64, query: string, filter: Filter, reset: bool) {
-	heap := os.heap_allocator()
-	sync.lock(&r.mutex)
-	defer sync.unlock(&r.mutex)
-	// (a reset asked and not yet computed stays asked: the newer query is still a new look)
-	keep_reset := r.query_asked && r.query.reset
-	if r.query_asked { memory.free(r.query.text, heap) }
-	r.query       = {seq, strings.clone(query, heap) or_else "", filter, reset || keep_reset}
-	r.query_asked = true
-	reader_poke(r)
+	reader_submit(r, {kind = .Query, query = {seq, query, filter, reset}})
 }
 
 // The entry `id` is out of the list (the user removed it; the watcher deletes it): the view comes again as `seq`.
+@(nonblocking)
 reader_forget :: proc(r: ^Reader, id: u64, seq: u64) {
-	sync.lock(&r.mutex)
-	defer sync.unlock(&r.mutex)
-	collections.append(&r.forgets, Reader_Forget {id, seq})
-	reader_poke(r)
+	reader_submit(r, {kind = .Forget, forget = {id, seq}})
 }
 
 // The entry `id` is pinned or unpinned in the reader's list too (a Pinned filter sees it before the watcher's reload).
+@(nonblocking)
 reader_pin :: proc(r: ^Reader, id: u64, pinned: bool) {
-	sync.lock(&r.mutex)
-	defer sync.unlock(&r.mutex)
-	collections.append(&r.pins, Reader_Pin {id, pinned})
-	reader_poke(r)
+	reader_submit(r, {kind = .Pin, pin = {id, pinned}})
 }
 
 // The content of entry `id` as it is with `key`, in place of any load not yet started. It is the selected entry: the
 // views keep its row.
+@(nonblocking)
 reader_load :: proc(r: ^Reader, id: u64, key: u64) {
-	sync.lock(&r.mutex)
-	defer sync.unlock(&r.mutex)
-	r.load, r.load_asked, r.selected = {id, key}, true, id
-	reader_poke(r)
+	reader_submit(r, {kind = .Load, load = {id, key}})
 }
 
 // A job, after those asked before it. Its strings and slices are copied.
+@(nonblocking)
 reader_job :: proc(r: ^Reader, j: Job) {
-	heap := os.heap_allocator()
+	reader_submit(r, {kind = .Job, job = j})
+}
+
+@(private = "file")
+job_clone :: proc(j: Job, heap: Allocator) -> Job {
 	own  := Job {kind = j.kind, id = j.id}
 	if j.ids != nil { own.ids, _ = memory.make_slice(u64, len(j.ids), heap); copy(own.ids, j.ids) }
 	own.path    = strings.clone(j.path, heap) or_else ""
 	own.handler = strings.clone(j.handler, heap) or_else ""
 	own.text    = strings.clone(j.text, heap) or_else ""
 	if j.data != nil { own.data, _ = memory.make_slice(u8, len(j.data), heap); copy(own.data, j.data) }
-	sync.lock(&r.mutex)
-	defer sync.unlock(&r.mutex)
-	collections.append(&r.jobs, own)
-	reader_poke(r)
+	return own
 }
 
 // What the mailbox holds, emptied. Never waits.
@@ -390,9 +411,47 @@ job_free :: proc(j: ^Job) {
 ////////////////////////////////
 // The reader's job
 
-// A run: the store opened at the first, then what was asked, a turn at a time.
 @(private = "file")
-reader_work :: proc(data: rawptr) {
+reader_accept :: proc(r: ^Reader) {
+	heap := os.heap_allocator()
+	request := intrinsics.atomic_exchange(&r.requests, nil)
+	first: ^Reader_Request
+	for request != nil {
+		next := request.next
+		request.next = first
+		first, request = request, next
+	}
+	for first != nil {
+		next := first.next
+		switch first.kind {
+		case .Start:
+		case .Stop:
+			r.stop = true
+		case .Reload:
+			r.reload_asked, r.reload_version = true, first.version
+		case .Query:
+			if r.query_asked {
+				first.query.reset = first.query.reset || r.query.reset
+				memory.free(r.query.text, heap)
+			}
+			r.query, r.query_asked = first.query, true
+		case .Forget:
+			_ = collections.append(&r.forgets, first.forget)
+		case .Pin:
+			_ = collections.append(&r.pins, first.pin)
+		case .Load:
+			r.load, r.load_asked, r.selected = first.load, true, first.load[0]
+		case .Job:
+			if collections.append(&r.jobs, first.job) != .None { job_free(&first.job) }
+		}
+		memory.free(first, heap)
+		first = next
+	}
+}
+
+// Take new requests between turns so a search does not wait behind queued jobs.
+@(private = "file")
+reader_dispatch :: proc(data: rawptr) {
 	r   := (^Reader)(data)
 	ctx := context
 	ctx.allocator = os.heap_allocator()
@@ -401,18 +460,18 @@ reader_work :: proc(data: rawptr) {
 	platform.dragdrop_thread_init()
 	if !r.started { reader_open(r) }
 
-	for reader_turn(r) {}
+	for {
+		reader_accept(r)
+		if reader_turn(r) do continue
+		if r.stop { reader_close(r); return }
+		intrinsics.atomic_store(&r.scheduled, false)
+		if intrinsics.atomic_load(&r.requests) == nil || intrinsics.atomic_exchange(&r.scheduled, true) do return
+	}
 }
 
-// The last run, at reader_stop: the jobs still asked, then the store closed.
+// Only the reader's thread owns the store and the query it last used.
 @(private = "file")
-reader_last :: proc(data: rawptr) {
-	reader_work(data)
-	r   := (^Reader)(data)
-	ctx := context
-	ctx.allocator = os.heap_allocator()
-	context       = ctx
-
+reader_close :: proc(r: ^Reader) {
 	for s in collections.to_slice(&r.lowered) { memory.free(s, context.allocator) }
 
 	collections.destroy(&r.lowered)
@@ -429,10 +488,7 @@ reader_open :: proc(r: ^Reader) {
 	if ok {
 		reader_lower(r)
 		r.serial = 1
-		sync.lock(&r.mutex)
-		selected := r.selected
-		sync.unlock(&r.mutex)
-		reader_publish(r, true, selected)
+		reader_publish(r, true, r.selected)
 	} else {
 		sync.lock(&r.mutex)
 		r.failure, r.failed = strings.clone(why, context.allocator) or_else "", true
@@ -445,15 +501,12 @@ reader_open :: proc(r: ^Reader) {
 // program's start). False when nothing was asked.
 @(private = "file")
 reader_turn :: proc(r: ^Reader) -> bool {
-	sync.lock(&r.mutex)
 	// (stopping: the jobs still asked are done first; the views and loads nobody will read are not)
-	if !reader_has_work(r) || (r.stop && r.jobs.count == 0) { sync.unlock(&r.mutex); return false }
+	if !reader_has_work(r) || (r.stop && r.jobs.count == 0) do return false
 	stopping   := r.stop
-	forgets, _ := memory.make_slice(Reader_Forget, r.forgets.count, context.temp_allocator)
-	copy(forgets, collections.to_slice(&r.forgets))
+	forgets := collections.to_slice(&r.forgets)
 	collections.clear(&r.forgets)
-	pins, _ := memory.make_slice(Reader_Pin, r.pins.count, context.temp_allocator)
-	copy(pins, collections.to_slice(&r.pins))
+	pins := collections.to_slice(&r.pins)
 	collections.clear(&r.pins)
 	reload, version       := r.reload_asked, r.reload_version
 	r.reload_asked         = false
@@ -469,8 +522,6 @@ reader_turn :: proc(r: ^Reader) -> bool {
 		job = r.jobs.data[0]
 		collections.ordered_remove(&r.jobs, 0)
 	}
-	sync.unlock(&r.mutex)
-
 	woke := false
 	if r.opened && !stopping {
 		list_changed := false
@@ -525,7 +576,7 @@ reader_turn :: proc(r: ^Reader) -> bool {
 		d := reader_run_job(r, &job)
 		job_free(&job)
 		sync.lock(&r.mutex)
-		collections.append(&r.done, d)
+		_ = collections.append(&r.done, d)
 		sync.unlock(&r.mutex)
 		woke = true
 	}
@@ -546,7 +597,7 @@ reader_lower :: proc(r: ^Reader) {
 
 	collections.clear(&r.lowered)
 
-	for e in collections.to_slice(&r.store.entries) { collections.append(&r.lowered, strings.to_lower(e.preview, context.allocator) or_else "") }
+	for e in collections.to_slice(&r.store.entries) { _ = collections.append(&r.lowered, strings.to_lower(e.preview, context.allocator) or_else "") }
 }
 
 // The view of the current query in the mailbox, and with `with_list` a copy of the list it was computed on: both in one
@@ -562,8 +613,8 @@ reader_publish :: proc(r: ^Reader, with_list: bool, selected: u64) {
 		l.at      = collections.map_make(u64, int, r.store.entries.count, heap)
 
 		for e, i in collections.to_slice(&r.store.entries) {
-			collections.append(&l.entries, history.entry_clone(e, heap))
-			collections.set(&l.at, e.id, i)
+			_ = collections.append(&l.entries, history.entry_clone(e, heap))
+			_ = collections.set(&l.at, e.id, i)
 			if e.pinned { l.pinned += 1 }
 		}
 	}
@@ -603,8 +654,8 @@ reader_view :: proc(r: ^Reader, keep: u64) -> History_View {
 		for w in words { if len(w) < history.SEARCH_WORD_MIN && !strings.contains(r.lowered.data[i], w) { continue outer } }
 
 		if e.id == keep { v.keep_row = v.ids.count }
-		collections.append(&v.shown, i)
-		collections.append(&v.ids, e.id)
+		_ = collections.append(&v.shown, i)
+		_ = collections.append(&v.ids, e.id)
 	}
 
 	return v
@@ -778,7 +829,7 @@ reader_run_job :: proc(r: ^Reader, j: ^Job) -> (d: Job_Done) {
 		for id in j.ids {
 			e := reader_entry(r, id)
 			if e == nil || (e.kind != .Text && e.kind != .Html) do continue
-			if t := entry_whole_text(r, e); t != "" { collections.append(&parts, t) }
+			if t := entry_whole_text(r, e); t != "" { _ = collections.append(&parts, t) }
 		}
 
 		d.text    = strings.join(collections.to_slice(&parts), "\n", context.allocator) or_else ""
@@ -828,16 +879,16 @@ reader_entry_job :: proc(r: ^Reader, j: ^Job, e: ^history.Entry, d: ^Job_Done) {
 				data.html = strings.clone(string(history.blob_read(&r.store, e.reps[h].hash, context.temp_allocator)), context.allocator) or_else ""
 			}
 		case .Image:
-			if path, ok := entry_file(r, e); ok { collections.append(&data.files, strings.clone(path, context.allocator) or_else "") }
+			if path, ok := entry_file(r, e); ok { _ = collections.append(&data.files, strings.clone(path, context.allocator) or_else "") }
 			if p := history.rep_find(e^, "image/png"); p >= 0 { data.image = history.blob_read(&r.store, e.reps[p].hash) }
 		case .Files:
 			rest := e.preview
 
 			for line in strings.lines_iterator(&rest) {
-				if line != "" { collections.append(&data.files, strings.clone(line, context.allocator) or_else "") }
+				if line != "" { _ = collections.append(&data.files, strings.clone(line, context.allocator) or_else "") }
 			}
 		case .Other:
-			if path, ok := entry_file(r, e); ok { collections.append(&data.files, strings.clone(path, context.allocator) or_else "") }
+			if path, ok := entry_file(r, e); ok { _ = collections.append(&data.files, strings.clone(path, context.allocator) or_else "") }
 		}
 		d.ok = !platform.drag_data_empty(data^)
 	}

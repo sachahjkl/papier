@@ -205,7 +205,7 @@ one_line :: proc(text: string, max_runes: int, allocator: Allocator = context.te
 		blank = false
 		if n >= max_runes { _, _ = strings.builder_write_string(&b, "…"); break }
 		_, _ = strings.builder_write_rune(&b, c)
-		n += 1
+		n   += 1
 	}
 
 	return strings.to_string(&b)

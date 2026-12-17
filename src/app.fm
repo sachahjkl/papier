@@ -93,9 +93,9 @@ App :: struct {
 	list:      History_List, // the list shown (the reader's heap)
 	list_next: History_List, // a newer list, while it waits for the view of the newest query (has_list_next)
 	has_list_next: bool,
-	seen: u64, // the watcher's version last asked of the reader
+	seen:      u64, // the watcher's version last asked of the reader
 	age_clock: i64, // the wall time captured for the next frame
-	exit: cli.Exit,
+	exit:      cli.Exit,
 
 	// the interface
 	search:     ui.Line_Edit,
@@ -239,10 +239,11 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	if setup_asked { setup_open(app) }
 
 	_ = ui.chores()
+
 	for !app.quit {
 		sent := watcher_flush(&app.watcher)
 		if app.visible {
-			if sent { host.hosts_wait({h}) }
+			if sent { host.hosts_wait({ h }) }
 		} else {
 			// (a paste waiting for the focus: woken to look again, at most PASTE_LOOK_MS later)
 			platform.wait_event(win, app.paste_due || !sent ?PASTE_LOOK_MS: 0)

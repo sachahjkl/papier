@@ -125,14 +125,14 @@ Reader_Results :: struct {
 }
 
 Reader :: struct {
-	pool:   tasks.Pool, // one thread
-	requests: ^Reader_Request, // the window publishes; the reader takes one batch at a time
+	pool:      tasks.Pool, // one thread
+	requests:  ^Reader_Request, // the window publishes; the reader takes one batch at a time
 	scheduled: bool, // a dispatch is queued or running
-	up:     bool, // the pool runs (reader_stop stops it)
-	window: ^platform.Window, // woken when the mailbox has something (nil: a test reads it itself)
-	mutex:  sync.Mutex,
-	stop:   bool,
-	dir:    string, // the store's directory (heap)
+	up:        bool, // the pool runs (reader_stop stops it)
+	window:    ^platform.Window, // woken when the mailbox has something (nil: a test reads it itself)
+	mutex:     sync.Mutex,
+	stop:      bool,
+	dir:       string, // the store's directory (heap)
 
 	// Requests coalesced by the reader before it starts a turn.
 	reload_asked:   bool,
@@ -225,12 +225,14 @@ reader_submit :: proc(r: ^Reader, request: Reader_Request) {
 	case .Start, .Stop, .Reload, .Forget, .Pin, .Load:
 	}
 	head := intrinsics.atomic_load(&r.requests)
+
 	for {
 		node.next = head
 		previous, published := intrinsics.atomic_compare_exchange_strong(&r.requests, head, node)
 		if published do break
 		head = previous
 	}
+
 	if !intrinsics.atomic_exchange(&r.scheduled, true) {
 		queued := tasks.submit(&r.pool, reader_dispatch, r)
 		assert(queued, "reader request already scheduled")
@@ -302,7 +304,7 @@ reader_job :: proc(r: ^Reader, j: Job) {
 
 @(private = "file")
 job_clone :: proc(j: Job, heap: Allocator) -> Job {
-	own  := Job {kind = j.kind, id = j.id}
+	own := Job {kind = j.kind, id = j.id}
 	if j.ids != nil { own.ids, _ = memory.make_slice(u64, len(j.ids), heap); copy(own.ids, j.ids) }
 	own.path    = strings.clone(j.path, heap) or_else ""
 	own.handler = strings.clone(j.handler, heap) or_else ""
@@ -413,14 +415,16 @@ job_free :: proc(j: ^Job) {
 
 @(private = "file")
 reader_accept :: proc(r: ^Reader) {
-	heap := os.heap_allocator()
+	heap    := os.heap_allocator()
 	request := intrinsics.atomic_exchange(&r.requests, nil)
 	first: ^Reader_Request
+
 	for request != nil {
-		next := request.next
+		next        := request.next
 		request.next = first
 		first, request = request, next
 	}
+
 	for first != nil {
 		next := first.next
 		switch first.kind {
@@ -503,8 +507,8 @@ reader_open :: proc(r: ^Reader) {
 reader_turn :: proc(r: ^Reader) -> bool {
 	// (stopping: the jobs still asked are done first; the views and loads nobody will read are not)
 	if !reader_has_work(r) || (r.stop && r.jobs.count == 0) do return false
-	stopping   := r.stop
-	forgets := collections.to_slice(&r.forgets)
+	stopping := r.stop
+	forgets  := collections.to_slice(&r.forgets)
 	collections.clear(&r.forgets)
 	pins := collections.to_slice(&r.pins)
 	collections.clear(&r.pins)

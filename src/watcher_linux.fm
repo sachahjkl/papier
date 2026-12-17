@@ -183,7 +183,7 @@ watcher_selection :: proc(wt: ^Watcher, w: wlclip.Which) {
 
 	for want in plan.wanted[:plan.count] {
 		data := wlclip.receive(&wt.client, offer, want.read, wt.settings.max_bytes, RECEIVE_WAIT_MS, context.temp_allocator) or_continue
-		_ = collections.append(&reps, history.Rep_Data {want.store, data})
+		_     = collections.append(&reps, history.Rep_Data {want.store, data})
 	}
 
 	kind, main, preview, ok := classify(collections.to_slice(&reps))

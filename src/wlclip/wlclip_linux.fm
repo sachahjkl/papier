@@ -314,7 +314,7 @@ receive :: proc(c: ^Client, offer: Proxy, mime: string, max_bytes: int, wait_ms:
 		if got < 0 { collections.destroy(&buf); return nil, .Failed }
 		if got == 0 do return collections.to_slice(&buf), .None
 		if max_bytes > 0 && buf.count + got > max_bytes { collections.destroy(&buf); return nil, .Too_Big }
-		_ = collections.append_slice(&buf, chunk[:got])
+		_    = collections.append_slice(&buf, chunk[:got])
 		last = time.monotonic_now()
 	}
 }

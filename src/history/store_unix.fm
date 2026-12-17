@@ -125,8 +125,8 @@ reload :: proc(s: ^Store) {
 				kind = Kind(clamp(sqlite.column_i64(q, 3), 0, i64(Kind.Other))), key = sqlite.column_u64(q, 4),
 				preview = strings.clone(sqlite.column_text(q, 5), context.allocator) or_else "",
 			}
-			_ = collections.set(&at, e.id, s.entries.count)
-			_ = collections.append(&s.entries, e)
+			_         = collections.set(&at, e.id, s.entries.count)
+			_         = collections.append(&s.entries, e)
 			s.next_id = max(s.next_id, e.id)
 		}
 
@@ -139,7 +139,7 @@ reload :: proc(s: ^Store) {
 			if !collections.has(&at, id) do continue
 			list := collections.get_ptr(&reps, id)
 			if list == nil {
-				_ = collections.set(&reps, id, collections.array_make(Rep, 0, context.temp_allocator))
+				_    = collections.set(&reps, id, collections.array_make(Rep, 0, context.temp_allocator))
 				list = collections.get_ptr(&reps, id)
 			}
 			_ = collections.append(list, Rep {strings.clone(sqlite.column_text(q, 1), context.allocator) or_else "", sqlite.column_u64(q, 2), int(sqlite.column_i64(q, 3))})

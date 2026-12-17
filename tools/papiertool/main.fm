@@ -92,7 +92,7 @@ commands :: proc() -> []toolbox.Command {
 			site_command(),
 		})
 	l := toolbox.licence_commands(LICENCE_TOOL)
-	_ = collections.append_slice(&list, []toolbox.Command {l[0], l[1]})
+	_  = collections.append_slice(&list, []toolbox.Command {l[0], l[1]})
 	// (the real program in a sway nobody sees: Linux)
 	#if target.OS == .Linux {
 		_ = collections.append_slice(&list, []toolbox.Command {

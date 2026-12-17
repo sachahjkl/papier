@@ -49,16 +49,16 @@ Watcher :: struct {
 
 @(private = "file")
 Watcher_Command :: struct {
-	next: ^Watcher_Command,
+	next:    ^Watcher_Command,
 	command: Command,
 }
 
 @(private = "file")
 Watcher_Inbox :: struct {
-	refs: Atomic(int),
-	mutex: sync.Mutex,
-	watcher: ^Watcher, // valid under mutex until shutdown
-	commands: ^Watcher_Command,
+	refs:      Atomic(int),
+	mutex:     sync.Mutex,
+	watcher:   ^Watcher, // valid under mutex until shutdown
+	commands:  ^Watcher_Command,
 	scheduled: bool,
 }
 
@@ -106,17 +106,19 @@ watcher_take_token :: proc(wt: ^Watcher) -> string {
 watcher_send :: proc(wt: ^Watcher, c: Command) {
 	box := wt.inbox
 	if box == nil do return
-	heap := os.heap_allocator()
-	node := memory.new(Watcher_Command, heap) or { return }
+	heap        := os.heap_allocator()
+	node        := memory.new(Watcher_Command, heap) or { return }
 	node.command = c
 	node.command.text = strings.clone(c.text, heap) or_else ""
 	head := intrinsics.atomic_load(&box.commands)
+
 	for {
 		node.next = head
 		previous, published := intrinsics.atomic_compare_exchange_strong(&box.commands, head, node)
 		if published do break
 		head = previous
 	}
+
 	_ = watcher_flush(wt)
 }
 
@@ -142,22 +144,27 @@ watcher_deliver :: proc(data: rawptr) {
 	wt := box.watcher
 	if wt == nil do return
 	heap := os.heap_allocator()
+
 	for {
 		node := intrinsics.atomic_exchange(&box.commands, nil)
 		first: ^Watcher_Command
+
 		for node != nil {
-			next := node.next
-			node.next = first
+			next       := node.next
+			node.next   = first
 			first, node = node, next
 		}
+
 		if first != nil {
 			sync.lock(&wt.mutex)
+
 			for first != nil {
 				next := first.next
 				if collections.append(&wt.queue, first.command) != .None { memory.free(first.command.text, heap) }
 				memory.free(first, heap)
 				first = next
 			}
+
 			sync.unlock(&wt.mutex)
 			watcher_poke(wt)
 		}
@@ -177,15 +184,17 @@ watcher_inbox_close :: proc(wt: ^Watcher) {
 	wt.inbox = nil
 	sync.lock(&box.mutex)
 	box.watcher = nil
-	node := intrinsics.atomic_exchange(&box.commands, nil)
+	node       := intrinsics.atomic_exchange(&box.commands, nil)
 	sync.unlock(&box.mutex)
 	heap := os.heap_allocator()
+
 	for node != nil {
 		next := node.next
 		memory.free(node.command.text, heap)
 		memory.free(node, heap)
 		node = next
 	}
+
 	watcher_inbox_release(box)
 }
 
@@ -227,9 +236,9 @@ watcher_version :: proc(wt: ^Watcher) -> u64 { return wt.version.load(.Acquire) 
 
 // What the common part initializes before starting the thread.
 watcher_init_common :: proc(wt: ^Watcher) -> bool {
-	wt.inbox = memory.new(Watcher_Inbox, os.heap_allocator()) or { return false }
-	wt.queue = collections.array_make(Command, 0, context.allocator)
-	wt.asked = collections.array_make(Request, 0, context.allocator)
+	wt.inbox         = memory.new(Watcher_Inbox, os.heap_allocator()) or { return false }
+	wt.queue         = collections.array_make(Command, 0, context.allocator)
+	wt.asked         = collections.array_make(Request, 0, context.allocator)
 	wt.inbox.watcher = wt
 	wt.inbox.refs.store(1, .Relaxed)
 	return true
@@ -238,6 +247,7 @@ watcher_init_common :: proc(wt: ^Watcher) -> bool {
 // What the common part frees at the end (watcher_stop of each system).
 watcher_free :: proc(wt: ^Watcher) {
 	watcher_inbox_close(wt)
+
 	for c in collections.to_slice(&wt.queue) { memory.free(c.text, os.heap_allocator()) }
 
 	collections.destroy(&wt.queue)

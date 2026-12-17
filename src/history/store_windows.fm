@@ -227,7 +227,7 @@ system_refresh :: proc() -> (changed: bool, err: System_Error) {
 		if !seen {
 			system.next_id += 1
 			id = system.next_id
-			_ = collections.set(&system.ids, strings.clone(key, context.allocator) or_else "", id)
+			_  = collections.set(&system.ids, strings.clone(key, context.allocator) or_else "", id)
 		}
 		if at, ok := collections.get(&known, id); ok {
 			sync.lock(&snapshot.mutex)
@@ -365,7 +365,7 @@ item_read :: proc(item: rawptr, id: u64, blobs: ^collections.Map(u64, []u8)) -> 
 		h: winrt.HSTRING
 		if winrt.ok(dv.GetHtmlFormatAsync(view, &op)) && winrt.ok(winrt.await(op, string_handler, &h)) {
 			block := winrt.string_read(h, context.temp_allocator)
-			_ = collections.append(&reps, Rep_Data {"text/html", transmute([]u8) platform.html_format_fragment(block)})
+			_      = collections.append(&reps, Rep_Data {"text/html", transmute([]u8) platform.html_format_fragment(block)})
 			winrt.string_delete(h)
 		}
 	}

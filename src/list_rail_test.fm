@@ -46,7 +46,7 @@ rail_start :: proc(t: ^testing.T, r: ^Rail_Test) -> ^session.Session {
 	fixture := Fixture {t, r}
 	if !testkit.run_worker(t, proc(data: rawptr) {
 			fixture := (^Fixture)(data)
-			dir := fmt.to_string("{}/papier_test_rail_{}", fsx.temp_dir(context.temp_allocator), os.pid())
+			dir     := fmt.to_string("{}/papier_test_rail_{}", fsx.temp_dir(context.temp_allocator), os.pid())
 			fsx.remove_tree(dir)
 			store: history.Store
 			ok, why := history.open(&store, dir)
@@ -69,10 +69,10 @@ rail_start :: proc(t: ^testing.T, r: ^Rail_Test) -> ^session.Session {
 
 	for text, i in texts {
 		id := u64(101 + i)
-		_ = collections.append(&app.list.entries, history.Entry {.id, kind = i == 1 ? .Html: .Text, preview = text, pinned = i == 2})
-		_ = collections.set(&app.list.at, id, i)
-		_ = collections.append(&app.shown, i)
-		_ = collections.append(&app.ids, id)
+		_   = collections.append(&app.list.entries, history.Entry {.id, kind = i == 1 ? .Html: .Text, preview = text, pinned = i == 2})
+		_   = collections.set(&app.list.at, id, i)
+		_   = collections.append(&app.shown, i)
+		_   = collections.append(&app.ids, id)
 	}
 
 	app.ids_version = 1
@@ -102,10 +102,10 @@ rail_end :: proc(t: ^testing.T, r: ^Rail_Test) {
 	ui.line_edit_destroy(&app.search)
 	memory.free(app, context.allocator)
 	_ = testkit.run_worker(t, proc(data: rawptr) {
-		dir := (^string)(data)^
-		fsx.remove_tree(dir)
-		memory.free(dir, context.allocator)
-	}, &r.dir)
+			dir := (^string)(data)^
+			fsx.remove_tree(dir)
+			memory.free(dir, context.allocator)
+		}, &r.dir)
 }
 
 // Whether the list shows as its rail: its box as wide as the rail.

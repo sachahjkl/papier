@@ -122,9 +122,9 @@ thumbs_take :: proc(app: ^App) -> bool {
 	images := decoder_take_thumbs(&app.decoder)
 	files  := slow_take_file_thumbs(&app.slow)
 	made   := collections.array_make(Thumb, len(images) + len(files), context.temp_allocator)
-	_ = collections.append_slice(&made, images)
-	_ = collections.append_slice(&made, files)
-	t := &app.thumbs
+	_       = collections.append_slice(&made, images)
+	_       = collections.append_slice(&made, files)
+	t      := &app.thumbs
 	if made.count > 0 { thumbs_ensure(t) }
 
 	for &m in collections.to_slice(&made) {

@@ -321,7 +321,7 @@ live_window :: proc(l: ^Live) {
 @(private = "file")
 live_preview :: proc(l: ^Live) {
 	TOP :: "Long preview top"
-	b := strings.builder_make(0, context.temp_allocator)
+	b   := strings.builder_make(0, context.temp_allocator)
 	_, _ = strings.builder_write_string(&b, "# " + TOP + "\n\n- an item of the list\n- another item\n\n")
 
 	for i in 1..=80 { _, _ = fmt.write(&b, "Paragraph {} of the long preview, a line of text to make it tall.\n\n", i) }

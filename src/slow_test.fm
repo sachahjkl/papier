@@ -52,46 +52,46 @@ the_slow_worker_says_what_it_can :: proc(t: ^testing.T) {
 @(test)
 an_image_is_read_on_the_slow_worker :: proc(t: ^testing.T) {
 	_ = testkit.run_worker(t, proc(data: rawptr) {
-		t := (^testing.T)(data)
-		dir := fmt.temp("{}/papier_test_slow_{}", fsx.temp_dir(context.temp_allocator), os.pid())
-		fsx.remove_tree(dir)
-		defer fsx.remove_tree(dir)
-		store: history.Store
-		open_ok, _ := history.open(&store, dir)
-		testing.expect(t, open_ok)
-		defer history.close(&store)
-		SIDE :: 64
-		white, _ := memory.make_slice(u8, SIDE * SIDE * 4, context.temp_allocator)
+			t   := (^testing.T)(data)
+			dir := fmt.temp("{}/papier_test_slow_{}", fsx.temp_dir(context.temp_allocator), os.pid())
+			fsx.remove_tree(dir)
+			defer fsx.remove_tree(dir)
+			store: history.Store
+			open_ok, _ := history.open(&store, dir)
+			testing.expect(t, open_ok)
+			defer history.close(&store)
+			SIDE :: 64
+			white, _ := memory.make_slice(u8, SIDE * SIDE * 4, context.temp_allocator)
 
-		for &b in white { b = 255 }
+			for &b in white { b = 255 }
 
-		picture := png.encode(white, SIDE, SIDE, allocator = context.temp_allocator)
-		_, _     = history.add(&store, {{"image/png", picture}}, 0, .Image, "", 1)
+			picture := png.encode(white, SIDE, SIDE, allocator = context.temp_allocator)
+			_, _     = history.add(&store, {{"image/png", picture}}, 0, .Image, "", 1)
 
-		s: Slow
-		slow_start(&s, nil)
-		defer slow_stop(&s)
-		slow_ocr(&s, 9, dir, history.hash_bytes(picture), "image/png")
-		d: Ocr_Done
-		ok := false
+			s: Slow
+			slow_start(&s, nil)
+			defer slow_stop(&s)
+			slow_ocr(&s, 9, dir, history.hash_bytes(picture), "image/png")
+			d: Ocr_Done
+			ok := false
 
-		// (a reading takes a second or more: the bound is long, the wait ends as soon as it comes)
-		for _ in 0..<3000 {
-			if d, ok = slow_take_ocr(&s); ok { break }
-			threads.sleep(5 * time.Millisecond)
-		}
+			// (a reading takes a second or more: the bound is long, the wait ends as soon as it comes)
+			for _ in 0..<3000 {
+				if d, ok = slow_take_ocr(&s); ok { break }
+				threads.sleep(5 * time.Millisecond)
+			}
 
-		defer ocr_done_free(&d)
-		testing.expect(t, ok, "the reading ends")
-		if !ok do return
-		testing.expect_value(t, d.id, u64(9))
-		testing.expect(t, !d.unreadable, "the picture is read")
-		if _, available := slow_ocr_state(&s); !available {
-			log.infof("no OCR engine or language on this system: {}", ocr.error_text(d.err))
-			testing.expect(t, d.err != .None, "without an engine, an error")
-			return
-		}
-		testing.expect_value(t, d.err, ocr.Error.None)
-		testing.expect_value(t, d.lines, 0)
-	}, t)
+			defer ocr_done_free(&d)
+			testing.expect(t, ok, "the reading ends")
+			if !ok do return
+			testing.expect_value(t, d.id, u64(9))
+			testing.expect(t, !d.unreadable, "the picture is read")
+			if _, available := slow_ocr_state(&s); !available {
+				log.infof("no OCR engine or language on this system: {}", ocr.error_text(d.err))
+				testing.expect(t, d.err != .None, "without an engine, an error")
+				return
+			}
+			testing.expect_value(t, d.err, ocr.Error.None)
+			testing.expect_value(t, d.lines, 0)
+		}, t)
 }

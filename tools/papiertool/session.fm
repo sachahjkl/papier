@@ -30,12 +30,12 @@ session_start :: proc(s: ^toolbox.Program_Session, dir: string, prefs: []string 
 	n := 0
 	if len(prefs) > 0 {
 		// (its first line, then name<TAB>value)
-		b := strings.builder_make(0, context.temp_allocator)
+		b   := strings.builder_make(0, context.temp_allocator)
 		_, _ = strings.builder_write_string(&b, "wbprefs 1\n")
 
 		for p in prefs {
 			_, _ = strings.builder_write_string(&b, p)
-			_ = strings.builder_write_byte(&b, '\n')
+			_    = strings.builder_write_byte(&b, '\n')
 		}
 
 		files[0] = {path = PREFS_FILE, text = strings.to_string(&b)}
@@ -68,7 +68,7 @@ run_in :: proc(s: ^toolbox.Program_Session, command: ..string) -> (out: string, 
 // selection: this one waits only for the one it starts, whose output goes nowhere.
 wl_copy :: proc(s: ^toolbox.Program_Session, text: string, mime := "", file := "") -> bool {
 	cmd := collections.array_make(string, 4, context.temp_allocator)
-	_ = collections.append(&cmd, "wl-copy")
+	_    = collections.append(&cmd, "wl-copy")
 	if mime != "" { _ = collections.append_slice(&cmd, []string { "-t", mime }) }
 	stdin: os.File
 	if file != "" {

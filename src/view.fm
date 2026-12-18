@@ -505,7 +505,7 @@ build_body :: proc(app: ^App, em: f32) {
 		rail = em * RAIL_EM / max(scale, 0.01), content_min = VIEW_MIN_PX, flush = true}
 	w, folded, crossed := ui.side_panel_begin(side, room * scale, o)
 	ui.next({width = ui.px(w), height = ui.fill(), bg = ui.color("well")})
-	if ui.column(.Start, {.Draw_Background}) {
+	if ui.column(.Start, { .Draw_Background }) {
 		if filters_fit_list(app, em) { filter_row(app, em) }
 		ui.next({width = ui.fill(), height = ui.fill()})
 		build_list(app, em, folded)
@@ -631,7 +631,7 @@ build_status :: proc(app: ^App, em: f32) {
 					key   := ui.chord_text(hint.key)
 					label := i18n.tr(hint.label)
 					if !app.edit.active && i == 0 && app.settings.paste_on_select { label = i18n.tr("paste") }
-					w     := ui.text_width(ui.mono_font(), size_now * 0.8, key) + size_now * 0.5 + ui.text_width(font_now, size_now, label) + size_now * 0.3 + em * ui.SPACE_2
+					w := ui.text_width(ui.mono_font(), size_now * 0.8, key) + size_now * 0.5 + ui.text_width(font_now, size_now, label) + size_now * 0.3 + em * ui.SPACE_2
 					if w > room do break
 					room -= w
 					ui.kbd(key)
@@ -782,7 +782,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 		on_e := n == 0 || (n == 1 && collections.has(&app.vl.selected, e.id))
 		if room >= 32 {
 			label := app.settings.paste_on_select ?i18n.tr("Paste"): i18n.tr("Copy")
-			copy := ui.button("copy", label, lucide.COPY, {intent = .Primary, icon_font = app.icons, tip = action_tip(.Copy)})
+			copy  := ui.button("copy", label, lucide.COPY, {intent = .Primary, icon_font = app.icons, tip = action_tip(.Copy)})
 			if on_e { ui.act_command(copy.box, ACTIONS[.Copy].id) }
 			if copy.clicked { entry_copy(app, e.id) }
 			ui.space(ui.look_space(.Control))

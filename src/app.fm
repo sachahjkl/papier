@@ -394,7 +394,7 @@ HISTORY_LOOK :: ui.App_Look {
 		shape = ui.Theme_Shape {.Control = 0.12, .Row = 0.1, .Card = 0.14, .Dialog = 0.2, .Menu = 0.14, .Tooltip = 0.12, .Scroll_Thumb = 1, .Scroll_Arrow = 1},
 		focus = {style = .Ring, width = 2}, toggle = .Check,
 	},
-	type = {.Heading = {1.06, .Bold}, .Note = {0.9, .Regular}},
+	type    = {.Heading = {1.06, .Bold}, .Note = {0.9, .Regular}},
 	spacing = {.Page = 0.9, .Card = 0.55, .Row = 0.26, .Group = 0.7, .Item = 0.35, .Control = 0.3},
 	control_height = 1.9, button_inset = 0.55, icon_size = 1.05, slider_track = 0.22,
 	selection = {.List = 0.21, .Weak = 0.16, .Nav = 0.14}, hover_strength = 1, press_strength = 1.15,

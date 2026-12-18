@@ -1,5 +1,12 @@
 # The window: list, search, preview
 
+Search stays above the results. Give the selected format and the action that returns it to the clipboard a common header.
+Use rounded controls and compact result rows. Start settings with the history policy.
+Both the workspace and settings use the same App_Look. The palette and contrast remain user choices.
+
+Both possible filter positions must use the same measured list width. A fold changes that width during layout;
+using the new width for the second decision can duplicate the filter or remove it for a frame.
+
 The window's thread reads nothing itself. Every read is an ask to a worker, and every answer may come late or out of
 date. These rules keep what the window shows consistent.
 
@@ -37,8 +44,8 @@ the left of the preview. `build_body` in `view.fm` builds it.
   its least in a narrow window.
 - **A manual fold or opening holds until the next crossing** of that threshold, either way. The fold button and a pull
   of the rail's edge are the manual acts.
-- **The fold button is in the title bar, after papier's icon.** The list has no row of its own above its entries: its
-  first row is an entry, and it scrolls away. The title bar's start is above the list, at the same pixel open and
+- **The fold button is in the title bar, after papier's icon.** Filters sit over the list when they fit.
+  Otherwise they span both panes. The title bar's start is above the list, at the same pixel open and
   folded. Refused: a header row over the list only for the button (a row of height for one icon); the status bar (the
   eye looks for a panel's button at its top).
 - **The rail is the list itself, narrow.** It is the same `ui.vlist` with the same state (`app.vl`): the selection, the
@@ -46,7 +53,7 @@ the left of the preview. `build_body` in `view.fm` builds it.
   its mark: its thumbnail, else its kind's icon, in the accent colour when pinned. The selected row is lit as in the
   list. Its tooltip is its first line. Up and Down move the selection there too: they are the search's keys
   (`move_keys`), and the search keeps the keyboard. Refused: a second list for the rail (a second scroll and selection
-  that must follow the first), and a rail of the filters (they are in the title bar already).
+  that must follow the first), and a rail of the filters (they remain available above both panes).
 - **The width and the fold are remembered** in the window's state (`state.fm`): `split <width>` and
   `fold <words>` (`ui.side_fold_format`). The build asks a write (`state_due`) when the room crosses the threshold, at
   the end of a pull and at a manual fold; the loop writes it after the frame, through the reader. A restart in a window

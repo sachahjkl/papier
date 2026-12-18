@@ -389,6 +389,18 @@ mono_font :: proc(fonts: ^font.State) -> font.Font_Id {
 	return id
 }
 
+@(private = "file")
+HISTORY_LOOK :: ui.App_Look {
+	form = {
+		shape = ui.Theme_Shape {.Control = 0.95, .Row = 0.6, .Card = 0.85, .Dialog = 1, .Menu = 0.7, .Tooltip = 0.55, .Scroll_Thumb = 5, .Scroll_Arrow = 3},
+		focus = {style = .Ring, width = 2},
+	},
+	type = {.Heading = {1.22, .Bold}, .Note = {0.88, .Regular}},
+	spacing = {.Page = 1.25, .Card = 0.9, .Row = 0.45, .Group = 1, .Item = 0.55, .Control = 0.42},
+	control_height = 2.2, button_inset = 0.95, icon_size = 1.08, slider_track = 0.32,
+	selection = {.List = 0.28, .Weak = 0.22, .Nav = 0.26}, hover_strength = 1.12, press_strength = 1.25,
+}
+
 // What each build is given: the palette and the base style of the preferences.
 @(private = "file")
 app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
@@ -396,6 +408,7 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	// (applied only when it changes, or the system goes light or dark: a palette applied starts a cross-fade)
 	// (the user's themes read again show at once: theme_show compares the theme's colours too)
 	choice := prefs_page.appearance_choice(app.settings.look)
+	ui.set_app_look(&app.shared.theme, HISTORY_LOOK)
 	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !app.theme_shown.light)
 		app.view.runs_for = {} // (the code's colours are the theme's)

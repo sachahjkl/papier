@@ -350,18 +350,6 @@ fr Garder
 en When the program that owned the clipboard quits and empties it, put the last entry back.
 fr Quand le programme qui détenait le presse-papiers se ferme et le vide, y remettre le dernier élément.
 
-en General
-fr Général
-
-en Appearance
-fr Apparence
-
-en Window
-fr Fenêtre
-
-en Paste
-fr Collage
-
 en History
 fr Historique
 
@@ -371,23 +359,53 @@ fr Capture
 en Clipboard
 fr Presse-papiers
 
-en Scrolling
-fr Défilement
+en Paste
+fr Collage
 
 en Input
 fr Saisie
 
+en Scrolling
+fr Défilement
+
+en General
+fr Général
+
+en Interface
+fr Interface
+
+en Appearance
+fr Apparence
+
+en Window
+fr Fenêtre
+
 en Delays and menus
 fr Délais et menus
-
-en Updates
-fr Mises à jour
 
 en Rendering
 fr Rendu
 
+en Updates
+fr Mises à jour
+
 en This desktop draws no title bar for Papier's window (GNOME): Papier keeps its own.
 fr Ce bureau ne dessine pas de barre de titre pour la fenêtre de Papier (GNOME) : Papier garde la sienne.
+
+en Across sessions
+fr Entre les sessions
+
+en Limits for unpinned entries
+fr Limites des éléments non épinglés
+
+en Exclusions
+fr Exclusions
+
+en What to record
+fr Contenus à enregistrer
+
+en When choosing an entry
+fr À la sélection d’un élément
 
 en Shortcut
 fr Raccourci
@@ -449,6 +467,9 @@ en {} · {} pinned
 en+ {} · {} pinned
 fr {} · {} épinglé
 fr+ {} · {} épinglés
+
+en paste
+fr coller
 
 en {}, {}: the image is no longer in the history
 fr {}, {} : l'image n'est plus dans l'historique

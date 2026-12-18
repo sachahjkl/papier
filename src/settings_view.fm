@@ -32,19 +32,19 @@ settings_keys :: proc(app: ^App) {
 // them where it shows them.
 @(private = "file")
 SETTINGS_PAGES := [13]prefs_page.Page_Info {
-	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS, names = GENERAL_NAMES[:]},
-	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
-	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
-	{category = "paste", title = i18n.later("Paste"), icon = lucide.CLIPBOARD_PASTE},
-	{category = "history", title = i18n.later("History"), icon = lucide.HISTORY},
+	{category = "history", title = i18n.later("History"), icon = lucide.HISTORY, heading = "Papier"},
 	{category = "capture", title = i18n.later("Capture"), icon = lucide.CLIPBOARD},
 	{category = "clipboard", title = i18n.later("Clipboard"), icon = lucide.CLIPBOARD_CHECK},
-	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.MOUSE},
+	{category = "paste", title = i18n.later("Paste"), icon = lucide.CLIPBOARD_PASTE},
 	{category = "input", title = i18n.later("Input"), icon = lucide.KEYBOARD},
+	{category = "scrolling", title = i18n.later("Scrolling"), icon = lucide.MOUSE},
+	{category = "general", title = i18n.later("General"), icon = lucide.SETTINGS, names = GENERAL_NAMES[:], heading = i18n.later("Interface")},
+	{category = "appearance", title = i18n.later("Appearance"), icon = lucide.PALETTE},
+	{category = "window", title = i18n.later("Window"), icon = lucide.APP_WINDOW},
 	{category = "timing", title = i18n.later("Delays and menus"), icon = lucide.TIMER},
 	{category = "keys", title = i18n.later("Keys"), icon = lucide.KEYBOARD},
-	{category = "update", title = i18n.later("Updates"), icon = lucide.DOWNLOAD},
 	{category = "rendering", title = i18n.later("Rendering"), icon = lucide.MONITOR},
+	{category = "update", title = i18n.later("Updates"), icon = lucide.DOWNLOAD},
 }
 
 // What papier has to say under a line: the shortcut that does not work, and why; a title bar the desktop does not draw.
@@ -71,6 +71,20 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		problem = settings_problem,
 		updater = app.updates.updater, restart = proc(user: rawptr) { app_restart((^App)(user), hidden = false) },
 		pages = SETTINGS_PAGES[:], icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
+		task = proc(category, name: string) -> string {
+			switch category {
+			case "history":
+				if name == "history.persist" do return i18n.tr("Across sessions")
+				return i18n.tr("Limits for unpinned entries")
+			case "capture":
+				switch name {
+				case "capture.ignore_secrets", "capture.ignore_mimes", "capture.size_limit": return i18n.tr("Exclusions")
+				case: return i18n.tr("What to record")
+				}
+			case "paste": return i18n.tr("When choosing an entry")
+			}
+			return ""
+		},
 		file    = app.prefs_path,
 		version = APP_TITLE + " " + APP_VERSION,
 		themes = collections.to_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,

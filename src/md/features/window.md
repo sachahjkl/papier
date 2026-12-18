@@ -1,7 +1,9 @@
 # The window: list, search, preview
 
 Search stays above the results. Give the selected format and the action that returns it to the clipboard a common header.
-Use rounded controls and compact result rows. Start settings with the history policy.
+Short rows leave more copies visible without shrinking the text. Align the filter and preview headers.
+Text filters keep one keyboard group without a pill for each choice. Show every pixel of copied images,
+including the corners. Use the same compact controls in settings and start with the history policy.
 Both the workspace and settings use the same App_Look. The palette and contrast remain user choices.
 
 Both possible filter positions must use the same measured list width. A fold changes that width during layout;

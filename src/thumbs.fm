@@ -154,7 +154,7 @@ thumbs_take :: proc(app: ^App) -> bool {
 @(private = "file")
 Thumb_Draw :: struct { tex: render.Texture, size: [2]f32 }
 
-// The whole picture, as large as the box less its margin allows, centred, its corners rounded.
+// The whole picture, as large as the box less its margin allows, centred.
 @(private = "file")
 thumb_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	d      := (^Thumb_Draw)(user)
@@ -164,7 +164,7 @@ thumb_draw :: proc(b: ^ui.Box, user: rawptr, dc: ^draw.Context) {
 	if room.x <= 0 || room.y <= 0 || d.size.x <= 0 || d.size.y <= 0 do return
 	size := d.size * min(room.x / d.size.x, room.y / d.size.y)
 	at   := r.min + {margin, margin} + (room - size) * 0.5
-	draw.image(dc, d.tex, {at, at + size}, radius = min(size.x, size.y) * 0.12)
+	draw.image(dc, d.tex, {at, at + size})
 }
 
 // Of the row's height, kept clear above and below a thumbnail.

@@ -51,10 +51,11 @@ VIEW_MIN_PX :: 200
 // The width of the list's rail, in ems: a row's mark and a little room on each side.
 RAIL_EM :: 3.1
 // The heights of the bars and the rows, in ems.
-FIELD_EM :: 2.45
-HALO_ROOM_PX :: 3
-ROW_EM :: 2.55
-MARK_EM :: 2.6
+FIELD_EM :: 2
+HEADER_EM :: 2.45
+HALO_ROOM_PX :: 2
+ROW_EM :: 2
+MARK_EM :: 2.1
 STATUS_EM :: 1.9
 
 KIND_ICONS := [history.Kind]string {.Text = lucide.ALIGN_LEFT, .Html = lucide.CODE, .Image = lucide.IMAGE, .Files = lucide.FILES, .Other = lucide.FILE}
@@ -390,7 +391,7 @@ glyph :: proc(app: ^App, g: string, width: f32, fg: Maybe(ui.Color) = nil) {
 // A small button with a Lucide icon; its tooltip says what it does. `act`: the action it runs, whose act name it states
 // (the palette's Shift+Enter on that action comes to it); nil when it runs no action of the table as the table does.
 icon_action :: proc(app: ^App, id, g, tip: string, em: f32, act: Maybe(Action) = nil) -> bool {
-	ui.next({width = ui.px(em * 2.1), height = ui.px(em * 2.1), radius = em * 0.4})
+	ui.next({width = ui.px(em * FIELD_EM), height = ui.px(em * FIELD_EM)})
 	sig := ui.button(id, icon = g, o = {.tip, icon_font = app.icons})
 	if a, ok := act.?; ok { ui.act_command(sig.box, ACTIONS[a].id) }
 	return sig.clicked
@@ -430,7 +431,7 @@ build_title :: proc(app: ^App, em: f32) {
 			return
 		}
 		// the search: a field with its icon, as wide as the title leaves
-		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FIELD_EM)), radius = em * 1.15})
+		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FIELD_EM))})
 		// one surface: the icon and the field, one focus ring around both (the field is bare: no box of its own)
 		if ui.input_frame("###searchbox") {
 			if ui.tags("weak") { glyph(app, lucide.SEARCH, em * 1.9) }
@@ -472,7 +473,7 @@ filters_fit_list :: proc(app: ^App, em: f32) -> bool {
 
 @(private = "file")
 filter_row :: proc(app: ^App, em: f32) {
-	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 3.6))})
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * HEADER_EM))})
 	if ui.row(.Center) {
 		ui.space(ui.SPACE_2)
 		ui.next({width = ui.fill(), height = ui.px(ui.dense(em * FIELD_EM))})
@@ -485,7 +486,7 @@ filter_row :: proc(app: ^App, em: f32) {
 build_filter :: proc(app: ^App) {
 	sel    := int(app.filter)
 	labels := filter_texts()
-	if ui.segmented("###filter", labels[:FILTER_COUNT], &sel) { set_filter(app, Filter(sel)) }
+	if ui.segmented("###filter", labels[:FILTER_COUNT], &sel, look = .Text) { set_filter(app, Filter(sel)) }
 	// (each segment runs its Show… action: the control holds their act names, so Shift+Enter on one comes here;
 	// segmented gives no box, it is the last one built)
 	if b := ui.parent_box().last; b != nil {
@@ -754,7 +755,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 			ui.look_label(.Heading, fmt.temp("{}###kind", kind))
 		}
 	}
-	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * 3.6))})
+	ui.next({width = ui.fill(), height = ui.px(ui.dense(em * HEADER_EM))})
 	if ui.row(.Center) {
 		ui.space(ui.SPACE_2)
 		if room >= 25 {
@@ -832,7 +833,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 			if ui.key_press(.R, { .Ctrl, .Shift }) { v.preview.turns = (v.preview.turns + 3) % 4 }
 		}
 		layer := ui.Image_Layer { user = &v.tex, paint = proc(dc: ^draw.Context, dst: ui.Rect, user: rawptr) {
-				draw.image(dc, (^render.Texture)(user)^, dst, radius = 6)
+				draw.image(dc, (^render.Texture)(user)^, dst)
 			}}
 		res := ui.image_view("###image", &v.preview, {f32(v.size.x), f32(v.size.y)}, layer, o = {buttons = true, no_keys = true})
 		// (a right click on the picture: the entry's menu, where what can be done with an image is found: its text, a code's

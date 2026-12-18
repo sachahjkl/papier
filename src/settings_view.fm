@@ -71,6 +71,8 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		problem = settings_problem,
 		updater = app.updates.updater, restart = proc(user: rawptr) { app_restart((^App)(user), hidden = false) },
 		pages = SETTINGS_PAGES[:], icon_font = app.icons, search_icon = lucide.SEARCH, reset_icon = lucide.ROTATE_CCW,
+		title_scale = HISTORY_LOOK.type[.Heading].size, page_margin = HISTORY_LOOK.spacing[.Page],
+		row_pad = HISTORY_LOOK.spacing[.Row], nav_height = HISTORY_LOOK.control_height,
 		task = proc(category, name: string) -> string {
 			switch category {
 			case "history":

@@ -3,6 +3,12 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.48.0] - 2026-12-18 14:41
+
+### Changed
+- **See more copies at once.** The list and settings use shorter rows. Text filters leave more space for results. Image previews and thumbnails show all four corners.
+- **Find and reuse a copy.** Filter results above the list. The preview identifies code, Markdown and image dimensions. Settings group history limits and capture exclusions.
+
 ## [0.47.5] - 2026-12-17 21:52
 
 ### Fixed
@@ -696,6 +702,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.48.0]: https://github.com/sachahjkl/papier/releases/tag/v0.48.0
 [0.47.5]: https://github.com/sachahjkl/papier/releases/tag/v0.47.5
 [0.47.4]: https://github.com/sachahjkl/papier/releases/tag/v0.47.4
 [0.47.3]: https://github.com/sachahjkl/papier/releases/tag/v0.47.3

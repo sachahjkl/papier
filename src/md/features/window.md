@@ -6,6 +6,9 @@ Text filters keep one keyboard group without a pill for each choice. Show every 
 including the corners. Use the same compact controls in settings and start with the history policy.
 Both the workspace and settings use the same App_Look. The palette and contrast remain user choices.
 
+Use Trame's embedded monospace face for previews and editing. This keeps the default independent of installed fonts.
+Pass the face to Trame as the default so a font selected in Appearance still takes precedence.
+
 Both possible filter positions must use the same measured list width. A fold changes that width during layout;
 using the new width for the second decision can duplicate the filter or remove it for a frame.
 

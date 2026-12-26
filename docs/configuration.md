@@ -34,7 +34,7 @@ Papier's defaults: the theme `Papier`, the text size 14 px, its own title bar (`
 Night, Catppuccin, Rosé Pine, Kanagawa, One Dark, Solarized…), or one of your own: Settings > Appearance links to
 `$XDG_CONFIG_HOME/FromentSoftware/Papier/themes.txt`, made with a commented guide at the first click and read again each time it is saved.
 
-`appearance.text.ui_font`, `appearance.text.mono_font` (the text of the entries) and `appearance.text.prose_font` (a
+`appearance.text.ui_font`, `appearance.text.mono_font` (Rysana Mono by default) and `appearance.text.prose_font` (a
 Markdown entry's text) apply at once, in every window: trame loads the family and swaps it in. Papier reads
 `appearance.text.emoji_font` at the start. `general.menu` and `general.autostart` (on by default) put the installed
 copy in the application menu and start it with the session; Settings > General shows them once this copy is the

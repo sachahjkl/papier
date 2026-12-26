@@ -366,27 +366,11 @@ app_standard_targets :: proc(app: ^App) -> prefs_page.Standard_Targets {
 	return { renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &app.main.partial_redraw, pacer = &app.main.pacer, faces = #partial[ui.Text_Face]font.Font_Id { .Mono = app.mono }, keymap = &app.keymap }
 }
 
-// papier's own faces, and the emoji file the user named (read at the start). Found before the window's loop: the
-// system's monospace and the emoji file are read here, the start-up's exception to "no file on this thread".
-@(private = "file")
+// Read the user's emoji file before the window's loop, so no frame reads it.
 app_fonts :: proc(app: ^App) {
-	fonts   := &app.shared.fonts
-	app.mono = mono_font(fonts)
+	fonts      := &app.shared.fonts
+	app.mono, _ = font.load_embedded(fonts, font.FALLBACK_MONO_DATA)
 	if path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF); path != "" { font.set_emoji_source(fonts, path) }
-}
-
-// papier's face of the texts shown as they are (an entry's text, code, a diff): the system's monospace, drawn for its
-// screens (the embedded one is thin at small sizes), the first of MONO_FAMILIES it has, else the embedded one.
-@(private = "file")
-mono_font :: proc(fonts: ^font.State) -> font.Font_Id {
-	families := MONO_FAMILIES
-
-	for family in families {
-		if id, ok := font.load_system(fonts, family); ok { return id }
-	}
-
-	id, _ := font.load_embedded(fonts, font.FALLBACK_MONO_DATA)
-	return id
 }
 
 HISTORY_LOOK :: ui.App_Look {

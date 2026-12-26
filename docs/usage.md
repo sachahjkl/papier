@@ -69,8 +69,8 @@ the entry's header:
   a line marked, the numbers of the lines, and the code in the colours of its files' language.
 - Any other text is shown as it is.
 
-Texts as they are, code, diffs and the edit view use the system's monospace font: fontconfig's `monospace` on Linux,
-Cascadia Mono or Consolas on Windows. Papier's own falls in when the system has none.
+Plain text, code, diffs and the editor use the embedded Rysana Mono font by default.
+To choose another font, change the monospace font in Settings > Appearance.
 
 An image's row shows a small picture of it, and a copied file's row the system's thumbnail of its first file (a PDF's
 first page, a video's frame, a picture), where the system has one.

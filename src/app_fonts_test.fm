@@ -1,0 +1,21 @@
+#module papier
+
+#import "std:memory"
+#import "std:testing"
+#import "trame:config"
+#import "trame:font"
+#import "trame:prefs_page"
+
+@(test)
+app_loads_rysana_mono :: proc(t: ^testing.T) {
+	app, _ := memory.new(App, context.allocator)
+	defer memory.free(app, context.allocator)
+	app.prefs = config.prefs_make()
+	defer config.prefs_destroy(&app.prefs)
+	prefs_page.standard_register(&app.prefs, {.Text}, {}, context.temp_allocator)
+	font.init(&app.shared.fonts)
+	defer font.destroy(&app.shared.fonts)
+
+	app_fonts(app)
+	testing.expect_value(t, font.family_of(&app.shared.fonts, app.mono), "Rysana Mono Variable")
+}

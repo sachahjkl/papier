@@ -1,6 +1,0 @@
-#+build windows
-#module papier
-
-// The monospace faces of the system, first first (the application's mono_font): Cascadia Mono (Windows 11, Windows Terminal),
-// then Consolas (every Windows since Vista). Both are hinted for the screen.
-MONO_FAMILIES :: ["Cascadia Mono", "Consolas"]

@@ -464,8 +464,11 @@ fr Papier dans le terminal (dans le PATH)
 en Loading history…
 fr Chargement de l’historique…
 
-en No saved entries. Papier does not record new copies on macOS.
-fr L’historique est vide. Papier n’enregistre pas les nouvelles copies sous macOS.
+en No saved entries
+fr Aucune entrée enregistrée
+
+en You can browse a saved history and restore its entries. Papier does not record new copies on macOS.
+fr Vous pouvez parcourir un historique enregistré et restaurer ses entrées. Papier n’enregistre pas les nouvelles copies sous macOS.
 
 en The history cannot be read.
 fr Impossible de lire l’historique.

@@ -59,7 +59,9 @@ toggle, reload, quit). Both are in order: a hide then a show that come between t
 ## The macOS window
 
 On macOS, the history window uses Trame's instance key for the path to the history directory.
-A second launch raises the window without replacing its selection or reopening the snapshot.
+Use the full path as the instance identity. Keep it outside frame memory until the reader and instance service stop.
+A second launch for that path raises the window without replacing its selection or reopening the snapshot.
+Ignore the legacy process serial number that LaunchServices can put before the app's arguments.
 macOS does not start a clipboard watcher.
 
 On close, take the window off screen and release its borrow of the snapshot order. The shutdown worker

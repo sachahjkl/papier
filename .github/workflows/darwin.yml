@@ -52,11 +52,11 @@ jobs:
           TMPDIR="$(mktemp -d "$RUNNER_TEMP/papier-tests.XXXXXX")"
           export TMPDIR
 
-          # papiertool runs src first (three window tests), then src/history (three SQLite snapshot tests).
+          # papiertool runs src first (three window tests and one launch test), then src/history.
           snapshot_log="$RUNNER_TEMP/papier-snapshot.log"
           FORMULA_TEST_FILTER=snapshot ./build/papiertool test | tee "$snapshot_log"
           grep -E '^PASS [0-9]+ FAIL [0-9]+ TOTAL [0-9]+$' "$snapshot_log" |
-            diff -u <(printf '%s\n' 'PASS 3 FAIL 0 TOTAL 3' 'PASS 3 FAIL 0 TOTAL 3') -
+            diff -u <(printf '%s\n' 'PASS 4 FAIL 0 TOTAL 4' 'PASS 3 FAIL 0 TOTAL 3') -
 
           # Only src has restore preparation tests: supported types, image conversion and UTF-8.
           restore_log="$RUNNER_TEMP/papier-restore.log"

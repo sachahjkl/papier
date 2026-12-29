@@ -82,10 +82,11 @@ snapshot_window_receive :: proc(window: ^Snapshot_Window) -> bool {
 	return true
 }
 
-SNAPSHOT_LOADING   := i18n.later("Loading history…")
-SNAPSHOT_EMPTY     := i18n.later("No saved entries. Papier does not record new copies on macOS.")
-SNAPSHOT_FAILURE   := i18n.later("The history cannot be read.")
-SNAPSHOT_RESTORING := i18n.later("Restoring…")
+SNAPSHOT_LOADING      := i18n.later("Loading history…")
+SNAPSHOT_EMPTY        := i18n.later("No saved entries")
+SNAPSHOT_EMPTY_DETAIL := i18n.later("You can browse a saved history and restore its entries. Papier does not record new copies on macOS.")
+SNAPSHOT_FAILURE      := i18n.later("The history cannot be read.")
+SNAPSHOT_RESTORING    := i18n.later("Restoring…")
 
 // Command-Shift-C leaves AppKit's standard Edit > Copy shortcut in place.
 SNAPSHOT_RESTORE := ui.Command {
@@ -114,31 +115,55 @@ snapshot_window_command :: proc(window: ^Snapshot_Window, command: string, offer
 	return valid && snapshot_window_restore(window, entry)
 }
 
+// Leave space above and below AppKit's buttons at the normal font size.
+@(private = "file") SNAPSHOT_TITLE_HEIGHT_EM :: 2.5
+
 snapshot_window_build :: proc(window: ^Snapshot_Window) {
 	if window.closed do return
-	ui.next({width = ui.fill(), height = ui.fill()})
-	if ui.column(id = "###history") {
-		switch {
-		case window.failed:
-			ui.label(i18n.tr(SNAPSHOT_FAILURE))
-			if window.status != "" { ui.paragraph(fmt.temp("{}###error", window.status), selectable = false) }
-		case window.order == nil:
-			ui.label(i18n.tr(SNAPSHOT_LOADING))
-		case len(window.order.rows) == 0:
-			ui.paragraph(i18n.tr(SNAPSHOT_EMPTY), selectable = false)
-		case:
-			ui.next({width = ui.fill(), height = ui.fill()})
-			if rows, visible := ui.tree_indexed("###entries", &window.list, window.order); visible {
-				for index in rows.first..<rows.last { ui.tree_row(&window.list, index) }
-			}
+	ui.next({width = ui.fill(), height = ui.px(SNAPSHOT_TITLE_HEIGHT_EM * ui.font_size())})
+	if ui.title_bar("###caption") {
+		ui.space(ui.look_space(.Page))
+		ui.label(APP_TITLE + "###title")
+		ui.spacer(ui.fill())
+		_, _ = ui.window_buttons()
+	}
 
-			ui.space(ui.SPACE_2)
-			entry, valid := snapshot_restore_entry(window).?
-			if ui.button("###restore", i18n.tr(SNAPSHOT_RESTORE.label), o = { disabled = !valid }).clicked && valid {
-				_ = snapshot_window_restore(window, entry)
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.row(id = "###history_page") {
+		margin := ui.look_space(.Page)
+		ui.space(margin)
+		ui.next({width = ui.fill(), height = ui.fill()})
+		if ui.column(id = "###history") {
+			ui.space(margin)
+			switch {
+			case window.failed:
+				ui.look_label(.Heading, i18n.tr(SNAPSHOT_FAILURE))
+				if window.status != "" {
+					ui.space(ui.look_space(.Line))
+					ui.paragraph(fmt.temp("{}###error", window.status), selectable = false)
+				}
+			case window.order == nil:
+				ui.look_label(.Heading, i18n.tr(SNAPSHOT_LOADING))
+			case len(window.order.rows) == 0:
+				ui.look_label(.Heading, i18n.tr(SNAPSHOT_EMPTY))
+				ui.space(ui.look_space(.Line))
+				ui.paragraph(i18n.tr(SNAPSHOT_EMPTY_DETAIL), selectable = false)
+			case:
+				ui.next({width = ui.fill(), height = ui.fill()})
+				if rows, visible := ui.tree_indexed("###entries", &window.list, window.order); visible {
+					for index in rows.first..<rows.last { ui.tree_row(&window.list, index) }
+				}
+
+				ui.space(ui.look_space(.Line))
+				entry, valid := snapshot_restore_entry(window).?
+				if ui.button("###restore", i18n.tr(SNAPSHOT_RESTORE.label), o = { disabled = !valid }).clicked && valid {
+					_ = snapshot_window_restore(window, entry)
+				}
+				status := window.pending ?i18n.tr(SNAPSHOT_RESTORING): window.status
+				ui.paragraph(fmt.temp("{}###status", status), selectable = false)
 			}
-			status := window.pending ?i18n.tr(SNAPSHOT_RESTORING): window.status
-			ui.paragraph(fmt.temp("{}###status", status), selectable = false)
+			ui.space(margin)
 		}
+		ui.space(margin)
 	}
 }

@@ -36,7 +36,12 @@ date. These rules keep what the window shows consistent.
 The history window uses the same row labels and format icons. Trame's indexed tree gives the flat
 list fixed row heights and uses an index that the reader builds. The standard history list recalculates
 variable row heights when the width changes. The macOS window lists one snapshot, with no search or full preview.
+Draw the first frame after showing the window, without waiting for the snapshot.
+The history browser has an opaque canvas. Its text must stay legible over any desktop background.
 It distinguishes a load in progress, an empty history, and a read error.
+If there are no saved entries, explain that the window can browse and restore an existing history.
+The window does not record new copies on macOS, so waiting for new entries does not help.
+Load the catalogue before opening the window so the title, content and native menu use the same language.
 
 The history size does not affect a frame: the reader prepares the list, and the window draws visible rows.
 The unified title bar leaves room for AppKit's buttons. The Restore button stays below the list so a narrow

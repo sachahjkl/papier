@@ -1,8 +1,8 @@
 #+build darwin
 #module papier
 
-fmt :: #import "std:format"
 #import "std:memory"
+#import "std:os"
 #import "std:sync"
 threads :: #import "std:threads"
 cli :: #import "trame:cli"
@@ -29,21 +29,22 @@ Snapshot_Application :: struct {
 @(private = "file")
 SNAPSHOT_WINDOW_SIZE :: [720, 480]
 
-// Leave space above and below AppKit's buttons at the normal font size.
-@(private = "file") SNAPSHOT_TITLE_HEIGHT_EM :: 2.5
 // Check shutdown completion within this interval even if no native event arrives.
 @(private = "file") SNAPSHOT_CLOSE_PUMP_MS :: 50
 // The worker sleeps while the request word is zero.
 @(private = "file") SNAPSHOT_CLOSE_REQUESTED :: u32(1)
 
 darwin_history_window :: proc() -> cli.Exit {
-	dir := history_dir(true)
+	// AppKit can draw during startup. A frame clears the thread's temporary memory.
+	heap := os.heap_allocator()
+	dir  := history_dir(true, heap)
 	if dir == "" {
 		errln("papier: no history directory")
 		return .Failed
 	}
+	defer memory.free(dir, heap)
 	profile        := instance.key(APP_NAME, dir)
-	outcome, owner := instance.acquire({name = profile}, instance.launch_encode({}))
+	outcome, owner := instance.acquire({name = profile, identity = dir}, instance.launch_encode({}))
 	if outcome == .Forwarded do return .Done
 	if outcome != .First {
 		errln("papier: the history window does not answer")
@@ -55,12 +56,18 @@ darwin_history_window :: proc() -> cli.Exit {
 		return .Failed
 	}
 	defer memory.free(app, context.allocator)
+	platform.set_app_id(APP_NAME)
+	language, _ := i18n.load(platform.system_language(context.temp_allocator), PROGRAM_CATALOGUES)
+	i18n.use(language)
 	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = SNAPSHOT_WINDOW_SIZE, integrated_title = true }, darwin_snapshot_build, app) {
 		instance.owner_stop(&owner)
 		return .Failed
 	}
 	defer host.host_close(&app.main)
 	ui.set_app_look(&app.shared.theme, HISTORY_LOOK)
+	// The host opens a transparent surface. Keep the desktop from showing through the history.
+	app.main.background   = ui.theme_lookup(&app.shared.theme, {}, "background")
+	app.main.background.a = 1
 	if threads.create_and_start_with_data(app, darwin_snapshot_stop, self_cleanup = true) == nil {
 		instance.owner_stop(&owner)
 		errln("papier: cannot start the history shutdown worker")
@@ -101,10 +108,9 @@ darwin_history_window :: proc() -> cli.Exit {
 	host.host_show(&app.main)
 
 	for !platform.is_closed(app.main.win) {
-		host.hosts_wait({&app.main})
-		if platform.is_closed(app.main.win) do break
 		host.host_frame(&app.main)
 		darwin_snapshot_after_frame(app)
+		if !platform.is_closed(app.main.win) { host.hosts_wait({ &app.main }) }
 	}
 
 	return .Done
@@ -113,15 +119,6 @@ darwin_history_window :: proc() -> cli.Exit {
 @(private = "file")
 darwin_snapshot_build :: proc(h: ^host.Host, _: host.Vec2) {
 	app := (^Snapshot_Application)(h.user)
-	if !platform.is_offscreen(h.win) {
-		ui.next({width = ui.fill(), height = ui.px(SNAPSHOT_TITLE_HEIGHT_EM * ui.font_size())})
-		if ui.title_bar("###caption") {
-			ui.space(ui.SPACE_2)
-			ui.label(fmt.temp("{}###title", APP_TITLE))
-			ui.spacer(ui.fill())
-			_, _ = ui.window_buttons()
-		}
-	}
 	snapshot_window_build(&app.window)
 }
 

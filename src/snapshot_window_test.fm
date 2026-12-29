@@ -2,16 +2,23 @@
 #module papier
 
 fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
 #import "std:testing"
 time :: #import "std:temporal"
+#import "trame:font"
+i18n :: #import "trame:i18n"
 #import "trame:platform"
 tasks :: #import "trame:tasks"
 #import "trame:testkit"
 #import "trame:testkit/session"
+#import "trame:ui"
 #import "history"
 
 // Fit the three fixture rows and the restore result without scrolling.
 @(private = "file") SNAPSHOT_TEST_SIZE :: [720, 480]
+// Fit one saved row or wrapped empty-state text, with the caption and page margins.
+@(private = "file") COMPACT_SNAPSHOT_TEST_SIZE :: [320, 240]
 @(private = "file") RESTORABLE_TEXT :: "A saved résumé"
 @(private = "file") REFUSED_TEXT :: "The fake writer refuses this text"
 @(private = "file") UNSUPPORTED_TEXT :: "The writer must never see this entry"
@@ -115,26 +122,88 @@ snapshot_window_restores_only_on_request_and_shows_the_result :: proc(t: ^testin
 
 @(test)
 snapshot_window_explains_empty_history :: proc(t: ^testing.T) {
-	window: Snapshot_Window
-	if !testkit.run_worker(t, proc(data: rawptr) {
-			(^Snapshot_Window)(data).order = snapshot_order_make(nil)
-		}, &window) do return
-	order := window.order
-	defer snapshot_order_free(order)
-	defer snapshot_window_close(&window)
+	Fixture :: struct {
+		t:      ^testing.T,
+		window: Snapshot_Window,
+		dir:    string,
+	}
+	fixture := Fixture {.t}
+	window  := &fixture.window
+	defer if fixture.dir != "" {
+		_ = testkit.run_worker(t, proc(data: rawptr) {
+				fixture := (^Fixture)(data)
+				reader_stop(&fixture.window.reader)
+				testing.expect_value(fixture.t, os.remove(fixture.dir), .None)
+				memory.free(fixture.dir, os.heap_allocator())
+			}, &fixture)
+	}
+	defer snapshot_window_close(window)
 
-	s := session.start(t, { size = SNAPSHOT_TEST_SIZE, user = &window, build = proc(s: ^session.Session) {
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Fixture)(data)
+			err: os.Error
+			fixture.dir, err = os.make_directory_temp("", "papier-empty-snapshot-", os.heap_allocator())
+			if !testing.expect_value(fixture.t, err, .None) do return
+			reader_start(&fixture.window.reader, nil, fixture.dir, {snapshot_only = true})
+		}, &fixture) || !window.reader.up do return
+
+	s := session.start(t, { size = COMPACT_SNAPSHOT_TEST_SIZE, user = window, build = proc(s: ^session.Session) {
 				snapshot_window_build((^Snapshot_Window)(s.user))
-			}, no_renderer = true})
-	session.wait_text(s, SNAPSHOT_EMPTY)
+			}})
+	testing.expect(t, session.find_text(s, SNAPSHOT_LOADING) != nil)
+	ui.set_app_look(s.state.theme, HISTORY_LOOK)
+	session.wait_until(s, proc(s: ^session.Session) -> bool {
+			window := (^Snapshot_Window)(s.user)
+			_       = snapshot_window_receive(window)
+			return window.order != nil
+		}, "the empty snapshot")
+	french, _ := i18n.load("fr", PROGRAM_CATALOGUES)
+	if !testing.expect(t, french != nil) do return
+	defer i18n.use(nil)
+	languages := [2]^i18n.Language {nil, french}
+
+	for language in languages {
+		i18n.use(language)
+		heading\ _text := i18n.tr(SNAPSHOT_EMPTY)
+		detail\  _text := i18n.tr(SNAPSHOT_EMPTY_DETAIL)
+		if language == french {
+			testing.expect(t, heading_text != SNAPSHOT_EMPTY && detail_text != SNAPSHOT_EMPTY_DETAIL)
+		}
+		heading := session.wait_text(s, heading_text)
+		detail  := session.wait_text(s, detail_text)
+		caption := session.find(s, "caption")
+		if !testing.expect(t, caption != nil && heading != nil && detail != nil) do return
+		testing.expect(t, caption.rect.max.y < heading.rect.min.y && heading.rect.max.y < detail.rect.min.y)
+		testing.expect(t, heading.font_size > detail.font_size)
+		// Text has one inset on each side.
+		heading_width := heading.rect.max.x - heading.rect.min.x - 2 * heading.text_pad
+		testing.expect(t, font.text_width(s.state.fonts, heading.font, heading.font_size, heading.text) <= heading_width)
+		image      := session.capture(s)
+		background := session.pixel(image, 0, image.height - 1)
+		boxes      := [2]^ui.Box {heading, detail}
+
+		for box in boxes {
+			minimum := [2]int {int(box.rect.min.x), int(box.rect.min.y)}
+			maximum := [2]int {int(box.rect.max.x), int(box.rect.max.y)}
+			if !testing.expect(t, minimum.x > 0 && minimum.y > 0 && maximum.x < image.width && maximum.y < image.height) do return
+			// Require visible glyph strokes across both text boxes, well above the canvas's raster noise.
+			MIN_TEXT_PIXELS :: 64
+			testing.expect(t, session.count_other(image, minimum, maximum, background, session.PIXEL_DELTA) >= MIN_TEXT_PIXELS)
+		}
+	}
+
 	testing.expect(t, session.find(s, "restore") == nil)
-	testing.expect(t, !snapshot_window_command(&window, SNAPSHOT_RESTORE.id, nil))
+	testing.expect(t, !snapshot_window_command(window, SNAPSHOT_RESTORE.id, nil))
+	platform.request_close(s.win)
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return platform.is_closed(s.win) }, "the window close request")
+	snapshot_window_close(window)
+	session.frame(s)
+	testing.expect(t, session.find(s, "history") == nil && window.order == nil)
+	testing.expect(t, !snapshot_window_receive(window))
 }
 
 @(test)
 snapshot_window_close_discards_a_late_restore :: proc(t: ^testing.T) {
-	// Fit the single row and the Restore control in a compact window.
-	COMPACT_SIZE :: [320, 240]
 	Fixture :: struct {
 		t:      ^testing.T,
 		window: Snapshot_Window,
@@ -168,7 +237,7 @@ snapshot_window_close_discards_a_late_restore :: proc(t: ^testing.T) {
 		}, &fixture) || !fixture.window.reader.up do return
 
 	window := &fixture.window
-	s := session.start(t, { size = COMPACT_SIZE, user = window, build = proc(s: ^session.Session) {
+	s := session.start(t, { size = COMPACT_SNAPSHOT_TEST_SIZE, user = window, build = proc(s: ^session.Session) {
 				snapshot_window_build((^Snapshot_Window)(s.user))
 			}, no_renderer = true})
 	session.wait_until(s, proc(s: ^session.Session) -> bool {
@@ -176,7 +245,12 @@ snapshot_window_close_discards_a_late_restore :: proc(t: ^testing.T) {
 			_       = snapshot_window_receive(window)
 			return window.order != nil
 		}, "the snapshot order")
-	session.wait_text(s, RESTORABLE_TEXT)
+	saved   := session.wait_text(s, RESTORABLE_TEXT)
+	caption := session.find(s, "caption")
+	restore := session.find(s, "restore")
+	if !testing.expect(t, caption != nil && saved != nil && restore != nil) do return
+	testing.expect(t, caption.rect.max.y < saved.rect.min.y && saved.rect.max.y < restore.rect.min.y)
+	testing.expect(t, restore.rect.max.y < f32(COMPACT_SNAPSHOT_TEST_SIZE.y))
 	session.click_text(s, RESTORABLE_TEXT)
 	testing.expect(t, session.find(s, "restore") != nil)
 	row := window.list.sel
@@ -187,6 +261,8 @@ snapshot_window_close_discards_a_late_restore :: proc(t: ^testing.T) {
 	if !testing.expect(t, window.pending) do return
 
 	// Close before taking the result. The reader still owns its order until the worker stops.
+	platform.request_close(s.win)
+	session.wait_until(s, proc(s: ^session.Session) -> bool { return platform.is_closed(s.win) }, "the window close request")
 	snapshot_window_close(window)
 	testing.expect(t, window.reader.up && window.order == nil && window.list.rows == nil)
 	if !testkit.run_worker(t, proc(data: rawptr) {

@@ -3,7 +3,6 @@
 
 cli :: #import "trame:cli"
 #import "trame:platform"
-#import "std:strings"
 #import "std:text/strconv"
 #import "history"
 
@@ -19,8 +18,7 @@ Papier does not record new copies on macOS.
 `
 
 run_darwin :: proc(raw_args: []string) -> cli.Exit {
-	// LaunchServices can put its legacy process serial number before the application's arguments.
-	args := len(raw_args) > 0 && strings.has_prefix(raw_args[0], "-psn_") ?raw_args[1:]: raw_args
+	args := cli.launch_arguments(raw_args)
 	if len(args) == 0 do return darwin_history_window()
 	switch args[0] {
 	case "list": return cmd_list(nil, args[1:])

@@ -21,8 +21,8 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
   - The slow worker (`src/slow.fm`) does what takes seconds: OCR, the system's thumbnails of copied files.
 - Each worker is a `tasks.Job` on a pool of one thread of its own (`trame:tasks`): an ask while a run waits adds nothing, an
   ask during a run makes one more run.
-- On macOS, the window uses the reader and one read-only SQLite snapshot. There is no watcher. A second start for
-  the same history directory raises the window.
+- On macOS, a startup worker claims the instance before AppKit opens the window. A worker then starts the instance
+  service and the read-only snapshot while AppKit draws. A second start for the same history directory raises the window.
 
 ## State machines
 
@@ -37,8 +37,8 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
 ## Subtleties
 
 - The window's thread touches no disk, network, process or blocking call, and does no work in proportion to the
-  history in a frame. Two exceptions: the start reads the window's state and the preferences before the window exists
-  (they give its size), and a drag out of the list runs the system's loop, which blocks by nature.
+  history in a frame. On Linux and Windows, startup still reads the window's state and preferences before opening it.
+  A drag out of the list runs the system's loop, which blocks by nature.
 - The three workers are separate so that none waits behind another: an OCR of seconds never delays a preview.
 - Run history and file fixtures on a worker. An offscreen frame marks its thread as an interface thread until the thread ends.
 - A new list and its view come together in one hold of the mailbox: the window never shows one list with the view of

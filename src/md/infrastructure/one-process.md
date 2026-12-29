@@ -59,12 +59,19 @@ toggle, reload, quit). Both are in order: a hide then a show that come between t
 ## The macOS window
 
 On macOS, the history window uses Trame's instance key for the path to the history directory.
-Use the full path as the instance identity. Keep it outside frame memory until the reader and instance service stop.
+Use Trame's launch argument parser before selecting a command. An invalid process serial must reach
+the usage diagnostic instead of opening the user's history.
+A joined startup worker resolves the full history path and claims the name or forwards the launch.
+It prepares the catalogue once for the current system language. AppKit opens the window on the main thread.
+The startup worker leaves the claimed name and path in stable memory for the session worker.
+If AppKit cannot open the window, the session worker releases the claim before the process exits.
+Otherwise the session worker starts the instance service and the snapshot reader while AppKit pumps events.
+The window can show its loading state before the reader is ready. It reads the mailbox only after the worker publishes readiness.
 A second launch for that path raises the window without replacing its selection or reopening the snapshot.
 Ignore the legacy process serial number that LaunchServices can put before the app's arguments.
 macOS does not start a clipboard watcher.
 
-On close, take the window off screen and release its borrow of the snapshot order. The shutdown worker
+On close, take the window off screen and release its borrow of the snapshot order. The session worker
 then stops the reader, finishes any accepted restore and releases the instance name. A late result has
 no window to update. AppKit continues to pump events until the worker releases its references.
 Drain queued font completions after stopping the instance service so Trame can destroy the host without

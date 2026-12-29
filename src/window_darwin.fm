@@ -3,6 +3,7 @@
 
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 #import "std:sync"
 threads :: #import "std:threads"
 cli :: #import "trame:cli"
@@ -10,9 +11,10 @@ cli :: #import "trame:cli"
 i18n :: #import "trame:i18n"
 instance :: #import "trame:instance"
 #import "trame:platform"
+tasks :: #import "trame:tasks"
 #import "trame:ui"
 
-@(private = "file")
+@(private)
 Snapshot_Application :: struct {
 	shared:     host.Shared,
 	main:       host.Host,
@@ -21,9 +23,29 @@ Snapshot_Application :: struct {
 	menu_entry: Maybe(u64),
 	menu_language: u32,
 	menu_installed, menu_disabled: bool,
-	shutdown: sync.Futex,
-	stopped:  Atomic(bool),
+	worker:    ^threads.Thread,
+	directory: string, // Owned by the session worker once it starts.
+	language:  ^i18n.Language,
+	owner:     instance.Owner, // Claimed during startup, then consumed by the session worker.
+	request:   sync.Futex,
+	status:    Atomic(Snapshot_Service_Status),
 }
+
+@(private)
+Snapshot_Session_Request :: enum u32 { Pending, Open, Stop }
+
+@(private)
+Snapshot_Service_Status :: enum u8 { Starting, Ready, Failed }
+
+@(private)
+Snapshot_Startup :: struct {
+	app:       ^Snapshot_Application,
+	directory: string, // Explicit history path for isolated sessions. Empty uses the user's data directory.
+	result:    Snapshot_Startup_Result,
+}
+
+@(private)
+Snapshot_Startup_Result :: enum u8 { No_Directory, First, Forwarded, Unavailable, Worker_Failed }
 
 // Give the list enough room for several copies and the restore result in the default window.
 @(private = "file")
@@ -31,36 +53,34 @@ SNAPSHOT_WINDOW_SIZE :: [720, 480]
 
 // Check shutdown completion within this interval even if no native event arrives.
 @(private = "file") SNAPSHOT_CLOSE_PUMP_MS :: 50
-// The worker sleeps while the request word is zero.
-@(private = "file") SNAPSHOT_CLOSE_REQUESTED :: u32(1)
 
 darwin_history_window :: proc() -> cli.Exit {
-	// AppKit can draw during startup. A frame clears the thread's temporary memory.
-	heap := os.heap_allocator()
-	dir  := history_dir(true, heap)
-	if dir == "" {
+	app := memory.new(Snapshot_Application, context.allocator) or { return .Failed }
+	defer memory.free(app, context.allocator)
+	startup := Snapshot_Startup {.app}
+	if !tasks.run_startup(darwin_snapshot_prepare, &startup) {
+		errln("papier: cannot start the history startup worker")
+		return .Failed
+	}
+	switch startup.result {
+	case .No_Directory:
 		errln("papier: no history directory")
 		return .Failed
-	}
-	defer memory.free(dir, heap)
-	profile        := instance.key(APP_NAME, dir)
-	outcome, owner := instance.acquire({name = profile, identity = dir}, instance.launch_encode({}))
-	if outcome == .Forwarded do return .Done
-	if outcome != .First {
+	case .Forwarded: return .Done
+	case .Unavailable:
 		errln("papier: the history window does not answer")
 		return .Failed
-	}
-
-	app := memory.new(Snapshot_Application, context.allocator) or {
-		instance.owner_stop(&owner)
+	case .Worker_Failed:
+		errln("papier: cannot start the history session worker")
 		return .Failed
+	case .First:
 	}
-	defer memory.free(app, context.allocator)
+	defer _ = threads.destroy(app.worker)
+
 	platform.set_app_id(APP_NAME)
-	language, _ := i18n.load(platform.system_language(context.temp_allocator), PROGRAM_CATALOGUES)
-	i18n.use(language)
+	i18n.use(app.language)
 	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = SNAPSHOT_WINDOW_SIZE, integrated_title = true }, darwin_snapshot_build, app) {
-		instance.owner_stop(&owner)
+		darwin_snapshot_request(app, .Stop)
 		return .Failed
 	}
 	defer host.host_close(&app.main)
@@ -68,22 +88,16 @@ darwin_history_window :: proc() -> cli.Exit {
 	// The host opens a transparent surface. Keep the desktop from showing through the history.
 	app.main.background   = ui.theme_lookup(&app.shared.theme, {}, "background")
 	app.main.background.a = 1
-	if threads.create_and_start_with_data(app, darwin_snapshot_stop, self_cleanup = true) == nil {
-		instance.owner_stop(&owner)
-		errln("papier: cannot start the history shutdown worker")
-		return .Failed
-	}
 	defer {
-		// Once closed, neither a frame nor an instance callback can use the order or the reader.
+		// A posted launch must never raise the window after it goes off screen.
 		snapshot_window_close(&app.window)
 		app.main.win.on_frame = nil
 		platform.hide_window(app.main.win)
 		ui.post_close(&app.main.state)
-		app.shutdown.store(SNAPSHOT_CLOSE_REQUESTED, .Release)
-		sync.futex_signal(&app.shutdown)
+		darwin_snapshot_request(app, .Stop)
 
 		for {
-			if app.stopped.load(.Acquire) {
+			if threads.is_done(app.worker) {
 				_ = ui.drain_posts(&app.main.state)
 				if sync.wait_group_count(&app.main.state.font_jobs) == 0 do break
 			}
@@ -92,28 +106,59 @@ darwin_history_window :: proc() -> cli.Exit {
 		}
 	}
 
-	// Register before entering the event loop so a second start can raise this same window.
-	if !host.instance_serve(&app.service, &app.main, owner, nil) {
-		errln("papier: cannot serve the history window's instance")
-		return .Failed
-	}
-	reader_start(&app.window.reader, app.main.win, dir, {
-			snapshot_only = true,
-			write_clipboard = proc(content: platform.Clipboard_Content) -> bool {
-				return platform.clipboard_set(nil, content)
-			},
-		})
-
 	darwin_snapshot_menu(app)
 	host.host_show(&app.main)
+	darwin_snapshot_request(app, .Open)
 
 	for !platform.is_closed(app.main.win) {
 		host.host_frame(&app.main)
+		if app.status.load(.Acquire) == .Failed do return .Failed
 		darwin_snapshot_after_frame(app)
 		if !platform.is_closed(app.main.win) { host.hosts_wait({ &app.main }) }
 	}
 
 	return .Done
+}
+
+@(private)
+darwin_snapshot_prepare :: proc(data: rawptr) {
+	startup   := (^Snapshot_Startup)(data)
+	app       := startup.app
+	heap      := os.heap_allocator()
+	directory := startup.directory != "" ? (strings.clone(startup.directory, heap) or_else ""): history_dir(true, heap)
+	if directory == "" {
+		startup.result = .No_Directory
+		return
+	}
+	defer if startup.result != .First { memory.free(directory, heap) }
+	name := instance.key(APP_NAME, directory)
+	outcome, owner := instance.acquire({.name, identity = directory}, instance.launch_encode({}))
+	switch outcome {
+	case .Forwarded:
+		startup.result = .Forwarded
+		return
+	case .Other_Instance, .Unresponsive:
+		startup.result = .Unavailable
+		return
+	case .First:
+	}
+
+	app.directory, app.owner = directory, owner
+	app.worker = threads.create_and_start_with_data(app, darwin_snapshot_session, context)
+	if app.worker == nil {
+		instance.owner_stop(&app.owner)
+		app.directory  = ""
+		startup.result = .Worker_Failed
+		return
+	}
+	app.language, _ = i18n.load(platform.system_language(context.temp_allocator), PROGRAM_CATALOGUES)
+	startup.result  = .First
+}
+
+@(private)
+darwin_snapshot_request :: proc(app: ^Snapshot_Application, request: Snapshot_Session_Request) {
+	app.request.store(u32(request), .Release)
+	sync.futex_signal(&app.request)
 }
 
 @(private = "file")
@@ -152,18 +197,49 @@ darwin_snapshot_after_frame :: proc(app: ^Snapshot_Application) {
 		if snapshot_window_command(&app.window, command, app.menu_entry) { host.host_settle(h) }
 	}
 
-	if snapshot_window_receive(&app.window) { host.host_settle(h) }
+	if app.status.load(.Acquire) == .Ready && snapshot_window_receive(&app.window) { host.host_settle(h) }
 	darwin_snapshot_menu(app)
 }
 
 @(private = "file")
-darwin_snapshot_stop :: proc(data: rawptr) {
+darwin_snapshot_session :: proc(data: rawptr) {
 	app := (^Snapshot_Application)(data)
+	defer memory.free(app.directory, os.heap_allocator())
 
-	for app.shutdown.load(.Acquire) != SNAPSHOT_CLOSE_REQUESTED { sync.futex_wait(&app.shutdown, 0) }
+	request := Snapshot_Session_Request(app.request.load(.Acquire))
 
-	reader_stop(&app.window.reader)
+	for request == .Pending {
+		sync.futex_wait(&app.request, u32(request))
+		request = Snapshot_Session_Request(app.request.load(.Acquire))
+	}
+
+	if request == .Stop {
+		instance.owner_stop(&app.owner)
+		return
+	}
+
+	// The service consumes the claim even when it fails to start.
+	owner    := app.owner
+	app.owner = {}
+	if !host.instance_serve(&app.service, &app.main, owner, nil) {
+		errln("papier: cannot serve the history window's instance")
+		app.status.store(.Failed, .Release)
+		platform.wake(app.main.win)
+		return
+	}
+	defer host.instance_serve_stop(&app.service)
+	reader_start(&app.window.reader, app.main.win, app.directory, {
+			snapshot_only = true,
+			write_clipboard = proc(content: platform.Clipboard_Content) -> bool {
+				return platform.clipboard_set(nil, content)
+			},
+		})
 	// Keep the instance name until the snapshot and any accepted restore are finished.
-	host.instance_serve_stop(&app.service)
-	app.stopped.store(true, .Release)
+	defer reader_stop(&app.window.reader)
+	app.status.store(.Ready, .Release)
+	platform.wake(app.main.win)
+
+	for app.request.load(.Acquire) != u32(Snapshot_Session_Request.Stop) {
+		sync.futex_wait(&app.request, u32(Snapshot_Session_Request.Open))
+	}
 }

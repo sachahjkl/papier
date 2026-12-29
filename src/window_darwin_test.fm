@@ -1,0 +1,99 @@
+#+build darwin
+#module papier
+
+#import "std:os"
+#import "std:testing"
+threads :: #import "std:threads"
+#import "trame:fsx"
+instance :: #import "trame:instance"
+tasks :: #import "trame:tasks"
+#import "trame:testkit"
+#import "trame:ui"
+#import "history"
+
+@(test)
+darwin_history_startup_releases_an_unopened_window :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) { test_unopened_history((^testing.T)(data)) }, t)
+}
+
+@(private = "file")
+test_unopened_history :: proc(t: ^testing.T) {
+	directory, err := os.make_directory_temp("", "papier-unopened-", context.temp_allocator)
+	if !testing.expect_value(t, err, .None) do return
+	defer _ = os.remove(directory)
+	app: Snapshot_Application
+	startup := Snapshot_Startup {app = &app, .directory}
+	if !testing.expect(t, tasks.run_startup(darwin_snapshot_prepare, &startup)) do return
+	if !testing.expect_value(t, startup.result, .First) do return
+
+	// Report a native open failure without creating a window.
+	darwin_snapshot_request(&app, .Stop)
+	if !testing.expect(t, threads.destroy(app.worker)) do return
+
+	// A single attempt proves that the failed window already released the claim.
+	ACQUIRE_ONCE :: -1
+	name := instance.key(APP_NAME, directory)
+	outcome, owner := instance.acquire({.name, identity = "different history", wait_ms = ACQUIRE_ONCE}, nil)
+	if !testing.expect_value(t, outcome, .First) do return
+	server := instance.serve_start(owner, proc(_: rawptr, _: []byte) {}, nil)
+	if !testing.expect(t, server != nil) do return
+	defer instance.serve_stop(server)
+
+	conflict: Snapshot_Application
+	rejected := Snapshot_Startup {app = &conflict, .directory}
+	if !testing.expect(t, tasks.run_startup(darwin_snapshot_prepare, &rejected)) do return
+	if rejected.result == .First {
+		darwin_snapshot_request(&conflict, .Stop)
+		_ = threads.destroy(conflict.worker)
+	}
+	testing.expect_value(t, rejected.result, .Unavailable)
+}
+
+@(test)
+darwin_history_startup_serves_while_reporting_a_read_failure :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) { test_failed_history((^testing.T)(data)) }, t)
+}
+
+@(private = "file")
+test_failed_history :: proc(t: ^testing.T) {
+	directory, err := os.make_directory_temp("", "papier-invalid-history-", context.temp_allocator)
+	if !testing.expect_value(t, err, .None) do return
+	defer _ = os.remove_all(directory)
+	// A directory at the database path fails a read-only open without creating side files.
+	if !testing.expect_value(t, os.make_directory(fsx.path_join(directory, history.DB_FILE)), .None) do return
+	app: Snapshot_Application
+	ui.post_queue_init(&app.main.state.posts, ui.POST_CAPACITY_DEFAULT)
+	defer ui.post_queue_destroy(&app.main.state.posts)
+	startup := Snapshot_Startup {app = &app, .directory}
+	if !testing.expect(t, tasks.run_startup(darwin_snapshot_prepare, &startup)) do return
+	if !testing.expect_value(t, startup.result, .First) do return
+	defer {
+		snapshot_window_close(&app.window)
+		ui.post_close(&app.main.state)
+		darwin_snapshot_request(&app, .Stop)
+		_ = threads.destroy(app.worker)
+	}
+
+	// The production session worker can run with only a post queue. No AppKit object or clipboard is needed.
+	darwin_snapshot_request(&app, .Open)
+	if !testing.expect(t, testkit.await(&app, proc(app: ^Snapshot_Application) -> bool {
+				return app.status.load(.Acquire) != .Starting
+			})) do return
+	if !testing.expect_value(t, app.status.load(.Acquire), .Ready) do return
+
+	name := instance.key(APP_NAME, directory)
+	testing.expect(t, instance.running({.name, identity = directory}))
+	follower: Snapshot_Application
+	forwarded := Snapshot_Startup {app = &follower, .directory}
+	if !testing.expect(t, tasks.run_startup(darwin_snapshot_prepare, &forwarded)) do return
+	if forwarded.result == .First {
+		darwin_snapshot_request(&follower, .Stop)
+		_ = threads.destroy(follower.worker)
+	}
+	testing.expect_value(t, forwarded.result, .Forwarded)
+	testing.expect(t, ui.posts_pending(&app.main.state))
+
+	if !testing.expect(t, testkit.await(&app.window, snapshot_window_receive)) do return
+	testing.expect(t, app.window.failed && app.window.status != "" && app.window.order == nil)
+	testing.expect(t, !snapshot_window_command(&app.window, SNAPSHOT_RESTORE.id, nil))
+}

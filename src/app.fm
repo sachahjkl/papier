@@ -466,7 +466,7 @@ app_paste :: proc(app: ^App) {
 // How long the paste keys wait for the compositor to give the focus back to another window, and how often the loop
 // looks while they wait.
 PASTE_FOCUS_WAIT_MS :: 500
-PASTE_LOOK_MS :: 20
+PASTE_LOOK\     _MS :: 20
 
 // The paste keys, once the focus is in another window: keys sent at once, as the window goes, reached no program on a
 // compositor that gives the focus back a moment later (ShojiWM). Where the compositor lists the session's windows

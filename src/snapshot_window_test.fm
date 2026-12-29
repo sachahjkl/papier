@@ -1,0 +1,209 @@
+#+build !windows
+#module papier
+
+fmt :: #import "std:format"
+#import "std:testing"
+time :: #import "std:temporal"
+#import "trame:platform"
+tasks :: #import "trame:tasks"
+#import "trame:testkit"
+#import "trame:testkit/session"
+#import "history"
+
+// Fit the three fixture rows and the restore result without scrolling.
+@(private = "file") SNAPSHOT_TEST_SIZE :: [720, 480]
+@(private = "file") RESTORABLE_TEXT :: "A saved résumé"
+@(private = "file") REFUSED_TEXT :: "The fake writer refuses this text"
+@(private = "file") UNSUPPORTED_TEXT :: "The writer must never see this entry"
+
+// This fake writer records only a call count. It never uses the system or offscreen clipboard.
+@(private = "file") restore_calls: Atomic(int)
+
+@(test)
+snapshot_window_restores_only_on_request_and_shows_the_result :: proc(t: ^testing.T) {
+	Fixture :: struct {
+		t:      ^testing.T,
+		window: Snapshot_Window,
+		store:  history.Store,
+		dir:    string,
+		restorable, refused, unsupported: u64,
+	}
+	fixture := Fixture {.t}
+	defer if fixture.dir != "" {
+		_ = testkit.run_worker(t, proc(data: rawptr) {
+				fixture := (^Fixture)(data)
+				reader_stop(&fixture.window.reader)
+				reader_test_store_free(&fixture.store, fixture.dir)
+			}, &fixture)
+	}
+	defer snapshot_window_close(&fixture.window)
+
+	restore_calls.store(0)
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Fixture)(data)
+			t       := fixture.t
+			fixture.store, fixture.dir = reader_test_store(t, "snapshot_window")
+			// The times put the restorable row first, then the write failure and the unsupported row.
+			OLDEST :: i64(0)
+			MIDDLE :: OLDEST + 1
+			NEWEST :: MIDDLE + 1
+			// These entries each use their only representation as the key.
+			MAIN_REP :: 0
+			legacy      := [history.Rep_Data {LEGACY_TEXT_MIME, transmute([]u8) string(RESTORABLE_TEXT)}]
+			refused     := [history.Rep_Data {TEXT_MIME, transmute([]u8) string(REFUSED_TEXT)}]
+			unsupported := [history.Rep_Data {"application/octet-stream", transmute([]u8) string(UNSUPPORTED_TEXT)}]
+			ok: bool
+			fixture.restorable, ok = history.add(&fixture.store, legacy, MAIN_REP, .Text, RESTORABLE_TEXT, NEWEST)
+			if !testing.expect(t, ok) do return
+			fixture.refused, ok = history.add(&fixture.store, refused, MAIN_REP, .Text, REFUSED_TEXT, MIDDLE)
+			if !testing.expect(t, ok) do return
+			fixture.unsupported, ok = history.add(&fixture.store, unsupported, MAIN_REP, .Other, UNSUPPORTED_TEXT, OLDEST)
+			if !testing.expect(t, ok) do return
+			reader_start(&fixture.window.reader, nil, fixture.dir, {
+					snapshot_only = true,
+					write_clipboard = proc(content: platform.Clipboard_Content) -> bool {
+						// Only the reader writes the count after the test starts it.
+						restore_calls.store(restore_calls.load() + 1)
+						return content.text == RESTORABLE_TEXT
+					},
+				})
+		}, &fixture) || !fixture.window.reader.up do return
+
+	window := &fixture.window
+	s := session.start(t, { size = SNAPSHOT_TEST_SIZE, user = window, build = proc(s: ^session.Session) {
+				snapshot_window_build((^Snapshot_Window)(s.user))
+			}, no_renderer = true})
+	session.wait_text(s, SNAPSHOT_LOADING)
+	session.wait_until(s, proc(s: ^session.Session) -> bool {
+			window := (^Snapshot_Window)(s.user)
+			_       = snapshot_window_receive(window)
+			return window.order != nil
+		}, "the snapshot order")
+
+	session.wait_text(s, REFUSED_TEXT)
+	session.click_text(s, REFUSED_TEXT)
+	session.click_text(s, RESTORABLE_TEXT)
+	testing.expect_value(t, restore_calls.load(), 0)
+	testing.expect(t, !snapshot_window_command(window, "unknown", fixture.restorable))
+	session.click(s, "restore")
+	if !testing.expect(t, window.pending) do return
+	session.click_text(s, REFUSED_TEXT)
+	testing.expect(t, !snapshot_window_command(window, SNAPSHOT_RESTORE.id, fixture.refused))
+	session.wait_until(s, proc(s: ^session.Session) -> bool {
+			return snapshot_window_receive((^Snapshot_Window)(s.user))
+		}, "the first restore result")
+	session.wait_text(s, fmt.temp("Entry {} copied to the clipboard.", fixture.restorable))
+
+	testing.expect(t, !snapshot_window_command(window, SNAPSHOT_RESTORE.id, fixture.restorable))
+	if !testing.expect(t, snapshot_window_command(window, SNAPSHOT_RESTORE.id, fixture.refused)) do return
+	testing.expect(t, !snapshot_window_command(window, SNAPSHOT_RESTORE.id, fixture.refused))
+	session.wait_until(s, proc(s: ^session.Session) -> bool {
+			return snapshot_window_receive((^Snapshot_Window)(s.user))
+		}, "the fake writer's error")
+	session.wait_text(s, fmt.temp("Entry {}: the clipboard cannot be written.", fixture.refused))
+
+	session.click_text(s, UNSUPPORTED_TEXT)
+	session.click(s, "restore")
+	session.wait_until(s, proc(s: ^session.Session) -> bool {
+			return snapshot_window_receive((^Snapshot_Window)(s.user))
+		}, "the unsupported entry's error")
+	session.wait_text(s, fmt.temp("Entry {}: unsupported clipboard type application/octet-stream.", fixture.unsupported))
+	// Only the two supported entries reached the fake writer.
+	SUPPORTED_RESTORE_COUNT :: 2
+	testing.expect_value(t, restore_calls.load(), SUPPORTED_RESTORE_COUNT)
+}
+
+@(test)
+snapshot_window_explains_empty_history :: proc(t: ^testing.T) {
+	window: Snapshot_Window
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			(^Snapshot_Window)(data).order = snapshot_order_make(nil)
+		}, &window) do return
+	order := window.order
+	defer snapshot_order_free(order)
+	defer snapshot_window_close(&window)
+
+	s := session.start(t, { size = SNAPSHOT_TEST_SIZE, user = &window, build = proc(s: ^session.Session) {
+				snapshot_window_build((^Snapshot_Window)(s.user))
+			}, no_renderer = true})
+	session.wait_text(s, SNAPSHOT_EMPTY)
+	testing.expect(t, session.find(s, "restore") == nil)
+	testing.expect(t, !snapshot_window_command(&window, SNAPSHOT_RESTORE.id, nil))
+}
+
+@(test)
+snapshot_window_close_discards_a_late_restore :: proc(t: ^testing.T) {
+	// Fit the single row and the Restore control in a compact window.
+	COMPACT_SIZE :: [320, 240]
+	Fixture :: struct {
+		t:      ^testing.T,
+		window: Snapshot_Window,
+		store:  history.Store,
+		dir:    string,
+		entry:  u64,
+	}
+	fixture := Fixture {.t}
+	defer if fixture.dir != "" {
+		_ = testkit.run_worker(t, proc(data: rawptr) {
+				fixture := (^Fixture)(data)
+				reader_stop(&fixture.window.reader)
+				reader_test_store_free(&fixture.store, fixture.dir)
+			}, &fixture)
+	}
+	defer snapshot_window_close(&fixture.window)
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Fixture)(data)
+			fixture.store, fixture.dir = reader_test_store(fixture.t, "snapshot_close")
+			// The first copy has one representation, which is also its key.
+			FIRST_COPY_TIME :: i64(0)
+			MAIN_REP :: 0
+			reps := [history.Rep_Data {TEXT_MIME, transmute([]u8) string(RESTORABLE_TEXT)}]
+			added: bool
+			fixture.entry, added = history.add(&fixture.store, reps, MAIN_REP, .Text, RESTORABLE_TEXT, FIRST_COPY_TIME)
+			if !testing.expect(fixture.t, added) do return
+			reader_start(&fixture.window.reader, nil, fixture.dir, {
+					snapshot_only   = true,
+					write_clipboard = proc(content: platform.Clipboard_Content) -> bool { return content.text == RESTORABLE_TEXT },
+				})
+		}, &fixture) || !fixture.window.reader.up do return
+
+	window := &fixture.window
+	s := session.start(t, { size = COMPACT_SIZE, user = window, build = proc(s: ^session.Session) {
+				snapshot_window_build((^Snapshot_Window)(s.user))
+			}, no_renderer = true})
+	session.wait_until(s, proc(s: ^session.Session) -> bool {
+			window := (^Snapshot_Window)(s.user)
+			_       = snapshot_window_receive(window)
+			return window.order != nil
+		}, "the snapshot order")
+	session.wait_text(s, RESTORABLE_TEXT)
+	session.click_text(s, RESTORABLE_TEXT)
+	testing.expect(t, session.find(s, "restore") != nil)
+	row := window.list.sel
+	window.list.sel = len(window.order.rows)
+	testing.expect(t, !snapshot_window_command(window, SNAPSHOT_RESTORE.id, fixture.entry))
+	window.list.sel = row
+	session.click(s, "restore")
+	if !testing.expect(t, window.pending) do return
+
+	// Close before taking the result. The reader still owns its order until the worker stops.
+	snapshot_window_close(window)
+	testing.expect(t, window.reader.up && window.order == nil && window.list.rows == nil)
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture := (^Fixture)(data)
+			// Allow one small SQLite read and a fake write on a loaded test runner.
+			RESTORE_DEADLINE :: 3 * time.Second
+			testing.expect(fixture.t, tasks.wait_rest(&fixture.window.reader.pool, RESTORE_DEADLINE))
+		}, &fixture) do return
+	testing.expect(t, !snapshot_window_receive(window))
+	testing.expect(t, !snapshot_window_command(window, SNAPSHOT_RESTORE.id, fixture.entry))
+	testing.expect(t, window.status == "" && !window.pending)
+	result := reader_take(&window.reader, wait = false)
+	defer reader_results_free(&result)
+	// Only the command submitted before close reached the writer.
+	ACCEPTED_RESTORES :: 1
+	if testing.expect_value(t, len(result.done), ACCEPTED_RESTORES) {
+		testing.expect(t, result.done[0].ok)
+		testing.expect_value(t, result.done[0].id, fixture.entry)
+	}
+}

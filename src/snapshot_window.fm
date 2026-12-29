@@ -1,0 +1,144 @@
+#module papier
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+i18n :: #import "trame:i18n"
+#import "trame:ui"
+#import "history"
+
+// The read-only window receives one immutable order. Trame reserves zero for an unindexed order.
+SNAPSHOT_ORDER_VERSION :: u64(1)
+
+snapshot_order_make :: proc(entries: []history.Entry) -> ^ui.Tree_Order {
+	rows := memory.make_slice(ui.Tree_Row, len(entries), context.allocator) or_else nil
+
+	for entry, index in entries {
+		label := history_row_label(entry.preview)
+		if label == "" { label = history.KIND_NAMES[entry.kind] }
+		rows[index] = {
+			id = entry.id, icon = KIND_ICONS[entry.kind],
+			label = strings.clone(label, context.allocator) or_else "",
+		}
+	}
+
+	order := memory.new(ui.Tree_Order, context.allocator) or_else nil
+	order^ = ui.tree_order_make(rows, SNAPSHOT_ORDER_VERSION)
+	return order
+}
+
+snapshot_order_free :: proc(order: ^ui.Tree_Order) {
+	heap := os.heap_allocator()
+
+	for row in order.rows { memory.free(row.label, heap) }
+
+	memory.free(order.rows, heap)
+	ui.tree_order_destroy(order)
+	memory.free(order, heap)
+}
+
+Snapshot_Window :: struct {
+	reader:  Reader,
+	order:   ^ui.Tree_Order,
+	list:    ui.Tree,
+	closed:  bool,
+	failed:  bool,
+	pending: bool,
+	status:  string,
+}
+
+// Release the borrowed order before handing the reader to the shutdown worker.
+snapshot_window_close :: proc(window: ^Snapshot_Window) {
+	if window.closed do return
+	window.closed  = true
+	window.pending = false
+	ui.tree_destroy(&window.list)
+	window.list, window.order = {}, nil
+	memory.free(window.status, os.heap_allocator())
+	window.status = ""
+}
+
+snapshot_window_receive :: proc(window: ^Snapshot_Window) -> bool {
+	if window.closed do return false
+	result := reader_take(&window.reader, wait = false)
+	defer reader_results_free(&result)
+
+	if result.failed {
+		window.failed = true
+		window.status, result.failure = result.failure, ""
+		return true
+	}
+	if result.snapshot != nil {
+		window.order = result.snapshot
+		// Type-ahead would scan the entire list on the interface thread.
+		window.list.no_typeahead = true
+		return true
+	}
+	if len(result.done) == 0 do return false
+	window.pending = false
+	memory.free(window.status, os.heap_allocator())
+	window.status, result.done[0].message = result.done[0].message, ""
+	return true
+}
+
+SNAPSHOT_LOADING   := i18n.later("Loading history…")
+SNAPSHOT_EMPTY     := i18n.later("No saved entries. Papier does not record new copies on macOS.")
+SNAPSHOT_FAILURE   := i18n.later("The history cannot be read.")
+SNAPSHOT_RESTORING := i18n.later("Restoring…")
+
+// Command-Shift-C leaves AppKit's standard Edit > Copy shortcut in place.
+SNAPSHOT_RESTORE := ui.Command {
+	id = "restore", label = i18n.later("Restore to Clipboard"), keys = {{.C, {.Ctrl, .Shift}}},
+}
+
+snapshot_restore_entry :: proc(window: ^Snapshot_Window) -> Maybe(u64) {
+	if window.closed || window.failed || window.pending || window.order == nil do return nil
+	if !window.list.has_cursor || window.list.sel < 0 || window.list.sel >= len(window.order.rows) do return nil
+	entry := window.order.rows[window.list.sel].id
+	if entry != window.list.cursor_id do return nil
+	return entry
+}
+
+snapshot_window_restore :: proc(window: ^Snapshot_Window, entry: u64) -> bool {
+	selected, valid := snapshot_restore_entry(window).?
+	if !valid || selected != entry do return false
+	window.pending = true
+	reader_job(&window.reader, {kind = .Restore, id = entry})
+	return true
+}
+
+snapshot_window_command :: proc(window: ^Snapshot_Window, command: string, offered: Maybe(u64)) -> bool {
+	if command != SNAPSHOT_RESTORE.id do return false
+	entry, valid := offered.?
+	return valid && snapshot_window_restore(window, entry)
+}
+
+snapshot_window_build :: proc(window: ^Snapshot_Window) {
+	if window.closed do return
+	ui.next({width = ui.fill(), height = ui.fill()})
+	if ui.column(id = "###history") {
+		switch {
+		case window.failed:
+			ui.label(i18n.tr(SNAPSHOT_FAILURE))
+			if window.status != "" { ui.paragraph(fmt.temp("{}###error", window.status), selectable = false) }
+		case window.order == nil:
+			ui.label(i18n.tr(SNAPSHOT_LOADING))
+		case len(window.order.rows) == 0:
+			ui.paragraph(i18n.tr(SNAPSHOT_EMPTY), selectable = false)
+		case:
+			ui.next({width = ui.fill(), height = ui.fill()})
+			if rows, visible := ui.tree_indexed("###entries", &window.list, window.order); visible {
+				for index in rows.first..<rows.last { ui.tree_row(&window.list, index) }
+			}
+
+			ui.space(ui.SPACE_2)
+			entry, valid := snapshot_restore_entry(window).?
+			if ui.button("###restore", i18n.tr(SNAPSHOT_RESTORE.label), o = { disabled = !valid }).clicked && valid {
+				_ = snapshot_window_restore(window, entry)
+			}
+			status := window.pending ?i18n.tr(SNAPSHOT_RESTORING): window.status
+			ui.paragraph(fmt.temp("{}###status", status), selectable = false)
+		}
+	}
+}

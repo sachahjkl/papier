@@ -98,8 +98,32 @@ open :: proc(s: ^Store, dir: string) -> (ok: bool, why: string) {
 	} else if n > 0 {
 		fmt.eprintln("papier: {} entries imported from the history of papier 0.4", n)
 	}
-	reload(s)
-	return true, ""
+	ok, why = reload(s)
+	if !ok { close(s) }
+	return
+}
+
+// A read transaction keeps the list and the blobs in the same snapshot. It never imports or creates a history.
+open_snapshot :: proc(s: ^Store, dir: string, missing_is_empty: bool = false) -> (ok: bool, why: string) {
+	if dir == "" do return false, "no history directory"
+	path := strings.concatenate([]string {dir, "/", DB_FILE}, context.temp_allocator) or_else ""
+	if missing_is_empty {
+		if _, err := os.stat(path, context.temp_allocator); err == .Not_Found {
+			return true, ""
+		}
+	}
+	s.db, why = sqlite.open(path, read_only = true)
+	if s.db == nil do return false, why
+	defer if !ok { close(s) }
+	ok, why = sqlite.exec(s.db, "BEGIN")
+	if !ok do return
+	// Verify the tables that the list does not read. LIMIT 0 checks the columns without reading blobs.
+	if !sqlite.run_sql(s.db, "SELECT hash, data FROM blobs LIMIT 0") ||
+	!sqlite.run_sql(s.db, "SELECT rowid, body FROM texts LIMIT 0") {
+		return false, strings.clone(sqlite.errmsg(s.db), context.temp_allocator) or_else ""
+	}
+	s.entries = collections.array_make(Entry, 0, context.allocator)
+	return reload(s)
 }
 
 close :: proc(s: ^Store) {
@@ -111,15 +135,32 @@ close :: proc(s: ^Store) {
 }
 
 // Reads the list again (another connection changed it).
-reload :: proc(s: ^Store) {
-	clear_entries(s)
-	if q, ok := sqlite.prepare(s.db, "SELECT v FROM meta WHERE k = 'next_id'"); ok {
-		if sqlite.step(q) { s.next_id = sqlite.column_u64(q, 0) }
-		sqlite.finalize(q)
+reload :: proc(store: ^Store) -> (ok: bool, why: string) {
+	// Keep the previous list when a read fails partway through.
+	next := Store {db = store.db, next_id = store.next_id, entries = collections.array_make(Entry, 0, context.allocator)}
+	s    := &next
+	defer if !ok {
+		clear_entries(s)
+		collections.destroy(&s.entries)
+	}
+	{
+		q, prepared := sqlite.prepare(s.db, "SELECT v FROM meta WHERE k = 'next_id'")
+		if !prepared do return false, strings.clone(sqlite.errmsg(s.db), context.temp_allocator) or_else ""
+		defer sqlite.finalize(q)
+
+		for code := sqlite.step_code(q); code != sqlite.DONE; code = sqlite.step_code(q) {
+			if code != sqlite.ROW do return false, strings.clone(sqlite.errmsg(s.db), context.temp_allocator) or_else ""
+			s.next_id = max(s.next_id, sqlite.column_u64(q, 0))
+		}
 	}
 	at := collections.map_make(u64, int, 0, context.temp_allocator)
-	if q, ok := sqlite.prepare(s.db, "SELECT id, time_ms, pinned, kind, key, preview FROM entries ORDER BY time_ms DESC, id DESC"); ok {
-		for sqlite.step(q) {
+	{
+		q, prepared := sqlite.prepare(s.db, "SELECT id, time_ms, pinned, kind, key, preview FROM entries ORDER BY time_ms DESC, id DESC")
+		if !prepared do return false, strings.clone(sqlite.errmsg(s.db), context.temp_allocator) or_else ""
+		defer sqlite.finalize(q)
+
+		for code := sqlite.step_code(q); code != sqlite.DONE; code = sqlite.step_code(q) {
+			if code != sqlite.ROW do return false, strings.clone(sqlite.errmsg(s.db), context.temp_allocator) or_else ""
 			e := Entry {
 				id = sqlite.column_u64(q, 0), time_ms = sqlite.column_i64(q, 1), pinned = sqlite.column_i64(q, 2) != 0,
 				kind = Kind(clamp(sqlite.column_i64(q, 3), 0, i64(Kind.Other))), key = sqlite.column_u64(q, 4),
@@ -130,11 +171,15 @@ reload :: proc(s: ^Store) {
 			s.next_id = max(s.next_id, e.id)
 		}
 
-		sqlite.finalize(q)
 	}
 	reps := collections.map_make(u64, collections.Array(Rep), 0, context.temp_allocator)
-	if q, ok := sqlite.prepare(s.db, "SELECT entry, mime, hash, size FROM reps ORDER BY entry, ord"); ok {
-		for sqlite.step(q) {
+	{
+		q, prepared := sqlite.prepare(s.db, "SELECT entry, mime, hash, size FROM reps ORDER BY entry, ord")
+		if !prepared do return false, strings.clone(sqlite.errmsg(s.db), context.temp_allocator) or_else ""
+		defer sqlite.finalize(q)
+
+		for code := sqlite.step_code(q); code != sqlite.DONE; code = sqlite.step_code(q) {
+			if code != sqlite.ROW do return false, strings.clone(sqlite.errmsg(s.db), context.temp_allocator) or_else ""
 			id := sqlite.column_u64(q, 0)
 			if !collections.has(&at, id) do continue
 			list := collections.get_ptr(&reps, id)
@@ -142,18 +187,25 @@ reload :: proc(s: ^Store) {
 				_    = collections.set(&reps, id, collections.array_make(Rep, 0, context.temp_allocator))
 				list = collections.get_ptr(&reps, id)
 			}
-			_ = collections.append(list, Rep {strings.clone(sqlite.column_text(q, 1), context.allocator) or_else "", sqlite.column_u64(q, 2), int(sqlite.column_i64(q, 3))})
+			_ = collections.append(list, Rep {strings.clone(sqlite.column_text(q, 1), context.temp_allocator) or_else "", sqlite.column_u64(q, 2), int(sqlite.column_i64(q, 3))})
 		}
-
-		sqlite.finalize(q)
 	}
 
 	for &e in collections.to_slice(&s.entries) {
-		if list, ok := collections.get(&reps, e.id); ok {
+		if list, found := collections.get(&reps, e.id); found {
 			e.reps, _ = memory.make_slice(Rep, list.count, context.allocator)
-			copy(e.reps, collections.to_slice(&list))
+
+			for rep, index in collections.to_slice(&list) {
+				e.reps[index]      = rep
+				e.reps[index].mime = strings.clone(rep.mime, context.allocator) or_else ""
+			}
 		}
 	}
+
+	clear_entries(store)
+	collections.destroy(&store.entries)
+	store.entries, store.next_id = s.entries, s.next_id
+	return true, ""
 }
 
 // One change of the database: done whole or not at all.

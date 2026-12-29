@@ -1,0 +1,65 @@
+#+build !windows
+#module papier
+
+fmt :: #import "std:format"
+#import "std:text/utf8"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+#import "history"
+
+// Old histories can contain plain text without an explicit charset.
+LEGACY_TEXT_MIME :: "text/plain"
+
+// Prepare all flavors before the writer can clear the existing clipboard.
+restore_content :: proc(store: ^history.Store, entry: history.Entry) -> (content: platform.Clipboard_Content, problem: string) {
+	if len(entry.reps) == 0 do return {}, i18n.tr("the entry has no clipboard data")
+	explicit_text := history.rep_find(entry, TEXT_MIME) >= 0
+
+	for rep in entry.reps {
+		// The explicitly tagged UTF-8 flavor is authoritative when both are present.
+		if rep.mime == LEGACY_TEXT_MIME && explicit_text do continue
+		data := history.blob_read(store, rep.hash, context.temp_allocator)
+		if len(data) == 0 || len(data) != rep.size do return {}, fmt.temp(i18n.tr("missing {} data"), rep.mime)
+		switch rep.mime {
+		case TEXT_MIME, LEGACY_TEXT_MIME, HTML_MIME:
+			if !utf8.is_valid(data) do return {}, fmt.temp(i18n.tr("{} is not UTF-8"), rep.mime)
+			if rep.mime == HTML_MIME { content.html = string(data) } else { content.text = string(data) }
+		case "image/png":
+			content.image = platform.Clipboard_Image {png = data}
+		case "image/jpeg", "image/bmp", "image/x-bmp", "image/x-dib":
+			image, decoded := platform.clipboard_image_decode(rep.mime, data, context.temp_allocator)
+			if !decoded do return {}, fmt.temp(i18n.tr("cannot decode {}"), rep.mime)
+			png := platform.png_encode(image, context.temp_allocator)
+			if len(png) == 0 do return {}, fmt.temp(i18n.tr("cannot encode {} as PNG"), rep.mime)
+			content.image = platform.Clipboard_Image {.png}
+		case "text/uri-list", "x-special/gnome-copied-files":
+			content.files = platform.uri_list_to_paths(string(data))
+			if len(content.files) == 0 do return {}, i18n.tr("the file list has no local paths")
+		case:
+			return {}, fmt.temp(i18n.tr("unsupported clipboard type {}"), rep.mime)
+		}
+	}
+
+	return
+}
+
+reader_restore :: proc(r: ^Reader, id: u64) -> (done: Job_Done) {
+	done.kind, done.id = .Restore, id
+	entry := reader_entry(r, id)
+	if entry == nil {
+		done.message = fmt.to_string(i18n.tr("Entry {} is no longer available."), id)
+		return
+	}
+	content, problem := restore_content(&r.store, entry^)
+	if problem != "" {
+		done.message = fmt.to_string(i18n.tr("Entry {}: {}."), id, history_row_label(problem))
+		return
+	}
+	if r.options.write_clipboard == nil || !r.options.write_clipboard(content) {
+		done.message = fmt.to_string(i18n.tr("Entry {}: the clipboard cannot be written."), id)
+		return
+	}
+	done.ok      = true
+	done.message = fmt.to_string(i18n.tr("Entry {} copied to the clipboard."), id)
+	return
+}

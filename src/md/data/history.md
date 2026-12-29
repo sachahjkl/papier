@@ -14,6 +14,11 @@ One SQLite database, `history.db`, in WAL mode. SQLite is linked into papier: it
 
 ## Decisions
 
+- **Read-only snapshot on macOS.** A read transaction keeps the list, representations and blobs on the
+  same database version. The window holds one snapshot until it closes. It treats a missing history as
+  empty and shows SQLite errors separately. It never creates a database, imports old data or updates
+  history after a restore.
+
 - **One writer.** The watcher is the only writer. The reader and the decoder read through connections of their own; WAL
   lets them read while it writes.
 - **One transaction per change.** A copy, an edit, a removal, a trim: each is one transaction, so another connection sees

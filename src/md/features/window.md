@@ -31,6 +31,23 @@ date. These rules keep what the window shows consistent.
   system handle or takes the watcher's mutex.
 - The list and preview use the wall-clock sample from Trame's time worker to format entry ages.
 
+## The read-only window on macOS
+
+The history window uses the same row labels and format icons. Trame's indexed tree gives the flat
+list fixed row heights and uses an index that the reader builds. The standard history list recalculates
+variable row heights when the width changes. The macOS window lists one snapshot, with no search or full preview.
+It distinguishes a load in progress, an empty history, and a read error.
+
+The history size does not affect a frame: the reader prepares the list, and the window draws visible rows.
+The unified title bar leaves room for AppKit's buttons. The Restore button stays below the list so a narrow
+title bar does not squeeze it.
+
+Selection alone never touches the pasteboard. The Restore button and File menu validate the same selected
+entry and send its ID to the reader. A menu command expires if the selection changes before dispatch.
+Handle commands after the outer frame's event pump and before taking a reader result. AppKit can draw a resize
+frame inside the pump, before it delivers a close or a selection change. A late command cannot start another
+restore just because the previous restore ended in the same frame.
+
 ## The search
 
 - It looks for each word of three letters or more in the whole text (the full-text index, trigrams), and for a shorter

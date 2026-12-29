@@ -21,10 +21,10 @@ tasks :: #import "trame:tasks"
 #import "history"
 
 Slow :: struct {
-	pool:         tasks.Pool, // one thread: a thumbnailer that hangs holds nothing else
-	scheduled:    bool,
-	ocr_request:  ^Ocr_Ask,
-	file_request: ^collections.Array(File_Thumb_Ask),
+	pool:      tasks.Pool, // one thread: a thumbnailer that hangs holds nothing else
+	scheduled: bool,
+	ocr\  _request: ^Ocr_Ask,
+	file\ _request: ^collections.Array(File_Thumb_Ask),
 	up:        bool,
 	started:   bool, // the job asked the system whether it reads text
 	window:    ^platform.Window, // woken when a result is ready (nil: a test reads it itself)

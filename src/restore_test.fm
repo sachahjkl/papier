@@ -1,0 +1,122 @@
+#+build !windows
+#module papier
+
+#import "std:testing"
+#import "std:media/image/bmp"
+picture :: #import "trame:image"
+#import "trame:platform"
+#import "trame:testkit"
+#import "history"
+
+@(test)
+restore_keeps_supported_representations_together :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			writer, dir := reader_test_store(t, "restore")
+			defer reader_test_store_free(&writer, dir)
+			// A single opaque black RGBA pixel keeps the image fixture independent of installed assets.
+			SINGLE_PIXEL :: [1, 1]
+			OPAQUE :: u8(255)
+			black := [u8(0), 0, 0, OPAQUE]
+			png   := platform.png_encode({rgba = black[:], size = SINGLE_PIXEL}, context.temp_allocator)
+			if !testing.expect(t, len(png) > 0) do return
+
+			plain :: "Résumé"
+			html :: "<b>Résumé</b>"
+			path :: "/tmp/synthetic file"
+			reps := []history.Rep_Data {
+				{LEGACY_TEXT_MIME, transmute([]u8) string(plain)}, {HTML_MIME, transmute([]u8) string(html)},
+				{"image/png", png}, {"text/uri-list", transmute([]u8) platform.file_uri(path)},
+			}
+			// The fixture has no earlier copy to order against.
+			FIRST_COPY_TIME :: i64(0)
+			_, added := history.add(&writer, reps, 0, .Files, path, FIRST_COPY_TIME)
+			if !testing.expect(t, added) do return
+
+			reader: history.Store
+			opened, why := history.open_snapshot(&reader, dir)
+			if !testing.expectf(t, opened, "the snapshot opens: {}", why) do return
+			defer history.close(&reader)
+			// All representations belong to one entry.
+			ONLY_ENTRY_COUNT :: 1
+			if !testing.expect_value(t, reader.entries.count, ONLY_ENTRY_COUNT) do return
+			entry := reader.entries.data[0]
+			content, problem := restore_content(&reader, entry)
+			if !testing.expect_value(t, problem, "") do return
+			testing.expect_value(t, content.text, plain)
+			testing.expect_value(t, content.html, html)
+			// The one file URL must survive the round trip, including its space.
+			ONLY_FILE_COUNT :: 1
+			if testing.expect_value(t, len(content.files), ONLY_FILE_COUNT) { testing.expect_value(t, content.files[0], path) }
+			image, present := content.image.?
+			if testing.expect(t, present) { testing.expect_value(t, string(image.png), string(png)) }
+
+			// A stored flavor without an AppKit mapping must stop the entire restore, even with compatible text.
+			unsupported        := [entry.reps[0], entry.reps[1]]
+			unsupported[1].mime = "application/octet-stream"
+			_, problem = restore_content(&reader, history.Entry {reps = unsupported[:]})
+			testing.expect(t, problem == "unsupported clipboard type application/octet-stream")
+		}, t)
+}
+
+@(test)
+restore_converts_jpeg_and_bmp_to_png :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			store, dir := reader_test_store(t, "restore_images")
+			defer reader_test_store_free(&store, dir)
+			// A single white pixel is exact in BMP and does not show JPEG color rounding.
+			SINGLE_PIXEL :: 1
+			WHITE_OPAQUE :: u8(255)
+			pixel := [WHITE_OPAQUE, WHITE_OPAQUE, WHITE_OPAQUE, WHITE_OPAQUE]
+			bitmap, encoded := bmp.encode({width = SINGLE_PIXEL, height = SINGLE_PIXEL, pixels = pixel[:]}, allocator = context.temp_allocator)
+			if !testing.expect(t, encoded == .None) do return
+			jpeg := picture.jpeg_encode({width = SINGLE_PIXEL, height = SINGLE_PIXEL, pixels = pixel[:]}, allocator = context.temp_allocator)
+			if !testing.expect(t, len(jpeg) > 0) do return
+
+			// Each stored format has one representation, which is also its key.
+			MAIN_REP :: 0
+			images := []history.Rep_Data {{"image/jpeg", jpeg}, {"image/bmp", bitmap}}
+
+			for rep, index in images {
+				reps     := [rep]
+				_, added := history.add(&store, reps, MAIN_REP, .Image, rep.mime, i64(index))
+				if !testing.expect(t, added) do return
+				content, problem := restore_content(&store, store.entries.data[0])
+				if !testing.expect_value(t, problem, "") do return
+				image, present := content.image.?
+				if !testing.expect(t, present) do return
+				decoded, valid := platform.png_decode(image.png, context.temp_allocator)
+				if !testing.expect(t, valid) do return
+				testing.expect_value(t, decoded.size.x, SINGLE_PIXEL)
+				testing.expect_value(t, decoded.size.y, SINGLE_PIXEL)
+				testing.expect_value(t, string(decoded.rgba), string(pixel[:]))
+			}
+		}, t)
+}
+
+@(test)
+restore_prefers_explicit_utf8_and_rejects_bad_legacy_text :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			store, dir := reader_test_store(t, "restore_utf8")
+			defer reader_test_store_free(&store, dir)
+			// An ISO-8859-1 byte for e-acute is invalid as a single UTF-8 byte.
+			LATIN1_E_ACUTE :: u8(0xe9)
+			legacy := [LATIN1_E_ACUTE]
+			utf8_text :: "é"
+			reps := [history.Rep_Data {LEGACY_TEXT_MIME, legacy[:]}, {TEXT_MIME, transmute([]u8) string(utf8_text)}]
+			// The fixture is the first copy and the explicit UTF-8 representation is its key.
+			FIRST_COPY_TIME :: i64(0)
+			UTF8_REP :: 1
+			_, added := history.add(&store, reps, UTF8_REP, .Text, utf8_text, FIRST_COPY_TIME)
+			if !testing.expect(t, added) do return
+
+			entry := store.entries.data[0]
+			content, problem := restore_content(&store, entry)
+			testing.expect_value(t, problem, "")
+			testing.expect_value(t, content.text, utf8_text)
+			_, problem = restore_content(&store, {reps = entry.reps[:UTF8_REP]})
+			testing.expect_value(t, problem, "text/plain is not UTF-8")
+		}, t)
+}

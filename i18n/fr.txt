@@ -242,6 +242,39 @@ fr Aucun programme n'ouvre {}
 en The program does not start
 fr Le programme ne démarre pas
 
+en the entry has no clipboard data
+fr l’élément ne contient aucune donnée de presse-papiers
+
+en missing {} data
+fr les données {} sont manquantes
+
+en {} is not UTF-8
+fr les données {} ne sont pas en UTF-8
+
+en cannot decode {}
+fr impossible de décoder les données {}
+
+en cannot encode {} as PNG
+fr impossible d’encoder les données {} en PNG
+
+en the file list has no local paths
+fr la liste de fichiers ne contient aucun chemin local
+
+en unsupported clipboard type {}
+fr le type {} n’est pas pris en charge
+
+en Entry {} is no longer available.
+fr L’élément {} n’est plus disponible.
+
+en Entry {}: {}.
+fr Élément {}: {}.
+
+en Entry {}: the clipboard cannot be written.
+fr Élément {}: impossible d’écrire dans le presse-papiers.
+
+en Entry {} copied to the clipboard.
+fr L’élément {} a été copié dans le presse-papiers.
+
 en On select
 fr Coller l'élément choisi
 
@@ -427,6 +460,21 @@ fr Fenêtre active
 
 en Papier in the terminal (on the PATH)
 fr Papier dans le terminal (dans le PATH)
+
+en Loading history…
+fr Chargement de l’historique…
+
+en No saved entries. Papier does not record new copies on macOS.
+fr L’historique est vide. Papier n’enregistre pas les nouvelles copies sous macOS.
+
+en The history cannot be read.
+fr Impossible de lire l’historique.
+
+en Restoring…
+fr Restauration en cours…
+
+en Restore to Clipboard
+fr Restaurer dans le presse-papiers
 
 en Rich text
 fr Texte enrichi

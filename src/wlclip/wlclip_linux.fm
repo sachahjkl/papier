@@ -58,7 +58,7 @@ Lib :: struct {
 	proxy_add_listener:  proc "c" (p: Proxy, implementation: rawptr, data: rawptr) -> i32,
 	proxy_get_version:   proc "c" (p: Proxy) -> u32,
 	registry_interface:  ^Interface,
-	seat_interface:      ^Interface,
+	seat\   _interface:  ^Interface,
 }
 
 @(private) lib: Lib
@@ -114,17 +114,17 @@ Protocol :: enum u8 { None, Ext, Wlr }
 @(private)
 Tables :: struct {
 	manager, device, source, offer: Interface,
-	manager_m: [3]Message,
-	device_m:  [3]Message,
-	device_e:  [4]Message,
-	source_m:  [2]Message,
-	source_e:  [2]Message,
-	offer_m:   [2]Message,
-	offer_e:   [1]Message,
-	t_source:  [1]^Interface,
-	t_device:  [2]^Interface,
-	t_offer:   [1]^Interface,
-	t_none:    [2]^Interface,
+	manager\ _m: [3]Message,
+	device\  _m: [3]Message,
+	device_e:    [4]Message,
+	source_m:    [2]Message,
+	source_e:    [2]Message,
+	offer_m:     [2]Message,
+	offer_e:     [1]Message,
+	t_source:    [1]^Interface,
+	t_device:    [2]^Interface,
+	t_offer:     [1]^Interface,
+	t_none:      [2]^Interface,
 }
 
 @(private) tables: [Protocol]Tables

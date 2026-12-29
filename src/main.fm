@@ -52,6 +52,7 @@ main :: proc() {
 }
 
 run :: proc(all_args: []string) -> cli.Exit {
+	#if target.OS == .Darwin { return run_darwin(all_args) }
 	// (before anything reads the folders: the settings, the history and the licence of an older papier move once into
 	// the vendor's folder; the log is not open yet, so a failure goes to the standard error)
 	if _, why := platform.user_dirs_move(APP_NAME, APP_FOLDER); why != "" { errf("papier: {}", why) }
@@ -113,8 +114,12 @@ start :: proc(prefs: ^config.Prefs, verb: string) -> cli.Exit {
 	return .Failed
 }
 
-@(private = "file")
 open_store :: proc(prefs: ^config.Prefs, s: ^history.Store) -> bool {
+	#if target.OS == .Darwin {
+		ok, why := history.open_snapshot(s, history_dir(true))
+		if !ok { errf("papier: the history cannot be opened: {}", why) }
+		return ok
+	}
 	#if target.OS == .Windows {
 		// (no watcher in this process: the system's history read here, once)
 		if err := history.system_read_once(classify); err != .None {
@@ -128,7 +133,6 @@ open_store :: proc(prefs: ^config.Prefs, s: ^history.Store) -> bool {
 	return ok
 }
 
-@(private = "file")
 cmd_list :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	count := 20
 	if len(args) > 0 { count = strconv.parse_int(args[0]) or_else count }
@@ -138,14 +142,13 @@ cmd_list :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	now     := now_ms()
 	entries := history.entries_slice(&s)
 
-	for e in entries[:min(count, len(entries))] {
+	for e in entries[:clamp(count, 0, len(entries))] {
 		outf("{}\t{}{}\t{}\t{}", e.id, history.KIND_NAMES[e.kind], e.pinned ?"*": "", timefmt.age(f64(now - e.time_ms)), one_line(e.preview, 100))
 	}
 
 	return .Done
 }
 
-@(private = "file")
 cmd_get :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 	if len(args) == 0 { errs(USAGE); return .Usage }
 	id, ok := strconv.parse_u64(args[0])

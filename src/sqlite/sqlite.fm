@@ -12,6 +12,7 @@ OK :: 0
 ROW :: 100
 DONE :: 101
 
+OPEN_READONLY :: 0x00000001
 OPEN_READWRITE :: 0x00000002
 OPEN_CREATE :: 0x00000004
 OPEN_NOMUTEX :: 0x00008000
@@ -38,8 +39,8 @@ lib :: #foreign {
 
 @(default_calling_convention = "c", link_prefix = "sqlite3_", private)
 #foreign lib {
-	open_v2 :: proc(name: cstring, db: ^DB, flags: c.int, vfs: cstring) -> c.int ---
-	close_v2 :: proc(db: DB) -> c.int ---
+	open\  _v2 :: proc(name: cstring, db: ^DB, flags: c.int, vfs: cstring) -> c.int ---
+	close\ _v2 :: proc(db: DB) -> c.int ---
 	@(link_name = "sqlite3_exec") exec_c :: proc(db: DB, sql: cstring, cb: rawptr, arg: rawptr, err: ^cstring) -> c.int ---
 	prepare_v2 :: proc(db: DB, sql: cstring, n: c.int, stmt: ^Stmt, tail: ^cstring) -> c.int ---
 	@(link_name = "sqlite3_step") step_c :: proc(s: Stmt) -> c.int ---
@@ -61,9 +62,10 @@ lib :: #foreign {
 BUSY_WAIT_MS :: 5000
 
 // Opens (makes) the database at `path`. db = nil, with why, when the file cannot be opened.
-open :: proc(path: string) -> (db: DB, why: string) {
-	cpath, _ := strings.clone_to_cstring(path, context.temp_allocator)
-	if open_v2(cpath, &db, OPEN_READWRITE | OPEN_CREATE | OPEN_NOMUTEX, nil) != OK {
+open :: proc(path: string, read_only: bool = false) -> (db: DB, why: string) {
+	cpath, _     := strings.clone_to_cstring(path, context.temp_allocator)
+	access: c.int = read_only ?OPEN_READONLY: OPEN_READWRITE | OPEN_CREATE
+	if open_v2(cpath, &db, access | OPEN_NOMUTEX, nil) != OK {
 		why = strings.clone(string(errmsg_c(db)), context.temp_allocator) or_else ""
 		if db != nil { close_v2(db) }
 		return nil, why
@@ -120,8 +122,11 @@ prepare :: proc(db: DB, sql: string, args: ..Arg) -> (s: Stmt, ok: bool) {
 
 @(private = "file", rodata) empty := u8(0)
 
+// Keep the SQLite status when the caller must distinguish the end from a read error.
+step_code :: proc(s: Stmt) -> c.int { return step_c(s) }
+
 // The next row: true while there is one.
-step :: proc(s: Stmt) -> bool { return step_c(s) == ROW }
+step :: proc(s: Stmt) -> bool { return step_code(s) == ROW }
 
 // Runs a statement to its end. True when it ran without an error.
 run :: proc(s: Stmt) -> bool {

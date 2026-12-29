@@ -1,0 +1,61 @@
+#+build darwin
+#module papier
+
+cli :: #import "trame:cli"
+#import "trame:platform"
+#import "std:text/strconv"
+#import "history"
+
+DARWIN_USAGE :: `papier: restore an entry from an existing history
+
+  papier                     open the history window
+  papier list [count]        list entries in the history
+  papier get <id> [mime]     print the bytes of an entry
+  papier copy <id>           put an entry back on the clipboard
+  papier --version
+
+Papier does not record new copies on macOS.
+`
+
+run_darwin :: proc(args: []string) -> cli.Exit {
+	if len(args) == 0 do return darwin_history_window()
+	switch args[0] {
+	case "list": return cmd_list(nil, args[1:])
+	case "get": return cmd_get(nil, args[1:])
+	case "copy": return darwin_copy(args[1:])
+	case "version", "--version":
+		outf("papier {}", APP_VERSION)
+		return .Done
+	case "help", "-h", "--help":
+		outs(DARWIN_USAGE)
+		return .Done
+	}
+	errs(DARWIN_USAGE)
+	return .Usage
+}
+
+// An explicit restore does not start the resident process or change the history.
+darwin_copy :: proc(args: []string) -> cli.Exit {
+	if len(args) != 1 { errln("usage: papier copy <id>"); return .Usage }
+	id, parsed := strconv.parse_u64(args[0])
+	if !parsed { errln("usage: papier copy <id>"); return .Usage }
+	content: platform.Clipboard_Content
+	{
+		store: history.Store
+		if !open_store(nil, &store) do return .Failed
+		defer history.close(&store)
+		at := history.find(&store, id)
+		if at < 0 { errf("papier: no entry {}", id); return .Failed }
+		problem: string
+		content, problem = restore_content(&store, store.entries.data[at])
+		if problem != "" {
+			errf("papier: entry {}: {}", id, problem)
+			return .Failed
+		}
+	}
+	if !platform.clipboard_set(nil, content) {
+		errln("papier: the clipboard cannot be written")
+		return .Failed
+	}
+	return .Done
+}

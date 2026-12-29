@@ -1,0 +1,87 @@
+name: Apple Silicon
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: darwin-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compiler:
+    name: Cross-compile Formula
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@942e4fcca1f1b13e99c3338903e95fa75ddec9b1 # v6.2.0
+      - uses: ./ext/trame/.github/actions/build-formula-darwin
+        with:
+          trame: ext/trame
+
+  mac:
+    name: Build, test and install Papier
+    needs: compiler
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./ext/trame/.github/actions/setup-formula-darwin
+      - uses: ./ext/trame/.github/actions/build-app-darwin
+        id: app
+        with:
+          program: papier
+      - name: Check SQLite snapshots, the window model and restore preparation
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          TMPDIR="$(mktemp -d "$RUNNER_TEMP/papier-tests.XXXXXX")"
+          export TMPDIR
+
+          # papiertool runs src first (three window tests), then src/history (three SQLite snapshot tests).
+          snapshot_log="$RUNNER_TEMP/papier-snapshot.log"
+          FORMULA_TEST_FILTER=snapshot ./build/papiertool test | tee "$snapshot_log"
+          grep -E '^PASS [0-9]+ FAIL [0-9]+ TOTAL [0-9]+$' "$snapshot_log" |
+            diff -u <(printf '%s\n' 'PASS 3 FAIL 0 TOTAL 3' 'PASS 3 FAIL 0 TOTAL 3') -
+
+          # Only src has restore preparation tests: supported types, image conversion and UTF-8.
+          restore_log="$RUNNER_TEMP/papier-restore.log"
+          FORMULA_TEST_FILTER=restore_ ./build/test_src | tee "$restore_log"
+          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$restore_log"
+      - uses: ./ext/trame/.github/actions/package-darwin
+        timeout-minutes: 20
+        with:
+          executable: build/papier
+          name: Papier
+          id: software.froment.papier
+          version: ${{ steps.app.outputs.version }}
+          icon: assets/logo.png
+          launch-test: --version
+          window-test: "true"
+          window-screenshot: "true"
+      - name: Keep the installed window with its AppKit frame
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: papier-window
+          path: build/macos/window.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: papier-darwin-arm64
+          path: build/macos/Papier.dmg
+          if-no-files-found: error

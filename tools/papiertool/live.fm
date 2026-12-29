@@ -111,69 +111,69 @@ run_live :: proc(args: []string) -> cli.Exit {
 @(private = "file")
 live_clipboard :: proc(l: ^Live) {
 	TEXT :: "hello from papier live"
-	check(l, copy_and_wait(l, TEXT), "a text copied is in the history")
-	list, _ := run_in(l, PROGRAM, "list", "100")
+	check(l, copy_and_wait(&l.session, TEXT), "a text copied is in the history")
+	list, _ := run_in(&l.session, PROGRAM, "list", "100")
 	if f, found := entry_of(list, TEXT); found && len(f) > 1 { check(l, f[1] == "text", "its kind is text ({})", f[1]) }
 
 	rich := "rich bold live"
-	check(l, copy_and_wait(l, "<p>rich <b>bold</b> live</p>", "text/html", seen = rich), "HTML copied is in the history, its tags out of the preview")
-	list, _ = run_in(l, PROGRAM, "list", "100")
+	check(l, copy_and_wait(&l.session, "<p>rich <b>bold</b> live</p>", "text/html", seen = rich), "HTML copied is in the history, its tags out of the preview")
+	list, _ = run_in(&l.session, PROGRAM, "list", "100")
 	if f, found := entry_of(list, rich); found && len(f) > 1 { check(l, f[1] == "html", "its kind is html ({})", f[1]) }
 
 	image := "image/png 64 × 64"
-	check(l, copy_and_wait(l, "", "image/png", "assets/logo_64.png", seen = image), "a PNG copied is in the history with its size")
+	check(l, copy_and_wait(&l.session, "", "image/png", "assets/logo_64.png", seen = image), "a PNG copied is in the history with its size")
 
 	file := "/etc/hostname"
-	check(l, copy_and_wait(l, "file:///etc/hostname\r\n", "text/uri-list", seen = file), "a file copied is in the history")
-	list, _ = run_in(l, PROGRAM, "list", "100")
+	check(l, copy_and_wait(&l.session, "file:///etc/hostname\r\n", "text/uri-list", seen = file), "a file copied is in the history")
+	list, _ = run_in(&l.session, PROGRAM, "list", "100")
 	if f, found := entry_of(list, file); found && len(f) > 1 { check(l, f[1] == "files", "its kind is files ({})", f[1]) }
 
 	// a password manager's secret, then a marker: once the marker is there, the secret was seen and left out
-	check(l, wl_copy(l, "hunter2-secret", "x-kde-passwordManagerHint"), "wl-copy a secret")
+	check(l, wl_copy(&l.session, "hunter2-secret", "x-kde-passwordManagerHint"), "wl-copy a secret")
 	marker := "after the secret"
-	check(l, copy_and_wait(l, marker), "a marker after it is in the history")
-	list, _ = run_in(l, PROGRAM, "list", "100")
+	check(l, copy_and_wait(&l.session, marker), "a marker after it is in the history")
+	list, _ = run_in(&l.session, PROGRAM, "list", "100")
 	check(l, !strings.contains(list, "hunter2"), "the secret is not in the history")
 
 	// the same text again: the entry moves to the top, nothing is added
 	before := line_count(list)
-	check(l, wl_copy(l, TEXT), "wl-copy the first text again")
+	check(l, wl_copy(&l.session, TEXT), "wl-copy the first text again")
 	text := TEXT
 	top_is :: proc(list: string, data: rawptr) -> bool {
 		lines, _ := strings.split(list, "\n", context.temp_allocator)
 		return len(lines) > 0 && strings.contains(lines[0], (^string)(data)^)
 	}
 	ok: bool
-	list, ok = wait_list(l, top_is, &text)
+	list, ok = wait_list(&l.session, top_is, &text)
 	check(l, ok, "it is first again")
 	check(l, line_count(list) == before, "nothing was added ({} entries, {} before)", line_count(list), before)
 
 	// an entry put back on the clipboard: every type it had
 	if f, found := entry_of(list, image); found && len(f) > 0 {
-		_, code := run_in(l, PROGRAM, "copy", f[0])
+		_, code := run_in(&l.session, PROGRAM, "copy", f[0])
 		check(l, code == 0, "papier copy {}", f[0])
 		deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 		types    := ""
 
 		for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-			types, _ = run_in(l, "wl-paste", "-l")
+			types, _ = run_in(&l.session, "wl-paste", "-l")
 			if strings.contains(types, "image/png") do break
 			threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 		}
 
 		check(l, strings.contains(types, "image/png"), "the clipboard offers image/png")
-		png, _  := run_in(l, "wl-paste", "-t", "image/png")
+		png, _  := run_in(&l.session, "wl-paste", "-t", "image/png")
 		want, _ := read_file_bytes(context.temp_allocator, "assets/logo_64.png")
 		check(l, png == string(want), "its bytes are the file's ({} bytes)", len(png))
 	}
 
 	// the clipboard emptied (its owner quit): papier puts the last entry back
-	_, _      = run_in(l, "wl-copy", "--clear")
+	_, _      = run_in(&l.session, "wl-copy", "--clear")
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 	types    := ""
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		types, _ = run_in(l, "wl-paste", "-l")
+		types, _ = run_in(&l.session, "wl-paste", "-l")
 		if strings.trim_space(types) != "" do break
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
@@ -212,7 +212,7 @@ live_image_menu :: proc(l: ^Live, c: ^cdp.Client) {
 // new connection.
 @(private = "file")
 live_window :: proc(l: ^Live) {
-	_, code := run_in(l, PROGRAM, "show")
+	_, code := run_in(&l.session, PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	c, ok := live_connect(l, "the window serves the DevTools protocol")
 	if !ok do return
@@ -240,7 +240,7 @@ live_window :: proc(l: ^Live) {
 	check(l, cdp.wait_for(&c, "Clear the history (pinned entries stay)", SESSION_WAIT, gone = true), "the palette is closed")
 	check(l, cdp.key(&c, "ctrl+s"), "Ctrl+S")
 	check(l, cdp.wait_for(&c, EDITED, SESSION_WAIT), "the entry is saved, edited")
-	list, _  := run_in(l, PROGRAM, "list", "100")
+	list, _  := run_in(&l.session, PROGRAM, "list", "100")
 	f, found := entry_of(list, EDITED)
 	check(l, found && len(f) > 1 && f[1] == "text", "the history has it, as text")
 
@@ -273,7 +273,7 @@ live_window :: proc(l: ^Live) {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		prefs, _ = run_in(l, PROGRAM, "prefs")
+		prefs, _ = run_in(&l.session, PROGRAM, "prefs")
 		if strings.contains(prefs, "appearance.theme = Graphite") do break
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
@@ -292,7 +292,7 @@ live_window :: proc(l: ^Live) {
 	got    := ""
 
 	for _ in 0..<50 {
-		out, pcode := run_in(l, "wl-paste", "-n")
+		out, pcode := run_in(&l.session, "wl-paste", "-n")
 		got         = out
 		if pcode == 0 && out == EDITED { pasted = true; break }
 		threads.sleep(100 * time.Millisecond)
@@ -305,9 +305,9 @@ live_window :: proc(l: ^Live) {
 	cdp.close(&c)
 
 	for round in 1..=3 {
-		_, hcode := run_in(l, PROGRAM, "hide")
+		_, hcode := run_in(&l.session, PROGRAM, "hide")
 		check(l, hcode == 0, "round {}: papier hide", round)
-		_, scode := run_in(l, PROGRAM, "show")
+		_, scode := run_in(&l.session, PROGRAM, "show")
 		check(l, scode == 0, "round {}: papier show", round)
 		rc    := live_connect(l, fmt.temp("round {}: the DevTools server takes a connection", round)) or_continue
 		asked := time.monotonic_now()
@@ -326,8 +326,8 @@ live_preview :: proc(l: ^Live) {
 
 	for i in 1..=80 { _, _ = fmt.write(&b, "Paragraph {} of the long preview, a line of text to make it tall.\n\n", i) }
 
-	check(l, copy_and_wait(l, strings.to_string(&b), seen = TOP), "a long Markdown text is in the history")
-	_, code := run_in(l, PROGRAM, "show")
+	check(l, copy_and_wait(&l.session, strings.to_string(&b), seen = TOP), "a long Markdown text is in the history")
+	_, code := run_in(&l.session, PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	c, ok := live_connect(l, "the window serves the DevTools protocol")
 	if !ok do return
@@ -391,10 +391,10 @@ wait_preview_up :: proc(c: ^cdp.Client, text: string, left, from: f64) -> bool {
 // The shortcut while the window is shown but the person went to another place.
 @(private = "file")
 live_toggle :: proc(l: ^Live) {
-	_, code := run_in(l, PROGRAM, "show")
+	_, code := run_in(&l.session, PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	check(l, wait_papier_window(l, mapped = true, focused = true), "the window is shown, with the keyboard")
-	_, wcode := run_in(l, "swaymsg", "workspace", "elsewhere")
+	_, wcode := run_in(&l.session, "swaymsg", "workspace", "elsewhere")
 	check(l, wcode == 0 && wait_papier_window(l, mapped = true, focused = false), "another workspace takes the keyboard, the window stays")
 	check(l, sway_toggle(l), "the shortcut (papier toggle, started by sway)")
 	check(l, wait_papier_window(l, mapped = true, focused = true), "the window comes to the front with the keyboard, not hidden")
@@ -405,21 +405,21 @@ live_toggle :: proc(l: ^Live) {
 // The compositor's close hides the window as Escape does, and the window comes back.
 @(private = "file")
 live_close :: proc(l: ^Live) {
-	_, code := run_in(l, PROGRAM, "show")
+	_, code := run_in(&l.session, PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	check(l, wait_papier_window(l, mapped = true, focused = true), "the window is shown, with the keyboard")
-	_, kcode := run_in(l, "swaymsg", "[app_id=\"papier\"]", "kill")
+	_, kcode := run_in(&l.session, "swaymsg", "[app_id=\"papier\"]", "kill")
 	check(l, kcode == 0, "the compositor asks the window to close (swaymsg kill)")
 	check(l, wait_papier_window(l, mapped = false, focused = false), "the window hides")
-	out, _ := run_in(l, PROGRAM, "--status")
+	out, _ := run_in(&l.session, PROGRAM, "--status")
 	check(l, strings.contains(out, "running: true"), "papier still runs")
-	_, code = run_in(l, PROGRAM, "show")
+	_, code = run_in(&l.session, PROGRAM, "show")
 	check(l, code == 0, "papier show after the close")
 	c, ok := live_connect(l, "the DevTools server takes a connection after the close")
 	if !ok do return
 	check(l, cdp.wait_for(&c, "hello from papier live", SESSION_WAIT), "a frame of the window again")
 	cdp.close(&c)
-	_, _ = run_in(l, PROGRAM, "hide")
+	_, _ = run_in(&l.session, PROGRAM, "hide")
 	check(l, wait_papier_window(l, mapped = false, focused = false), "papier hide")
 }
 
@@ -503,7 +503,7 @@ output_size :: proc(s: ^toolbox.Program_Session) -> (w, h: int) {
 sway_toggle :: proc(l: ^Live) -> bool {
 	cwd, _  := os.working_directory(context.temp_allocator)
 	command := fmt.temp("exec env XDG_CONFIG_HOME={}/config XDG_DATA_HOME={}/data XDG_STATE_HOME={}/state {}/{} toggle", l.dir, l.dir, l.dir, cwd, PROGRAM)
-	_, code := run_in(l, "swaymsg", command)
+	_, code := run_in(&l.session, "swaymsg", command)
 	return code == 0
 }
 
@@ -513,7 +513,7 @@ wait_papier_window :: proc(l: ^Live, mapped, focused: bool) -> bool {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		m, f := papier_window(l)
+		m, f := papier_window(&l.session)
 		if m == mapped && (!mapped || f == focused) do return true
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}

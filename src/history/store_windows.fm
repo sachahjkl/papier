@@ -533,11 +533,11 @@ IClipboardStatics2_Vtbl :: struct {
 	IsHistoryEnabled:        proc "system" (this: rawptr, on: ^b8) -> winrt.HRESULT,
 	IsRoamingEnabled:        rawptr,
 	SetContentWithOptions:   rawptr,
-	add_HistoryChanged:      proc "system" (this: rawptr, handler: rawptr, token: ^i64) -> winrt.HRESULT,
+	add\  _HistoryChanged:   proc "system" (this: rawptr, handler: rawptr, token: ^i64) -> winrt.HRESULT,
 	remove_HistoryChanged:   proc "system" (this: rawptr, token: i64) -> winrt.HRESULT,
-	add_RoamingEnabledChanged:    rawptr,
+	add\  _RoamingEnabledChanged: rawptr,
 	remove_RoamingEnabledChanged: rawptr,
-	add_HistoryEnabledChanged:    rawptr,
+	add\  _HistoryEnabledChanged: rawptr,
 	remove_HistoryEnabledChanged: rawptr,
 }
 

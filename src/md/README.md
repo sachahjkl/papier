@@ -21,6 +21,8 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
   - The slow worker (`src/slow.fm`) does what takes seconds: OCR, the system's thumbnails of copied files.
 - Each worker is a `tasks.Job` on a pool of one thread of its own (`trame:tasks`): an ask while a run waits adds nothing, an
   ask during a run makes one more run.
+- On macOS, the window uses the reader and one read-only SQLite snapshot. There is no watcher. A second start for
+  the same history directory raises the window.
 
 ## State machines
 

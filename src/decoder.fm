@@ -27,7 +27,7 @@ Decoder :: struct {
 	pool:      tasks.Pool, // one thread: a decode never waits behind the reader or the slow worker
 	scheduled: bool,
 	preview_request: ^Decode_Ask,
-	thumb_request:   ^collections.Array(Thumb_Ask),
+	thumb\ _request: ^collections.Array(Thumb_Ask),
 	up:       bool,
 	window:   ^platform.Window, // woken when a picture is ready (platform.wake is thread-safe)
 	mutex:    sync.Mutex,

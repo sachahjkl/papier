@@ -1,6 +1,6 @@
 #module papiertool
 
-// build, test, check: the same steps on a laptop and in the CI, with papier's SQLite built and linked on Linux.
+// build, test, check: the same steps on a laptop and in CI, with the vendored SQLite on Linux and macOS.
 
 #import "base:target"
 #import "std:collections"
@@ -25,10 +25,17 @@ SQLITE_FLAGS := [
 	"-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_OMIT_DEPRECATED", "-DSQLITE_OMIT_SHARED_CACHE", "-DSQLITE_LIKE_DOESNT_MATCH_BLOBS",
 ]
 
-// Linux: SQLite as a static library (Windows reads the system's own history: no database).
+// Windows reads the system's history. Linux and macOS link the same SQLite build.
 build_sqlite :: proc(_: toolbox.Project) -> bool {
 	#if target.OS == .Linux {
 		return toolbox.build_c_lib("sqlite3", SQLITE_SOURCES, SQLITE_OUT, SQLITE_FLAGS)
+	} else #if target.OS == .Darwin {
+		flags := collections.array_make(string, 0, context.temp_allocator)
+		_      = collections.append_slice(&flags, SQLITE_FLAGS)
+		_ = collections.append_slice(&flags, []string {
+				"-arch", toolbox.DARWIN_ARM64_ARCH, "-mmacosx-version-min=" + toolbox.DARWIN_MINIMUM_VERSION,
+			})
+		return toolbox.build_c_lib("sqlite3", SQLITE_SOURCES, SQLITE_OUT, collections.to_slice(&flags))
 	} else {
 		return true
 	}
@@ -36,21 +43,12 @@ build_sqlite :: proc(_: toolbox.Project) -> bool {
 
 @(private = "file")
 sqlite_libs :: proc() -> []string {
-	#if target.OS == .Linux {
+	#if target.OS == .Linux || target.OS == .Darwin {
 		@(static) libs := [SQLITE_LIB]
 		return libs[:]
 	} else {
 		return nil
 	}
-}
-
-@(private = "file")
-lucide_subset_abs :: proc() -> string {
-	if !os.exists(toolbox.LUCIDE_SUBSET_FILE) do return ""
-	abs, err := os.absolute_path(toolbox.LUCIDE_SUBSET_FILE, context.temp_allocator)
-	if err != .None do return ""
-	slashed, _ := strings.replace_all(abs, "\\", "/", context.temp_allocator)
-	return slashed
 }
 
 @(private = "file")
@@ -75,7 +73,7 @@ papier_build_commands :: proc() -> [3]toolbox.Command {
 		},
 		{
 			name  = "check",
-			usage = ": the changelog and roadmap, scopes, catalogues, flake pin, formula check for Linux and Windows and this tool, tests, release build",
+			usage = ": the changelog and roadmap, scopes, catalogues, flake pin, formula check, tests, release build",
 			run = check_cmd, checked = true,
 		},
 	}
@@ -106,7 +104,7 @@ papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 	mode := release ?toolbox.Build_Mode.Release: toolbox.Build_Mode.Debug
 	_     = debug
 	if !papier_prepare(p, mode == .Release) do return false
-	lucide := lucide_subset_abs()
+	lucide := toolbox.lucide_subset_path()
 	if .Lucide_Subset in p.features && lucide == "" {
 		fmt.eprintln("build: the Lucide subset ({}) is not there", toolbox.LUCIDE_SUBSET_FILE)
 		return false
@@ -141,6 +139,9 @@ papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 		extra_libs       = sqlite_libs(),
 	}
 	if !toolbox.formula_build_exe(opts, { echo = true }) do return false
+	#if target.OS == .Darwin {
+		if !toolbox.run({ PROGRAM, "--version" }, { echo = true }) do return false
+	}
 	mode_file := fmt.temp("{}{}", PROGRAM, toolbox.MODE_SUFFIX)
 	if !toolbox.write_if_changed(mode_file, toolbox.build_mode_name(mode)) {
 		fmt.eprintln("build: {} cannot be written", mode_file)
@@ -166,7 +167,7 @@ papier_test :: proc() -> bool {
 	env    := test_env()
 	cols   := toolbox.project_collections(p)
 	gt     := toolbox.toolkit_dir(p)
-	lucide := lucide_subset_abs()
+	lucide := toolbox.lucide_subset_path()
 
 	// 1. src
 	{
@@ -262,6 +263,9 @@ papier_check :: proc() -> bool {
 	// 6. formula check for Windows from non-Windows
 	#if target.OS != .Windows {
 		if !toolbox.check_windows(p) do return false
+	}
+	#if target.OS != .Darwin {
+		if !toolbox.check_darwin(p) do return false
 	}
 	// 7. formula check of papiertool
 	if !toolbox.formula_check({ pkg = "tools/papiertool", collections = cols }, { echo = true }) { return false }

@@ -435,7 +435,6 @@ shown_wait_loaded :: proc(s: ^Shown, r: ^Reader, id: u64) -> bool {
 	return false
 }
 
-@(private = "file")
 reader_test_store :: proc(t: ^testing.T, name: string) -> (s: history.Store, dir: string) {
 	dir = fmt.to_string("{}/papier_test_reader_{}_{}", fsx.temp_dir(context.temp_allocator), name, os.pid())
 	fsx.remove_tree(dir)
@@ -444,7 +443,6 @@ reader_test_store :: proc(t: ^testing.T, name: string) -> (s: history.Store, dir
 	return
 }
 
-@(private = "file")
 reader_test_store_free :: proc(s: ^history.Store, dir: string) {
 	history.close(s)
 	fsx.remove_tree(dir)

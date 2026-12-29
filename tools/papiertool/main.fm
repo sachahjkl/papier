@@ -37,7 +37,7 @@ project :: proc() -> toolbox.Project {
 		name = "papier", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
-		systems       = {.Windows, .Linux},
+		systems       = {.Windows, .Linux, .Darwin},
 		launcher      = {default_rule = "wait", others = "(none),toggle,--hidden", refuses_exit = 2},
 		title = "Papier", description = "Clipboard manager",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
@@ -78,10 +78,11 @@ commands :: proc() -> []toolbox.Command {
 		})
 	b    := papier_build_commands()
 	list := collections.array_make(toolbox.Command, 16, context.temp_allocator)
+	_     = collections.append_slice(&list, []toolbox.Command {b[0], b[1], b[2], toolbox.logo_command(logo())})
+	#if target.OS != .Darwin {
+		_ = collections.append_slice(&list, r)
+	}
 	_ = collections.append_slice(&list, []toolbox.Command {
-			b[0], b[1], b[2],
-			toolbox.logo_command(logo()),
-			r[0], r[1], r[2],
 			toolbox.Command {
 				name  = "update",
 				usage = "keygen <file> | pubkey | manifest <program> <version> - <out> | verify <manifest> -: papier's update key and manifests",
@@ -93,6 +94,12 @@ commands :: proc() -> []toolbox.Command {
 		})
 	l := toolbox.licence_commands(LICENCE_TOOL)
 	_  = collections.append_slice(&list, []toolbox.Command {l[0], l[1]})
+	#if target.OS == .Darwin {
+		_ = collections.append(&list, toolbox.Command {
+				name = "bundle", usage = "[-out:dir]: package the development build as a macOS app and disk image",
+				checked = true, flags = {"out:"}, run = darwin_bundle,
+			})
+	}
 	// (the real program in a sway nobody sees: Linux)
 	#if target.OS == .Linux {
 		_ = collections.append_slice(&list, []toolbox.Command {

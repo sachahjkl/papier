@@ -27,7 +27,7 @@ cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f bu
 |---|---|
 | `build [release]` | the toolkit's native library and SQLite (when their sources changed), then `build/papier` (debug, unoptimised; `release`: optimised, what ships) |
 | `test` | the unit tests of `src` and `src/history` |
-| `check` | the changelog fragments and the roadmap, the scopes, the catalogues of `i18n/`, the flake pin, `formula check` of the program for Linux and Windows and of the tool, the tests, a release build (on Windows, its launcher) |
+| `check` | the changelog fragments and the roadmap, the scopes, the catalogues of `i18n/`, the flake pin, `formula check` of the program for Linux, Windows and macOS and of the tool, the tests, a release build (on Windows, its launcher) |
 | `changelog new <type> <text>`, `check`, `preview` | a fragment of `changelog.d/`, their check, what the next version brings |
 | `live [--keep]` | the real program in a headless sway, driven through wl-clipboard and the DevTools protocol |
 | `shots [--out folder]` | the pictures of the README and the site, the program's own frames |
@@ -39,10 +39,48 @@ cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f bu
 | `site build <site> <out>`, `site check`, `site card` | the site's pages, their check in a real browser, the card a shared link shows |
 
 `build`, `test` and `check` live in `tools/papiertool/build.fm` on Trame's `toolbox.formula_build_exe` and
-`toolbox.formula_check`, adding SQLite to what they build and link on Linux. `live` and `shots` run papier in the
+`toolbox.formula_check`, adding SQLite when they build and link on Linux and macOS. `live` and `shots` run papier in the
 toolkit's program session (`toolbox.Program_Session`, `tools/papiertool/session.fm`).
 
 `TRAME=<folder>` builds against another checkout of trame.
+
+## macOS development build
+
+Use Apple Silicon and macOS 13 or later. Install Xcode Command Line Tools. Put the pinned Formula compiler,
+`cargo` and `rustc` on the path. Run `rustup target add aarch64-apple-darwin` to install the Rust target Trame uses.
+Trame links the Mach-O object against AppKit, Foundation, Metal and the other frameworks in
+`toolbox.DARWIN_FRAMEWORKS`. Papier links the vendored SQLite with the same FTS5 settings as Linux.
+
+```sh
+mkdir -p build
+formula build --target darwin-arm64 --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o
+clang -arch arm64 -mmacosx-version-min=13.0 build/papiertool.o -lobjc \
+  -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework CoreText \
+  -framework Foundation -framework Metal -framework QuartzCore -o build/papiertool
+./build/papiertool build
+./build/papiertool bundle
+./build/macos/Papier.app/Contents/MacOS/papier --version
+```
+
+`bundle` calls Trame's `macos` command with `assets/logo.png`. It produces an ad hoc signed development app and disk
+image in `build/macos`. Pass `-out:<folder>` for another output folder. The command refuses to overwrite an existing
+bundle or disk image. Replace the whole bundle when testing a new build. The single-executable updater does not run
+on macOS, and `papiertool` does not publish macOS builds.
+
+Open `Papier.app` from Finder to browse an existing history at
+`~/Library/Application Support/FromentSoftware/Papier/history.db`. Papier reads the same SQLite format as on Linux.
+Select an entry and click **Restore to Clipboard**. The window shows whether the restore succeeded.
+The `list`, `get`, `copy` and `--version` commands remain available from the terminal.
+Papier restores UTF-8 text, HTML, PNG, JPEG, BMP and file paths. It restores file paths as copies.
+It rejects unsupported data before it writes to the pasteboard. Papier does not record new copies on macOS.
+
+Run `./build/papiertool test` to check the read-only store, window model and restore preparation with synthetic data.
+These tests never open a native window or use the system pasteboard.
+For a native check, use a disposable macOS account or VM. Open the bundle with no history and check the empty message.
+Close Papier. Put a synthetic Papier database with supported and unsupported entries at the path above.
+Open the bundle through Finder or run `open build/macos/Papier.app`. Select and restore a supported entry.
+Check the confirmation and paste into a text editor in that test session. Restore an unsupported entry and check the error.
+Run `open -n build/macos/Papier.app` to start another process. Check that the selected entry stays selected in the raised window.
 
 ## Drive the window
 

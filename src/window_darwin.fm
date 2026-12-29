@@ -1,0 +1,172 @@
+#+build darwin
+#module papier
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:sync"
+threads :: #import "std:threads"
+cli :: #import "trame:cli"
+#import "trame:host"
+i18n :: #import "trame:i18n"
+instance :: #import "trame:instance"
+#import "trame:platform"
+#import "trame:ui"
+
+@(private = "file")
+Snapshot_Application :: struct {
+	shared:     host.Shared,
+	main:       host.Host,
+	service:    host.Instance_Service,
+	window:     Snapshot_Window,
+	menu_entry: Maybe(u64),
+	menu_language: u32,
+	menu_installed, menu_disabled: bool,
+	shutdown: sync.Futex,
+	stopped:  Atomic(bool),
+}
+
+// Give the list enough room for several copies and the restore result in the default window.
+@(private = "file")
+SNAPSHOT_WINDOW_SIZE :: [720, 480]
+
+// Leave space above and below AppKit's buttons at the normal font size.
+@(private = "file") SNAPSHOT_TITLE_HEIGHT_EM :: 2.5
+// Check shutdown completion within this interval even if no native event arrives.
+@(private = "file") SNAPSHOT_CLOSE_PUMP_MS :: 50
+// The worker sleeps while the request word is zero.
+@(private = "file") SNAPSHOT_CLOSE_REQUESTED :: u32(1)
+
+darwin_history_window :: proc() -> cli.Exit {
+	dir := history_dir(true)
+	if dir == "" {
+		errln("papier: no history directory")
+		return .Failed
+	}
+	profile        := instance.key(APP_NAME, dir)
+	outcome, owner := instance.acquire({name = profile}, instance.launch_encode({}))
+	if outcome == .Forwarded do return .Done
+	if outcome != .First {
+		errln("papier: the history window does not answer")
+		return .Failed
+	}
+
+	app := memory.new(Snapshot_Application, context.allocator) or {
+		instance.owner_stop(&owner)
+		return .Failed
+	}
+	defer memory.free(app, context.allocator)
+	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = SNAPSHOT_WINDOW_SIZE, integrated_title = true }, darwin_snapshot_build, app) {
+		instance.owner_stop(&owner)
+		return .Failed
+	}
+	defer host.host_close(&app.main)
+	ui.set_app_look(&app.shared.theme, HISTORY_LOOK)
+	if threads.create_and_start_with_data(app, darwin_snapshot_stop, self_cleanup = true) == nil {
+		instance.owner_stop(&owner)
+		errln("papier: cannot start the history shutdown worker")
+		return .Failed
+	}
+	defer {
+		// Once closed, neither a frame nor an instance callback can use the order or the reader.
+		snapshot_window_close(&app.window)
+		app.main.win.on_frame = nil
+		platform.hide_window(app.main.win)
+		ui.post_close(&app.main.state)
+		app.shutdown.store(SNAPSHOT_CLOSE_REQUESTED, .Release)
+		sync.futex_signal(&app.shutdown)
+
+		for {
+			if app.stopped.load(.Acquire) {
+				_ = ui.drain_posts(&app.main.state)
+				if sync.wait_group_count(&app.main.state.font_jobs) == 0 do break
+			}
+			_ = platform.poll_events(app.main.win, true, SNAPSHOT_CLOSE_PUMP_MS)
+			_ = platform.take_paint_request(app.main.win)
+		}
+	}
+
+	// Register before entering the event loop so a second start can raise this same window.
+	if !host.instance_serve(&app.service, &app.main, owner, nil) {
+		errln("papier: cannot serve the history window's instance")
+		return .Failed
+	}
+	reader_start(&app.window.reader, app.main.win, dir, {
+			snapshot_only = true,
+			write_clipboard = proc(content: platform.Clipboard_Content) -> bool {
+				return platform.clipboard_set(nil, content)
+			},
+		})
+
+	darwin_snapshot_menu(app)
+	host.host_show(&app.main)
+
+	for !platform.is_closed(app.main.win) {
+		host.hosts_wait({&app.main})
+		if platform.is_closed(app.main.win) do break
+		host.host_frame(&app.main)
+		darwin_snapshot_after_frame(app)
+	}
+
+	return .Done
+}
+
+@(private = "file")
+darwin_snapshot_build :: proc(h: ^host.Host, _: host.Vec2) {
+	app := (^Snapshot_Application)(h.user)
+	if !platform.is_offscreen(h.win) {
+		ui.next({width = ui.fill(), height = ui.px(SNAPSHOT_TITLE_HEIGHT_EM * ui.font_size())})
+		if ui.title_bar("###caption") {
+			ui.space(ui.SPACE_2)
+			ui.label(fmt.temp("{}###title", APP_TITLE))
+			ui.spacer(ui.fill())
+			_, _ = ui.window_buttons()
+		}
+	}
+	snapshot_window_build(&app.window)
+}
+
+@(private = "file")
+darwin_snapshot_menu :: proc(app: ^Snapshot_Application) {
+	if platform.is_offscreen(app.main.win) do return
+	entry, valid := snapshot_restore_entry(&app.window).?
+	language     := i18n.version()
+	disabled     := !valid
+	if !app.menu_installed || app.menu_disabled != disabled || app.menu_language != language {
+		item := platform.Menu_Command {
+			menu = .File, command = SNAPSHOT_RESTORE.id, title = i18n.tr(SNAPSHOT_RESTORE.label), .disabled,
+		}
+		item.key, item.mods = ui.command_menu_key(SNAPSHOT_RESTORE)
+		if !platform.set_menu_commands(app.main.win, { item }) do return
+		app.menu_installed, app.menu_disabled, app.menu_language = true, disabled, language
+	}
+	app.menu_entry = valid ?Maybe(u64)(entry): nil
+}
+
+@(private = "file")
+darwin_snapshot_after_frame :: proc(app: ^Snapshot_Application) {
+	h := &app.main
+	if platform.is_closed(h.win) do return
+	// A resize can draw inside the event pump. Take commands only after the outer frame returns.
+	defer memory.free_all(context.temp_allocator)
+
+	for {
+		command := platform.take_menu_command(h.win, context.temp_allocator)
+		if command == "" do break
+		if snapshot_window_command(&app.window, command, app.menu_entry) { host.host_settle(h) }
+	}
+
+	if snapshot_window_receive(&app.window) { host.host_settle(h) }
+	darwin_snapshot_menu(app)
+}
+
+@(private = "file")
+darwin_snapshot_stop :: proc(data: rawptr) {
+	app := (^Snapshot_Application)(data)
+
+	for app.shutdown.load(.Acquire) != SNAPSHOT_CLOSE_REQUESTED { sync.futex_wait(&app.shutdown, 0) }
+
+	reader_stop(&app.window.reader)
+	// Keep the instance name until the snapshot and any accepted restore are finished.
+	host.instance_serve_stop(&app.service)
+	app.stopped.store(true, .Release)
+}

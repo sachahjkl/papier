@@ -51,11 +51,11 @@ VIEW_MIN_PX :: 200
 // The width of the list's rail, in ems: a row's mark and a little room on each side.
 RAIL_EM :: 3.1
 // The heights of the bars and the rows, in ems.
-FIELD_EM :: 2
-HEADER_EM :: 2.45
+FIELD\  _EM :: 2
+HEADER\ _EM :: 2.45
 HALO_ROOM_PX :: 2
-ROW_EM :: 2
-MARK_EM :: 2.1
+ROW\  _EM :: 2
+MARK\ _EM :: 2.1
 STATUS_EM :: 1.9
 
 KIND_ICONS := [history.Kind]string {.Text = lucide.ALIGN_LEFT, .Html = lucide.CODE, .Image = lucide.IMAGE, .Files = lucide.FILES, .Other = lucide.FILE}
@@ -546,7 +546,7 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 				ui.spacer(ui.fill())
 			}
 			if ui.hovered_for(row) {
-				if ui.tooltip() { ui.tooltip_text(one_line(e.preview, 200)) }
+				if ui.tooltip() { ui.tooltip_text(one_line(e.preview, HISTORY_ROW_LABEL_RUNES)) }
 			}
 		} else if ui.parent(row.box) {
 			ui.space(ui.SPACE_1)
@@ -555,7 +555,7 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 				if ui.tags("weak") { glyph(app, KIND_ICONS[e.kind], em * MARK_EM) }
 			}
 			// (the search's words lit in the line)
-			line := ui.text_shown(one_line(e.preview, 200))
+			line := history_row_label(e.preview)
 			ui.next({width = ui.fill()})
 			ui.matched_label("###t", line, ui.word_ranges(line, app.query))
 			if e.pinned { glyph(app, lucide.PIN, em * 1.6, ui.color("accent")) }
@@ -589,6 +589,13 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 			}
 		}
 	}
+}
+
+// Keep long clipboard text useful in a single row and its tooltip.
+HISTORY_ROW_LABEL_RUNES :: 200
+
+history_row_label :: proc(preview: string) -> string {
+	return ui.text_shown(one_line(preview, HISTORY_ROW_LABEL_RUNES))
 }
 
 @(private = "file")

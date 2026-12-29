@@ -9,6 +9,7 @@ fmt :: #import "std:format"
 #import "std:testing"
 thread :: #import "std:threads"
 #import "trame:fsx"
+#import "../sqlite"
 
 @(private = "file")
 temp_store :: proc(t: ^testing.T, name: string) -> (s: Store, dir: string) {
@@ -68,6 +69,70 @@ the_database_reads_back :: proc(t: ^testing.T) {
 	// a new entry after a reload takes an id that was never given
 	next, _ := add(&r, text("new"), 0, .Text, "new", 12)
 	testing.expect(t, next > id)
+}
+
+@(test)
+the_read_only_snapshot_keeps_replaced_blobs :: proc(t: ^testing.T) {
+	writer, dir := temp_store(t, "snapshot")
+	defer { close(&writer); fsx.remove_tree(dir); memory.free(dir, context.allocator) }
+	original, replacement := "original copy", "replacement copy"
+	// The first entry has no earlier timestamp to compare with.
+	FIRST_COPY_TIME :: i64(0)
+	id, added := add(&writer, text(original), 0, .Text, original, FIRST_COPY_TIME)
+	if !testing.expect(t, added) do return
+
+	reader: Store
+	ok, why := open_snapshot(&reader, dir)
+	if !testing.expectf(t, ok, "the snapshot opens: {}", why) do return
+	defer close(&reader)
+	if !testing.expect_value(t, reader.entries.count, 1) do return
+	entry := reader.entries.data[0]
+	if !testing.expect(t, replace(&writer, id, text(replacement), 0, .Text, replacement)) do return
+	_      = collect(&writer)
+	bytes := blob_read(&reader, entry.reps[0].hash, context.temp_allocator)
+	testing.expect_value(t, string(bytes), original)
+	testing.expect(t, !remove(&reader, id), "the snapshot cannot change the history")
+}
+
+@(test)
+the_snapshot_distinguishes_missing_history_from_a_foreign_database :: proc(t: ^testing.T) {
+	writer, dir := temp_store(t, "snapshot_schema")
+	defer { close(&writer); fsx.remove_tree(dir); memory.free(dir, context.allocator) }
+	// A valid empty history and a missing history must both open without creating entries.
+	reader: Store
+	ok, why := open_snapshot(&reader, dir)
+	if !testing.expectf(t, ok, "the empty history opens: {}", why) do return
+	testing.expect_value(t, reader.entries.count, 0)
+	close(&reader)
+	missing := fmt.temp("{}/missing", dir)
+	ok, why  = open_snapshot(&reader, missing, missing_is_empty = true)
+	testing.expectf(t, ok, "a missing history is empty: {}", why)
+	testing.expect(t, !os.exists(missing), "a snapshot must not create its directory")
+	close(&reader)
+
+	// Keep the other tables so the faulty entries schema is found by the list reader.
+	if !testing.expect(t, sqlite.run_sql(writer.db, "DROP TABLE entries")) do return
+	if !testing.expect(t, sqlite.run_sql(writer.db, "CREATE TABLE entries (id INTEGER)")) do return
+	ok, why = open_snapshot(&reader, dir)
+	defer close(&reader)
+	testing.expect(t, !ok && why != "", "a foreign schema reports an error instead of an empty list")
+	testing.expect(t, reader.db == nil, "a failed snapshot closes its connection")
+}
+
+@(test)
+the_snapshot_reports_an_error_while_stepping_the_list :: proc(t: ^testing.T) {
+	writer, dir := temp_store(t, "snapshot_step")
+	defer { close(&writer); fsx.remove_tree(dir); memory.free(dir, context.allocator) }
+	// This view prepares successfully. SQLite only parses the malformed JSON when it reads the row.
+	if !testing.expect(t, sqlite.run_sql(writer.db, "DROP TABLE entries")) do return
+	if !testing.expect(t, sqlite.run_sql(writer.db, `CREATE VIEW entries AS
+		SELECT 1 AS id, 0 AS time_ms, 0 AS pinned, 0 AS kind, 0 AS key, json('invalid') AS preview`)) do return
+
+	reader: Store
+	ok, why := open_snapshot(&reader, dir)
+	defer close(&reader)
+	testing.expect_value(t, why, "malformed JSON")
+	testing.expect(t, !ok && reader.db == nil, "a failed step closes the snapshot")
 }
 
 // trim keeps the pinned entries whatever the limits, and collect deletes the blobs nothing names any more.

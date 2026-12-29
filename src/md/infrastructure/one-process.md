@@ -56,7 +56,20 @@ keyboard; a hidden one is shown. A toggle that looked at visibility alone hid th
 The window asks the watcher by one queue (copy, pin, delete, clear) and the watcher asks it by another (show, hide,
 toggle, reload, quit). Both are in order: a hide then a show that come between two steps of the loop end shown.
 
+## The macOS window
+
+On macOS, the history window uses Trame's instance key for the path to the history directory.
+A second launch raises the window without replacing its selection or reopening the snapshot.
+macOS does not start a clipboard watcher.
+
+On close, take the window off screen and release its borrow of the snapshot order. The shutdown worker
+then stops the reader, finishes any accepted restore and releases the instance name. A late result has
+no window to update. AppKit continues to pump events until the worker releases its references.
+Drain queued font completions after stopping the instance service so Trame can destroy the host without
+waiting for font jobs or processing a late launch.
+
 ## Updates
+
 
 Once a new program is in place, papier ends as soon as its window is hidden, and `host.restart_after_exit` starts the
 executable path captured at start hidden (`--hidden`) in `host.program_end`, after the session ends: the person never

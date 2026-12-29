@@ -43,7 +43,7 @@ Watcher :: struct {
 	stop:         Atomic(bool),
 	error:        string, // why it stopped, when it did by itself (read after the thread ended)
 	token:        string, // the last activation token a second start handed (owned; guarded by `mutex`)
-	next_settings:     Settings, // the window's newer settings, while has_next_settings (guarded by `mutex`)
+	next\   _settings: Settings, // the window's newer settings, while has_next_settings (guarded by `mutex`)
 	has_next_settings: bool,
 }
 

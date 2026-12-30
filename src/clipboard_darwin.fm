@@ -5,7 +5,6 @@ cli :: #import "trame:cli"
 #import "trame:platform"
 config :: #import "trame:config"
 instance :: #import "trame:instance"
-tasks :: #import "trame:tasks"
 prefs_page :: #import "trame:prefs_page"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -57,7 +56,7 @@ run_darwin :: proc(raw_args: []string) -> cli.Exit {
 	launch := Darwin_Launch {args = cli.launch_arguments(raw_args)}
 	defer config.prefs_destroy(&launch.prefs)
 	defer memory.free(launch.directory, os.heap_allocator())
-	if !tasks.run_startup(darwin_launch, &launch) {
+	if !darwin_startup(darwin_launch, &launch) {
 		errln("papier: cannot start the launch worker")
 		return .Failed
 	}

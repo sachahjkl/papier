@@ -287,15 +287,20 @@ live_window :: proc(l: ^Live) {
 	check(l, cdp.type_text(&c, "edited"), "search the edited entry")
 	check(l, cdp.wait_for(&c, "hello from papier live", SESSION_WAIT, gone = true), "it alone is listed")
 	check(l, cdp.wait_for(&c, EDITED, SESSION_WAIT), "it is listed")
-	_       = cdp.key(&c, "Enter")
+	// Enter hides the window. Its next frame cannot acknowledge key-up until the next show.
+	pressed := cdp.send(&c, "Input.dispatchKeyEvent", `{"type":"keyDown","key":"Enter","text":"","modifiers":0}`) &&
+	cdp.send(&c, "Input.dispatchKeyEvent", `{"type":"keyUp","key":"Enter","modifiers":0}`)
+	check(l, pressed, "send Enter to the edited entry")
 	pasted := false
 	got    := ""
 
-	for _ in 0..<50 {
+	copy_deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
+	for time.monotonic_diff(time.monotonic_now(), copy_deadline) > 0 {
 		out, pcode := run_in(&l.session, "wl-paste", "-n")
 		got         = out
 		if pcode == 0 && out == EDITED { pasted = true; break }
-		threads.sleep(100 * time.Millisecond)
+		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 
 	check(l, pasted, "it is on the clipboard ({:q})", got[:min(len(got), 60)])

@@ -122,6 +122,13 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 	return
 }
 
+watcher_read_settings :: proc(p: ^config.Prefs) -> (s: Settings) {
+	#if target.OS == .Darwin {
+		darwin_history_settings_read(p, &s, context.allocator)
+		return
+	} else { return prefs_read(p) }
+}
+
 settings_free :: proc(s: ^Settings) {
 	for m in s.capture.ignore_mimes { memory.free(m, context.allocator) }
 

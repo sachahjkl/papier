@@ -9,6 +9,10 @@ Both the workspace and settings use the same App_Look. The palette and contrast 
 Use Trame's embedded monospace face for previews and editing. This keeps the default independent of installed fonts.
 Pass the face to Trame as the default so a font selected in Appearance still takes precedence.
 
+Enter copies the selected history entries even when the search field has focus.
+On macOS, Command-Shift-C also copies those entries. Command-C stays with the focused text field.
+The history action table must carry the actual chords at startup. The palette and the keyboard both read that table.
+
 Both possible filter positions must use the same measured list width. A fold changes that width during layout;
 using the new width for the second decision can duplicate the filter or remove it for a frame.
 

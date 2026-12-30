@@ -88,7 +88,7 @@ watcher_settings :: proc(wt: ^Watcher, p: ^config.Prefs) {
 	// Invalidate older captures even if the new settings cannot be allocated.
 	revision         := wt.settings_revision.add(1, .Acq_Rel) + 1
 	settings         := memory.new(Watcher_Settings, os.heap_allocator()) or { return }
-	settings.values   = prefs_read(p)
+	settings.values   = watcher_read_settings(p)
 	settings.revision = revision
 	if previous := intrinsics.atomic_exchange(&box.settings, settings); previous != nil {
 		settings_free(&previous.values)

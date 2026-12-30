@@ -67,7 +67,7 @@ watcher_store_ready :: proc(wt: ^Watcher) -> bool {
 watcher_start :: proc(wt: ^Watcher, window: ^platform.Window, prefs: ^config.Prefs, directory: string) -> bool {
 	if !watcher_init_common(wt) do return false
 	wt.window, wt.directory = window, directory
-	wt.settings = prefs_read(prefs)
+	wt.settings = watcher_read_settings(prefs)
 	wt.thread   = thread.create_and_start_with_poly_data(wt, watcher_main, context)
 	if wt.thread != nil {
 		if !sync.sema_wait_with_timeout(&wt.started, DARWIN_LIFECYCLE_LIMIT) {

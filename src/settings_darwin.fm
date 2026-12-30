@@ -22,6 +22,11 @@ PREF_DEFS_SYSTEM := [10]config.Def {
 }
 
 prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator = context.allocator) {
+	s.shortcut = strings.clone(config.string_of(p, "window.shortcut"), allocator) or_else ""
+	darwin_history_settings_read(p, s, allocator)
+}
+
+darwin_history_settings_read :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator) {
 	s.max_entries  = int(config.int_of(p, "history.max_entries"))
 	s.max_age_days = int(config.int_of(p, "history.max_age_days"))
 	s.persist      = true
@@ -31,7 +36,6 @@ prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator =
 		image = config.bool_of(p, "capture.image"), files = config.bool_of(p, "capture.files"),
 	}
 	s.max_bytes = int(config.int_of(p, "capture.size_limit"))
-	s.shortcut  = strings.clone(config.string_of(p, "window.shortcut"), allocator) or_else ""
 	configured := config.string_of(p, "capture.ignore_mimes")
 	if len(configured) > DARWIN_CLIP_POLICY_BYTES {
 		s.capture.paused = true

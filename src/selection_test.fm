@@ -3,11 +3,27 @@
 // Several entries selected: Copy, Pin and Remove act on them in the list's order; what shows one entry (Edit, the
 // preview) stays on the cursor's; a move alone takes the cursor's row alone.
 
+#import "base:target"
 #import "std:collections"
 #import "std:memory"
 #import "std:testing"
 #import "trame:ui"
 #import "history"
+
+@(test)
+history_copy_keeps_enter_and_reserves_native_text_copy :: proc(t: ^testing.T) {
+	keys  := ACTIONS[.Copy].keys
+	enter := ui.Chord {.Return, {}}
+	#if target.OS == .Darwin {
+		history_copy := ui.Chord {.C, {.Ctrl, .Shift}}
+		// AppKit shows the first chord in the menu. Leave Command-C to the focused text field.
+		if !testing.expect_value(t, len(keys), 2) do return
+		testing.expect(t, keys[0] == history_copy && keys[1] == enter)
+	} else {
+		if !testing.expect_value(t, len(keys), 1) do return
+		testing.expect(t, keys[0] == enter)
+	}
+}
 
 @(test)
 the_acts_take_every_entry_selected :: proc(t: ^testing.T) {

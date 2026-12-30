@@ -5,6 +5,7 @@ fmt :: #import "std:format"
 #import "std:log"
 #import "std:os"
 time :: #import "std:temporal"
+toolkit :: #import "trame:base"
 config :: #import "trame:config"
 #import "trame:fsx"
 #import "trame:host"
@@ -273,8 +274,14 @@ darwin_connect :: proc(app: ^App, work: tasks.Work, data: rawptr) {
 	darwin_finish(work, data)
 }
 
-// Final database and preference writes have longer to finish than a command exchange.
+// Profile startup and final writes need longer than a command exchange.
 DARWIN_LIFECYCLE_LIMIT :: time.Minute
+
+darwin_startup :: proc(work: tasks.Work, data: rawptr) -> bool {
+	// A terminal command must not create an AppKit application. A marked main thread must keep pumping.
+	if !toolkit.on_interface_thread() do return tasks.run_startup(work, data)
+	return platform.run_shutdown(work, data, DARWIN_LIFECYCLE_LIMIT)
+}
 
 @(private = "file")
 Darwin_Shutdown :: struct {

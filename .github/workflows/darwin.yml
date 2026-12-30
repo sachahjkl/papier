@@ -72,7 +72,7 @@ jobs:
           # The unfiltered application harness counts the private child fixture once.
           # Its protocol subprocess exits before printing a test summary.
           grep -E '^PASS [0-9]+ FAIL [0-9]+ TOTAL [0-9]+$' "$TMPDIR/history.log" |
-            diff -u <(printf '%s\n' 'PASS 79 FAIL 0 TOTAL 79' 'PASS 12 FAIL 0 TOTAL 12') -
+            diff -u <(printf '%s\n' 'PASS 80 FAIL 0 TOTAL 80' 'PASS 12 FAIL 0 TOTAL 12') -
       - name: Check AppKit clipboard frames and Quick Look
         timeout-minutes: 10
         env:

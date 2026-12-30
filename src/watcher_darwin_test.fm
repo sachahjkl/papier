@@ -517,9 +517,9 @@ history_darwin_settings_pause_and_preserve_exclusions :: proc(t: ^testing.T) {
 	testing.expect_value(t, config.set_from_string(&prefs, "capture.enabled", "false", .User), config.Set_Error.None)
 	testing.expect_value(t, config.set_from_string(&prefs, "capture.html", "false", .User), config.Set_Error.None)
 	testing.expect_value(t, config.set_from_string(&prefs, "capture.ignore_mimes", "public.html, public.png", .User), config.Set_Error.None)
-	settings: Settings
+	settings := watcher_read_settings(&prefs)
 	defer settings_free(&settings)
-	prefs_read_system(&prefs, &settings)
+	testing.expect_value(t, settings.shortcut, "")
 	testing.expect(t, settings.capture.paused && !settings.capture.html)
 	testing.expect_value(t, darwin_clip_formats(settings.capture), platform.Clipboard_Formats {})
 	testing.expect(t, has_mime(settings.capture.ignore_mimes, "public.png"))
@@ -531,9 +531,8 @@ history_darwin_settings_pause_and_preserve_exclusions :: proc(t: ^testing.T) {
 
 	testing.expect_value(t, config.set_from_string(&prefs, "capture.enabled", "true", .User), config.Set_Error.None)
 	testing.expect_value(t, config.set_from_string(&prefs, "capture.ignore_mimes", string(large[:]), .User), config.Set_Error.None)
-	bounded: Settings
+	bounded := watcher_read_settings(&prefs)
 	defer settings_free(&bounded)
-	prefs_read_system(&prefs, &bounded)
 	testing.expect(t, bounded.capture.paused)
 	testing.expect_value(t, darwin_clip_formats(bounded.capture), platform.Clipboard_Formats {})
 }

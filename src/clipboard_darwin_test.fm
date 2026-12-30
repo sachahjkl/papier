@@ -1,14 +1,24 @@
 #+build darwin
 #module papier
 
+time :: #import "std:temporal"
 #import "std:testing"
+toolkit :: #import "trame:base"
 
 @(test)
 snapshot_launch_services_argument_keeps_the_command :: proc(t: ^testing.T) {
+	// A version query must return without entering the resident loop.
+	COMMAND_LIMIT :: 5 * time.Second
+	testing.set_fail_timeout(t, COMMAND_LIMIT)
+	// Reproduce the mark left by earlier offscreen frames, even when this test runs alone.
+	toolkit.interface_thread_mark()
+	blocking_before := toolkit.blocking_count_here()
 	// A legacy process serial number can lead the command line. The version command opens no window.
 	LEGACY_PROCESS_SERIAL :: "-psn_0_12345"
 	testing.expect_value(t, run_darwin({LEGACY_PROCESS_SERIAL, "--version"}), .Done)
 	// Keep a harmless command after an invalid prefix, even if a future parser strips it.
 	testing.expect_value(t, run_darwin({"-psn_invalid", "--version"}), .Usage)
 	testing.expect_value(t, run_darwin({LEGACY_PROCESS_SERIAL, LEGACY_PROCESS_SERIAL, "--version"}), .Usage)
+	testing.expect(t, toolkit.on_interface_thread(), "launch preserves the interface mark")
+	testing.expect_value(t, toolkit.blocking_count_here(), blocking_before)
 }

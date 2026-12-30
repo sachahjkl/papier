@@ -76,7 +76,7 @@ watcher_apply :: proc(wt: ^Watcher, c: Command, notify: bool = true, reload_revi
 		prefs: config.Prefs
 		_, _ = prefs_open(&prefs, wt.startup_args, context.temp_allocator, path = prefs_path)
 		settings_free(&wt.settings)
-		wt.settings = prefs_read(&prefs)
+		wt.settings = watcher_read_settings(&prefs)
 		config.prefs_destroy(&prefs)
 		#if target.OS == .Darwin {
 			wt.baseline = false

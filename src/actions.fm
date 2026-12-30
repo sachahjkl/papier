@@ -35,13 +35,13 @@ Action :: enum u8 {
 
 #if target.OS == .Darwin {
 	// Keep AppKit's standard Edit > Copy shortcut for the focused text field.
-	HISTORY_COPY_KEYS := []ui.Chord {{.C, {.Ctrl, .Shift}}, {.Return, {}}}
+	@(rodata) HISTORY_COPY_KEYS := [2]ui.Chord {{.C, {.Ctrl, .Shift}}, {.Return, {}}}
 } else {
-	HISTORY_COPY_KEYS := []ui.Chord {{.Return, {}}}
+	@(rodata) HISTORY_COPY_KEYS := [1]ui.Chord {{.Return, {}}}
 }
 
 ACTIONS := [Action]ui.Command {
-	.Copy = {id = "copy", label = i18n.later("Copy"), group = i18n.later("Entry"), keys = HISTORY_COPY_KEYS, icon = lucide.COPY, tags = {"paste", "clipboard"}},
+	.Copy = {id = "copy", label = i18n.later("Copy"), group = i18n.later("Entry"), keys = HISTORY_COPY_KEYS[:], icon = lucide.COPY, tags = {"paste", "clipboard"}},
 	.Copy_Plain = {id = "copy_plain", label = i18n.later("Copy as plain text"), group = i18n.later("Entry"), icon = lucide.TYPE, tags = {"text", "unformatted"}},
 	.Edit = {id = "edit", label = i18n.later("Edit…"), group = i18n.later("Entry"), keys = {{.E, {.Ctrl}}}, icon = lucide.EDIT, tags = {"change", "modify"}},
 	.Open = {id = "open", label = i18n.later("Open"), group = i18n.later("Entry"), keys = {{.O, {.Ctrl}}}, icon = lucide.EXTERNAL_LINK, tags = {"launch", "browser"}},

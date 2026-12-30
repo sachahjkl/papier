@@ -248,8 +248,9 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 			}
 		} else { memory.free(startup.directory, os.heap_allocator()) }
 	}
-	prepare    := target.OS == .Darwin ?app_prepare: app_prepare_devtools
-	worker_ran := tasks.run_startup(prepare, &startup)
+	worker_ran: bool
+	#if target.OS == .Darwin { worker_ran = darwin_startup(app_prepare, &startup) }
+	else { worker_ran = tasks.run_startup(app_prepare_devtools, &startup) }
 	if !worker_ran || !startup.chores_ready {
 		if !worker_ran { errln("papier: cannot start the lifecycle worker") }
 		else { errln("papier: cannot start the background work pool") }

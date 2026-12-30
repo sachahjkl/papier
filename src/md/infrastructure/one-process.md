@@ -80,6 +80,9 @@ toggle, reload, quit). Both are in order: a hide then a show that come between t
 ## The macOS window
 
 Parse LaunchServices arguments before choosing a command. An invalid process serial reaches the usage diagnostic.
+Before AppKit starts, launch and resident preparation join a worker without starting an application or opening a window.
+If the main thread already built a frame, use Trame's lifecycle worker. It pumps native events without dispatching
+application callbacks. The interface mark stays set. The private clipboard helper enters before either launch path.
 AppKit opens the common host on the main thread. A second launch raises a visible history window without changing
 its search or selection. Dock reactivation opens the hidden history when no window is visible or minimized.
 AppKit restores a minimized window. Closing either window hides only that window.
@@ -88,6 +91,8 @@ The instance name uses the data directory's device and inode. Paths with differe
 must share a writer. Each launch that can become the resident claims this name before any profile writer starts.
 Public `list`, `get` and `copy` open a read-only snapshot and never claim the profile. Explicit `copy` uses the private
 clipboard helper only after it finds a restorable entry. A resident starts recording from a change-count baseline.
+The history writer reads the macOS settings only. Its startup, reload and live updates do not need window or
+appearance preferences.
 
 Trame consumes the claim even when starting the command server fails. Start the checked server before any profile
 writer opens. Its handler refuses admission until the writer and application queues are ready. A successful response

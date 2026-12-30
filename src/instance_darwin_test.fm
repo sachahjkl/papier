@@ -159,8 +159,10 @@ history_darwin_shutdown_flushes_the_writer_before_releasing_the_profile :: proc(
 			if !testing.expect(t, added) do return
 			prefs := config.prefs_make()
 			defer config.prefs_destroy(&prefs)
+			// This registry has no toolkit appearance preferences such as window.system_title.
 			config.register(&prefs, PREF_DEFS)
 			config.register(&prefs, PREF_DEFS_SYSTEM)
+			if !testing.expect_value(t, config.ref_of(&prefs, "window.system_title"), config.NO_REF) do return
 			if !testing.expect_value(t, config.set_bool(&prefs, "capture.enabled", false), config.Set_Error.None) do return
 			if !testing.expect(t, watcher_start(&watcher, nil, &prefs, directory)) do return
 			defer {

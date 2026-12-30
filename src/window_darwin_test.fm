@@ -127,6 +127,18 @@ history_window_native_menu_expires_with_the_selection :: proc(t: ^testing.T) {
 		testing.expect(t, app.confirm_action == nil, "the menu cannot remove the selection after Down")
 		testing.expect(t, app.preferences_due, "a refusal and an unknown command must leave Settings eligible")
 
+		app.menu_actions = can_act_key(&app)
+		if !testing.expect_value(t, menu_action(&app, remove_token, true), Maybe(Action)(Action.Remove)) do return
+		BEFORE_INPUT :: 0 // Both commands precede input. The first takes the history out of the second command's scope.
+		if !testing.expect(t, platform.inject_menu_command(window, ACTIONS[.Shortcuts].id, BEFORE_INPUT) &&
+			platform.inject_menu_command(window, remove_token, BEFORE_INPUT)) do return
+		host.host_frame(&app.main)
+		if !testing.expect(t, ui.shortcuts_sheet_is_open(&app.sheet, &app.views) && app.confirm_action == nil,
+			"the delivered sheet opens before the next input and blocks the later history command") do return
+		platform.inject_event(window, {kind = .Key_Press, key = .Escape})
+		host.host_frame(&app.main)
+		if !testing.expect(t, !ui.shortcuts_sheet_is_open(&app.sheet, &app.views) && !app.hide_due, "Escape closes only the sheet") do return
+
 		app.preferences_due = false
 		platform.inject_event(window, {kind = .Key_Press, key = .Escape})
 		AFTER_ESCAPE :: 1 // The history requests its hide before the next menu command.

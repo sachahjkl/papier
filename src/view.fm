@@ -112,6 +112,11 @@ refilter :: proc(app: ^App, reset: bool = false) {
 	reader_query(&app.reader, app.query_seq, app.query, app.filter, reset)
 }
 
+// The list consumes the jump when it builds. The old anchor must not move the new view.
+list_scroll_to_top :: proc(list: ^ui.Virtual_List) {
+	list.scroll_to, list.has_anchor = f32(0), false
+}
+
 // A view the reader computed. Applied only when it answers the newest query sent, on the list the window holds or on
 // the one that waits for it (which it then puts in place). True when the list or the rows changed.
 view_arrived :: proc(app: ^App, v: ^History_View) -> bool {
@@ -135,7 +140,7 @@ view_arrived :: proc(app: ^App, v: ^History_View) -> bool {
 	case v.reset:
 		app.vl.sel = count > 0 ?0: -1
 		select_row(app, 0)
-		ui.vlist_scroll_to(&app.vl, 0)
+		list_scroll_to_top(&app.vl)
 	case keep != 0 && v.keep_id == keep && v.keep_row >= 0:
 		// (the cursor follows its entry; the entries selected are ids: they stay, the list drops those gone)
 		app.vl.sel = v.keep_row
@@ -334,6 +339,11 @@ overlay_panel_size :: proc(app: ^App, size: host.Vec2, em: f32) -> host.Vec2 {
 
 // The window's content: the views, the page, the menus. The whole window, or an overlay's panel.
 build_window :: proc(app: ^App, em: f32) {
+	// Deliver before the view stack reads input, including a key that dismisses the sheet.
+	if app.shortcuts_due {
+		app.shortcuts_due = false
+		if app.visible && !app.hide_due && !app.quit { action_run(app, .Shortcuts) }
+	}
 	// (the dialogs, the floating views, the docked ones: around the page, and over it)
 	if ui.views_frame(&app.views) {
 		// (a view docked at a side narrows the page: its room is the content's, as the last layout made it)

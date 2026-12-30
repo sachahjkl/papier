@@ -93,6 +93,10 @@ the next command eligible. A close retires the pending commands for its own wind
 host alive. Apply the hide after the frame. Open Settings after menu delivery, so it never frames on the renderer
 that still owns the history input batch.
 
+Accept Keyboard Shortcuts at its place in the menu batch. Treat the pending sheet as open for menu scope checks.
+Open it in the history build before the view stack handles the next input. A history hide cancels an undelivered
+request, so reopening the history does not replay it.
+
 The hidden resident keeps its lightweight poll for hotkeys and native posts. Apply its hotkeys and menu commands in
 poll order. If a command shows the history, start its next host frame on the next loop turn.
 

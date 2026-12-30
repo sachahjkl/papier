@@ -177,7 +177,8 @@ darwin_preferences_build :: proc(h: ^host.Host, _: host.Vec2) {
 @(private = "file")
 darwin_menu_scope :: proc(app: ^App) -> bool {
 	return app.visible && !app.hide_due && !app.quit && !app.edit.active && !app.about_open &&
-	app.confirm_action == nil && !ui.palette_is_open(&app.palette, &app.views) && !ui.shortcuts_sheet_is_open(&app.sheet, &app.views) &&
+	app.confirm_action == nil && !ui.palette_is_open(&app.palette, &app.views) &&
+	!app.shortcuts_due && !ui.shortcuts_sheet_is_open(&app.sheet, &app.views) &&
 	!app.menu.open_with.choosing && app.save_id == 0 && !platform.is_minimized(app.main.win)
 }
 

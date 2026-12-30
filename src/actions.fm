@@ -241,8 +241,13 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Clear_History: confirmation_ask(app, .Clear_History, nil)
 	case .Settings: settings_toggle(app)
 	case .Check_Updates: update_check_asked(app)
-		// (the sheet adds the toolkit's palette command itself)
-	case .Shortcuts: ui.shortcuts_sheet_open(&app.sheet, slice.enumerated_array(&ACTIONS), i18n.tr("Papier's keys"))
+	case .Shortcuts:
+		if !ui.building() {
+			app.shortcuts_due = true
+			return
+		}
+		// The sheet adds the toolkit's palette command.
+		ui.shortcuts_sheet_open(&app.sheet, slice.enumerated_array(&ACTIONS), i18n.tr("Papier's keys"))
 	case .About: app.about_open = true
 	case .Hide: app_hide(app)
 	case .Restart: app_restart(app, hidden = false)

@@ -30,10 +30,12 @@ History_Window_Test :: struct {
 
 @(private = "file")
 history_window_prepare :: proc(data: rawptr) {
-	fixture    := (^History_Window_Test)(data)
-	app        := fixture.app
-	store, dir := reader_test_store(fixture.test, "window")
-	fixture.dir = dir
+	fixture := (^History_Window_Test)(data)
+	app     := fixture.app
+	// The writer fixture needs delivery even when no earlier offscreen frame started the chores.
+	_ = testing.expect(fixture.test, ui.chores() != nil, "the watcher has a delivery worker")
+	store, dir       := reader_test_store(fixture.test, "window")
+	fixture.dir       = dir
 	app.watcher.store = store
 	app.prefs         = config.prefs_make()
 	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL, prefs_page.STANDARD_DEFAULTS)
@@ -128,6 +130,19 @@ history_window_search_preview_and_edit :: proc(t: ^testing.T) {
 
 	s := session.start(t, {user = &app, build = history_window_test_build, no_renderer = true})
 	app.watcher.window = s.win
+	if !testing.expect(t, app.vl.has_anchor, "the first list build records a scroll anchor") do return
+	// Deliver the real reader result with no selected UI state, as in the hidden resident.
+	ui.use(nil)
+	set_filter(&app, .Text)
+	if !history_reader_idle(t, &app) do return
+	if !testing.expect(t, !app.vl.has_anchor && app.vl.scroll_to == Maybe(f32)(0), "the filtered view queues the top without its old anchor") do return
+	app.settings_open = true
+	session.frame(s)
+	testing.expect_value(t, app.vl.scroll_to, Maybe(f32)(0))
+	app.settings_open = false
+	session.frame(s)
+	testing.expect(t, app.vl.scroll_to == nil && app.vl.has_anchor, "the next history list build takes the reset and records a new anchor")
+
 	session.click(s, "search")
 	session.type_text(s, "alpha")
 	if !testing.expect_value(t, app.query, "alpha") || !history_reader_idle(t, &app) do return
@@ -189,14 +204,15 @@ history_window_settings_and_ordered_requests :: proc(t: ^testing.T) {
 	if !testing.expect(t, app.main.win != nil) do return
 	defer platform.destroy_window(app.main.win)
 	app.watcher.window = app.main.win
-	ui.use(&app.main.state)
 	defer ui.use(nil)
 	app.prefs = config.prefs_make()
 	defer app_free(&app)
+	defer ui.views_destroy(&app.views)
 	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL, prefs_page.STANDARD_DEFAULTS)
 	config.register(&app.prefs, PREF_DEFS)
 	config.register(&app.prefs, PREF_DEFS_SYSTEM)
 	app.settings = prefs_read(&app.prefs)
+	#if target.OS != .Darwin { prefs_page.install_init(&app.install, &app.prefs, setup_options()) }
 	_ = watcher_init_common(&app.watcher)
 	#if target.OS == .Linux { app.watcher.wake_fd = -1 }
 	defer watcher_free(&app.watcher)
@@ -204,10 +220,25 @@ history_window_settings_and_ordered_requests :: proc(t: ^testing.T) {
 	settings_apply(&app)
 	testing.expect(t, !app.settings.close_on_copy, "the history uses the same preferences as the settings page")
 
+	ui.use(nil)
+	action_run(&app, .Shortcuts)
+	if !testing.expect(t, !ui.shortcuts_sheet_is_open(&app.sheet, &app.views), "delivery waits for a history build") do return
+	s := session.start(t, {user = &app, build = history_window_test_build, no_renderer = true})
+	if !testing.expect(t, ui.shortcuts_sheet_is_open(&app.sheet, &app.views), "the history build opens the delivered sheet") do return
+	session.key(s, .Escape)
+	if !testing.expect(t, app.visible && !app.hide_due && !ui.shortcuts_sheet_is_open(&app.sheet, &app.views), "Escape closes only the sheet") do return
+	session.frame(s)
+	testing.expect(t, !ui.shortcuts_sheet_is_open(&app.sheet, &app.views), "the next build does not replay the command")
+
+	ui.use(nil)
+	action_run(&app, .Shortcuts)
 	watcher_request(&app.watcher, .Hide)
 	watcher_request(&app.watcher, .Show)
 	app_requests(&app)
 	testing.expect(t, app.visible && !app.hide_due, "hide followed by show leaves the existing window visible")
+	testing.expect_value(t, app.vl.scroll_to, Maybe(f32)(0))
+	session.frame(s)
+	testing.expect(t, !ui.shortcuts_sheet_is_open(&app.sheet, &app.views), "a fresh show does not deliver a command retired by the hide")
 	watcher_request(&app.watcher, .Show)
 	watcher_request(&app.watcher, .Hide)
 	app_requests(&app)

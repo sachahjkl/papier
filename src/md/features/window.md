@@ -26,6 +26,8 @@ date. These rules keep what the window shows consistent.
 - A new list comes with its view, in one hold of the mailbox: the window never shows the view of one list with another.
 - The reader prepares the row index with each view. Scroll and resize use the same fixed row height and index.
   The window installs the index with the view before the next frame.
+- A new view that resets the selection, or a fresh show, queues a scroll to the top and discards the old anchor.
+  The list applies the scroll when it next builds, even if Settings or a hidden window delayed that build.
 - Remove confirms the captured entry IDs. A new selection cannot change those IDs.
 - On macOS, the list reflects history changes after the writer commits them. A refusal leaves the entries in place.
 - The window publishes reader requests to a lock-free inbox. One scheduled run takes each batch in submission order.

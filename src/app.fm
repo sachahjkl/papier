@@ -120,6 +120,7 @@ App :: struct {
 	palette:     ui.Command_Palette, // Ctrl+K: the toolkit's, over the actions and the settings
 	palette_state: Palette_State, // what papier gives it
 	sheet:         ui.Shortcuts_Sheet, // F1: the sheet of the keys
+	shortcuts_due: bool, // A command arrived between history builds.
 	keymap:        ui.Keymap, // the person's keys and aliases (keys.custom, keys.aliases), set from the palette
 	qr:   Qr_View, // an entry as a QR code
 	menu: Entry_Menu, // the entry's menu
@@ -637,7 +638,8 @@ app_show :: proc(app: ^App) {
 	// a new look, unless the window is shown and stays so (a hide asked in this step, then a show: a new look, in place)
 	if !app.visible || app.hide_due {
 		confirmation_cancel(app)
-		app.copy_hide = false
+		app.shortcuts_due = false
+		app.copy_hide     = false
 		edit_end(app)
 		#if target.OS != .Darwin { app.settings_open = false }
 		app.about_open     = false
@@ -648,7 +650,7 @@ app_show :: proc(app: ^App) {
 		app.filter = .All
 		// (the rows shown until the new view comes start at the top too)
 		select_row(app, 0)
-		ui.vlist_scroll_to(&app.vl, 0)
+		list_scroll_to_top(&app.vl)
 		refilter(app, reset = true)
 	}
 	app.hide_due = false
@@ -792,7 +794,8 @@ app_hide :: proc(app: ^App) {
 
 @(private = "file")
 app_hide_now :: proc(app: ^App) {
-	app.hide_due = false
+	app.hide_due      = false
+	app.shortcuts_due = false
 	if !app.visible do return
 	app_remember(app)
 	confirmation_cancel(app)

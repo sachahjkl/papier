@@ -4,6 +4,8 @@ The shared tests exercise the history window, SQLite and private clipboard frame
 Protocol fixtures control ordering and failure. This gives a repeatable test for a provider that refuses or exits mid-frame.
 The installed app must also start its own helper and publish to the real pasteboard. Run that check only on the hosted
 macOS 26 runner. Replace the pasteboard with a known fixture before launching Papier. Use an empty profile.
+Wait for the prompt to copy something. A generic empty list can also indicate that recording is unavailable.
+Reject the baseline text separately so a failure identifies the wrong initial state.
 
 Each menu publication formats its selection tokens in temporary storage. The host clears that storage
 at the end of the frame. Format a fresh token for each simulated publication. The platform owns a copy

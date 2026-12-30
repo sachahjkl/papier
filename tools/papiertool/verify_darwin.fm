@@ -184,9 +184,10 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 	resident := platform.darwin_at_index(running, platform.darwin_sel("objectAtIndex:"), 0)
 	pid      := uint(platform.darwin_unsigned(resident, platform.darwin_sel("processIdentifier")))
 	if pid == 0 || !verify_window_visible(pid, true) do return "the cold window is not visible"
-	if !cdp.wait_for(&client, "Nothing copied yet", VERIFY_LIMIT) || cdp.has(&client, BASELINE) {
-		return "cold launch did not show an empty recording history"
+	if !cdp.wait_for(&client, "Copy something to add it here.", VERIFY_LIMIT) {
+		return "cold launch did not show the prompt to copy something"
 	}
+	if cdp.has(&client, BASELINE) do return "cold launch recorded the initial pasteboard contents"
 	fmt.println("Cold LaunchServices open: empty history after the pasteboard baseline")
 
 	TEXT :: "Papier CI rich copy"

@@ -1,0 +1,259 @@
+#+build darwin
+#module papiertool
+
+#import "std:encoding/json"
+fmt :: #import "std:format"
+#import "std:os"
+#import "std:strings"
+#import "std:threads"
+time :: #import "std:temporal"
+cdp :: #import "trame:cdp"
+cli :: #import "trame:cli"
+platform :: #import "trame:platform"
+toolbox :: #import "trame:toolbox"
+
+// Bound LaunchServices startup, each CLI command, and a delayed capture independently.
+DARWIN_VERIFY_LIMIT :: 20 * time.Second
+DARWIN_VERIFY_POLL :: 50 * time.Millisecond
+PAPIER_BUNDLE_ID :: "software.froment.papier"
+
+@(private = "file") verify_graphics :: #foreign "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
+#foreign verify_graphics {
+	@(private = "file") CGWindowListCopyWindowInfo :: proc "c" (options, relative_to: u32) -> rawptr ---
+	@(private = "file") kCGWindowOwnerPID: rawptr
+	@(private = "file") kCGWindowLayer: rawptr
+}
+
+@(private = "file")
+verify_window_visible :: proc(pid: uint, expected: bool) -> bool {
+	ONSCREEN_ONLY :: u32(1) // kCGWindowListOptionOnScreenOnly.
+	start := time.monotonic_now()
+
+	for time.monotonic_since(start) < DARWIN_VERIFY_LIMIT {
+		windows := CGWindowListCopyWindowInfo(ONSCREEN_ONLY, 0)
+		if windows == nil do return false
+		defer platform.darwin_release(windows)
+		visible := false
+
+		for index in 0..<platform.darwin_unsigned(windows, platform.darwin_sel("count")) {
+			window := platform.darwin_at_index(windows, platform.darwin_sel("objectAtIndex:"), index)
+			get    := platform.darwin_sel("objectForKey:")
+			owner  := platform.darwin_with_object(window, get, kCGWindowOwnerPID)
+			layer  := platform.darwin_with_object(window, get, kCGWindowLayer)
+			// A normal app window is at layer zero. Overlays and menu windows do not count.
+			if layer != nil && platform.darwin_unsigned(layer, platform.darwin_sel("unsignedIntegerValue")) == 0 &&
+			platform.darwin_unsigned(owner, platform.darwin_sel("unsignedIntegerValue")) == pid {
+				visible = true
+				break
+			}
+		}
+
+		if visible == expected do return true
+		threads.sleep(DARWIN_VERIFY_POLL)
+	}
+
+	return false
+}
+
+verify_installed :: proc(args: []string) -> cli.Exit {
+	paths := toolbox.plain_args(args)
+	if len(paths) != 2 do return .Usage
+	if os.get_env("PAPIER_DESKTOP_CI", context.temp_allocator) != "1" ||
+	os.get_env("GITHUB_ACTIONS", context.temp_allocator) != "true" ||
+	os.get_env("RUNNER_OS", context.temp_allocator) != "macOS" {
+		return toolbox.done("verify-installed requires the isolated macOS runner")
+	}
+	version, status := toolbox.capture({"/usr/bin/sw_vers", "-productVersion"})
+	if status != 0 || !strings.has_prefix(version, "26.") do return toolbox.done("verify-installed requires macOS 26")
+	return toolbox.done(verify_disk_image(paths[0], paths[1]))
+}
+
+@(private = "file")
+verify_disk_image :: proc(image_path, screenshot_path: string) -> (why: string) {
+	image    := os.canonical_path(image_path, context.temp_allocator) or { return "cannot resolve the disk image" }
+	root     := os.make_directory_temp("", "papier-install-*", context.temp_allocator) or { return "cannot stage the test installation" }
+	mount    := fmt.temp("{}/volume", root)
+	attached := false
+	defer {
+		// If attach failed in the middle, detach before removing anything under the mount point.
+		if !attached {
+			removed := os.remove(mount)
+			attached = removed != .None && removed != .Not_Found
+		}
+		if attached && !toolbox.run({ "/usr/bin/hdiutil", "detach", "-force", mount }, { limit = DARWIN_VERIFY_LIMIT }) {
+			why = fmt.temp("{}; the disk image could not be detached from {}", why, mount)
+		} else {
+			_ = os.remove_all(root)
+		}
+	}
+	applications := fmt.temp("{}/Applications", root)
+	if os.make_directory(mount) != .None || os.make_directory(applications) != .None do return "cannot prepare the installation folders"
+	// The package action already verified the disk image. Mount it read-only to test the same installed binary.
+	// Attaching an image starts a system service and can take longer than opening the installed app.
+	ATTACH_LIMIT :: time.Minute
+	if !toolbox.run({ "/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image },
+		{limit = ATTACH_LIMIT}) do return "cannot mount the test disk image"
+	attached = true
+	bundle  := fmt.temp("{}/Papier.app", applications)
+	if !toolbox.run({ "/usr/bin/ditto", fmt.temp("{}/Papier.app", mount), bundle }, { limit = DARWIN_VERIFY_LIMIT }) {
+		return "cannot install Papier from the disk image"
+	}
+	if !toolbox.run({ "/usr/bin/hdiutil", "detach", mount }, { limit = DARWIN_VERIFY_LIMIT }) do return "cannot unmount the test disk image"
+	attached = false
+	return verify_history_bundle(bundle, screenshot_path)
+}
+
+@(private = "file")
+verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: string) {
+	a      := context.temp_allocator
+	bundle := os.canonical_path(bundle_path, a) or { return "cannot resolve the installed bundle" }
+	screenshot := os.absolute_path(screenshot_path, a) or { return "cannot resolve the screenshot path" }
+	if os.exists(screenshot) do return "the history screenshot already exists"
+	executable := fmt.temp("{}/Contents/MacOS/papier", bundle)
+	if !toolbox.check_macos_executable(executable) ||
+	!toolbox.run({"/usr/bin/codesign", "--verify", "--deep", "--strict", bundle}) do return "invalid installed application"
+
+	root := os.make_directory_temp("", "papier-installed-*", a) or { return "cannot create the test profile" }
+	defer _ = os.remove_all(root)
+	home        := fmt.temp("HOME={}", root)
+	temp        := fmt.temp("TMPDIR={}", root)
+	run_options := toolbox.Run_Options {env = toolbox.env_with({"TRAME_DEVTOOLS"}, home, temp), limit = DARWIN_VERIFY_LIMIT}
+	if run_options.env == nil do return "cannot isolate the installed profile"
+	pool := platform.darwin_pool_push()
+	defer platform.darwin_pool_pop(pool)
+	identifier    := platform.darwin_string(PAPIER_BUNDLE_ID)
+	applications  := platform.darwin_class("NSRunningApplication")
+	by_identifier := platform.darwin_sel("runningApplicationsWithBundleIdentifier:")
+	apps := platform.darwin_with_object(applications, by_identifier, identifier)
+	if platform.darwin_unsigned(apps, platform.darwin_sel("count")) != 0 do return "Papier already runs on the test runner"
+
+	// No AppKit clipboard read is allowed until this run has replaced the offer.
+	BASELINE :: "Papier CI startup fixture"
+	if !platform.clipboard_set(nil, { text = BASELINE }) do return "cannot initialize the synthetic pasteboard"
+	board := platform.darwin_object(platform.darwin_class("NSPasteboard"), platform.darwin_sel("generalPasteboard"))
+	defer _ = platform.darwin_unsigned(board, platform.darwin_sel("clearContents"))
+	port, available := toolbox.free_port()
+	if !available do return "cannot reserve a loopback port"
+	log := fmt.temp("{}/resident.log", root)
+	command := []string {"/usr/bin/open", "-n", "-W", "-a", bundle, "--env", home, "--env", temp,
+		"--env", fmt.temp("TRAME_DEVTOOLS={}", port), "--stderr", log}
+	launcher := os.process_start({ .command }) or { return "LaunchServices did not start" }
+	defer _ = os.process_close(&launcher)
+	stopped := false
+	defer if !stopped {
+		_         = toolbox.run({executable, "quit"}, run_options)
+		_, error := os.process_wait(&launcher, DARWIN_VERIFY_LIMIT)
+		if error != .None {
+			// Only the app in the installed bundle belongs to this run.
+			remaining := platform.darwin_with_object(applications, by_identifier, identifier)
+
+			for index in 0..<platform.darwin_unsigned(remaining, platform.darwin_sel("count")) {
+				app  := platform.darwin_at_index(remaining, platform.darwin_sel("objectAtIndex:"), index)
+				url  := platform.darwin_object(app, platform.darwin_sel("bundleURL"))
+				path := platform.darwin_object(url, platform.darwin_sel("path"))
+				path  = platform.darwin_object(path, platform.darwin_sel("stringByResolvingSymlinksInPath"))
+				if path != nil && platform.darwin_utf8(path) == bundle {
+					_ = platform.darwin_bool(app, platform.darwin_sel("forceTerminate"))
+				}
+			}
+
+			_, _ = os.process_wait(&launcher, DARWIN_VERIFY_LIMIT)
+		}
+		if output, read := os.read_entire_file(log, a); read == .None { fmt.eprintln("Papier startup log:\n{}", string(output)) }
+	}
+
+	client, connected, _ := cdp.connect_wait(port, DARWIN_VERIFY_LIMIT)
+	if !connected do return "the cold launch did not open a DevTools endpoint"
+	defer cdp.close(&client)
+	cdp.set_read_limit(&client, DARWIN_VERIFY_LIMIT)
+	frame, ok := cdp.call(&client, "Page.getFrameTree")
+	if !ok do return "the installed app did not return a frame tree"
+
+	for name in ["frameTree", "frame", "id"] {
+		object := frame.(json.Object) or { return "invalid frame tree" }
+		frame   = json.object_get(&object, name) or { return "missing installed frame identifier" }
+	}
+
+	output := os.read_entire_file(log, a) or { return "cannot read the installed app log" }
+	id     := cdp.str(frame)
+	if id == "" || !strings.contains(string(output), fmt.temp("devtools: listening on ws://127.0.0.1:{}/devtools/page/{} (", port, id)) {
+		return "the port does not belong to the installed app"
+	}
+	running := platform.darwin_with_object(applications, by_identifier, identifier)
+	if platform.darwin_unsigned(running, platform.darwin_sel("count")) != 1 do return "expected one installed resident"
+	resident := platform.darwin_at_index(running, platform.darwin_sel("objectAtIndex:"), 0)
+	pid      := uint(platform.darwin_unsigned(resident, platform.darwin_sel("processIdentifier")))
+	if pid == 0 || !verify_window_visible(pid, true) do return "the cold window is not visible"
+	if !cdp.wait_for(&client, "Nothing copied yet", DARWIN_VERIFY_LIMIT) || cdp.has(&client, BASELINE) {
+		return "cold launch did not show an empty recording history"
+	}
+	fmt.println("Cold LaunchServices open: empty history after the pasteboard baseline")
+
+	TEXT :: "Papier CI rich copy"
+	HTML :: "<b>Papier CI rich copy</b>"
+	if !platform.clipboard_set(nil, { text = TEXT, html = HTML }) do return "cannot publish the rich clipboard fixture"
+	if !cdp.wait_for(&client, TEXT, DARWIN_VERIFY_LIMIT) do return "the resident did not record the rich copy"
+	if !toolbox.run({ executable, "--hidden" }, run_options) do return "a second executable did not forward to the resident"
+
+	// Enter restores the selected entry through the resident helper and hides the window.
+	offer, inspected := platform.clipboard_inspect()
+	defer platform.clipboard_inspection_destroy(&offer)
+	if !inspected || !cdp.key(&client, "Enter") do return "cannot restore the selected rich entry"
+	if !verify_restored_offer(offer.sequence, TEXT, HTML) do return "the resident did not restore both representations with its source marker"
+	if !verify_window_visible(pid, false) do return "the window did not hide after restoring the selected entry"
+	if !toolbox.run({ "/usr/bin/open", "-a", bundle }, { limit = DARWIN_VERIFY_LIMIT }) do return "LaunchServices could not reopen the resident"
+	if !verify_window_visible(pid, true) || !cdp.wait_for(&client, TEXT, DARWIN_VERIFY_LIMIT) ||
+	!cdp.shot(&client, screenshot) do return "the warm launch did not render the saved history in the same window"
+	fmt.println("Warm LaunchServices reopen: history retained after a native restore")
+
+	FILE_NAME :: "papier-native-file.png"
+	file_path := fmt.temp("{}/{}", root, FILE_NAME)
+	png       := #load("../../assets/logo_128.png")
+	if os.write_entire_file(file_path, png) != .None || !platform.clipboard_set(nil, { files = { file_path } }) {
+		return "cannot publish the file copy fixture"
+	}
+	if !cdp.wait_for(&client, FILE_NAME, DARWIN_VERIFY_LIMIT) do return "the history did not record the file copy"
+	if !cdp.type_text(&client, TEXT) || !cdp.wait_for(&client, FILE_NAME, DARWIN_VERIFY_LIMIT, gone = true) ||
+	!cdp.wait_for(&client, TEXT, DARWIN_VERIFY_LIMIT) do return "the installed search did not filter the file copy"
+	if !cdp.key(&client, "Escape") || !cdp.wait_for(&client, FILE_NAME, DARWIN_VERIFY_LIMIT) {
+		return "the installed search did not restore the full list"
+	}
+
+	if !toolbox.run({ executable, "quit" }, run_options) do return "the resident refused Quit"
+	state, error := os.process_wait(&launcher, DARWIN_VERIFY_LIMIT)
+	if error != .None || !toolbox.succeeded(state) do return "LaunchServices did not finish after Quit"
+	stopped         = true
+	run_options.log = fmt.temp("{}/history.log", root)
+	if !toolbox.run({ executable, "list" }, run_options) do return "cannot read the history after the resident exits"
+	saved    := os.read_entire_file(run_options.log, a) or { return "cannot read the saved history" }
+	records  := strings.trim_space(string(saved))
+	break_at := strings.index_byte(records, '\n')
+	if break_at < 0 || !strings.contains(records[:break_at], "\tfiles\t") ||
+	!strings.has_suffix(records[break_at + 1:], "\t" + TEXT) || strings.contains(records[break_at + 1:], "\n") {
+		return "the saved history must contain one file copy and one rich copy"
+	}
+	return ""
+}
+
+@(private = "file")
+verify_restored_offer :: proc(previous: u32, text, html: string) -> bool {
+	start := time.monotonic_now()
+
+	for time.monotonic_since(start) < DARWIN_VERIFY_LIMIT {
+		pool := platform.darwin_pool_push()
+		defer platform.darwin_pool_pop(pool)
+		info, inspected := platform.clipboard_inspect()
+		defer platform.clipboard_inspection_destroy(&info)
+		if inspected && info.sequence != previous {
+			if info.source != PAPIER_BUNDLE_ID do return false
+			plain := platform.clipboard_history_read(info.sequence, .Text, "")
+			rich  := platform.clipboard_history_read(info.sequence, .Html, "")
+			defer platform.clipboard_reply_free(&plain)
+			defer platform.clipboard_reply_free(&rich)
+			return plain.ok && rich.ok && plain.text == text && rich.text == html
+		}
+		threads.sleep(DARWIN_VERIFY_POLL)
+	}
+
+	return false
+}

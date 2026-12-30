@@ -5,6 +5,7 @@
 // The look, the text, the scrolling, the input, the delays, the rendering, the updates and the messages are the toolkit's
 // standard settings (prefs_page.standard_register, trame docs/settings.md); papier adds its own after them.
 
+#import "base:target"
 #import "std:collections"
 #import "std:memory"
 #import "std:strings"
@@ -28,6 +29,7 @@ APP_FOLDER :: "FromentSoftware" + platform.USER_DIR_SEPARATOR + APP_TITLE
 standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 	d := prefs_page.STANDARD_DEFAULTS
 	d.theme, d.app_name, d.autostart = "Papier", APP_TITLE, true
+	#if target.OS == .Darwin { d.file_dialogs = .System }
 	return d
 }
 
@@ -91,13 +93,18 @@ views_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
 // The registry with the user's file and `args`' --pref read in. Returns the arguments that are not preferences.
 // `descriptions`: where the toolkit's standard preferences make their descriptions, which the registry keeps and never
 // frees (a registry read for one turn of a loop gives its temporary allocator).
-prefs_open :: proc(p: ^config.Prefs, args: []string, descriptions: Allocator = context.allocator) -> (rest: collections.Array(string), problems: collections.Array(string)) {
+prefs_open :: proc(p: ^config.Prefs, args: []string, descriptions: Allocator = context.allocator, path: string = "") -> (rest: collections.Array(string), problems: collections.Array(string)) {
 	p^ = config.prefs_make()
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
 	config.register(p, PREF_DEFS)
 	config.register(p, PREF_DEFS_SYSTEM)
+	#if target.OS == .Darwin {
+		for name in config.sorted_names(p) {
+			if darwin_unavailable_pref(name) { config.entry(p, config.ref_of(p, name)).def.hidden = true }
+		}
+	}
 	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
-	_, file_problems := config.load_file(p, prefs_file(), .User)
+	_, file_problems := config.load_file(p, path == "" ?prefs_file(): path, .User)
 	rest, problems    = config.apply_args(p, args, context.temp_allocator)
 	_ = collections.append_slice(&problems, collections.to_slice(&file_problems))
 	return

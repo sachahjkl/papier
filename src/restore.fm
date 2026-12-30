@@ -1,8 +1,10 @@
 #+build !windows
 #module papier
 
+#import "base:target"
 fmt :: #import "std:format"
 #import "std:text/utf8"
+picture :: #import "trame:image"
 i18n :: #import "trame:i18n"
 #import "trame:platform"
 #import "history"
@@ -11,13 +13,18 @@ i18n :: #import "trame:i18n"
 LEGACY_TEXT_MIME :: "text/plain"
 
 // Prepare all flavors before the writer can clear the existing clipboard.
-restore_content :: proc(store: ^history.Store, entry: history.Entry) -> (content: platform.Clipboard_Content, problem: string) {
+restore_content :: proc(store: ^history.Store, entry: history.Entry, plain: bool = false) -> (content: platform.Clipboard_Content, problem: string) {
 	if len(entry.reps) == 0 do return {}, i18n.tr("the entry has no clipboard data")
+	#if target.OS == .Darwin { content.source = DARWIN_CLIP_SOURCE }
 	explicit_text := history.rep_find(entry, TEXT_MIME) >= 0
 
 	for rep in entry.reps {
+		if plain && rep.mime != TEXT_MIME && rep.mime != LEGACY_TEXT_MIME do continue
 		// The explicitly tagged UTF-8 flavor is authoritative when both are present.
 		if rep.mime == LEGACY_TEXT_MIME && explicit_text do continue
+		#if target.OS == .Darwin {
+			if rep.size > DARWIN_CLIP_MAX_BYTES do return {}, i18n.tr("the entry is too large to put on the clipboard")
+		}
 		data := history.blob_read(store, rep.hash, context.temp_allocator)
 		if len(data) == 0 || len(data) != rep.size do return {}, fmt.temp(i18n.tr("missing {} data"), rep.mime)
 		switch rep.mime {
@@ -27,39 +34,29 @@ restore_content :: proc(store: ^history.Store, entry: history.Entry) -> (content
 		case "image/png":
 			content.image = platform.Clipboard_Image {png = data}
 		case "image/jpeg", "image/bmp", "image/x-bmp", "image/x-dib":
-			image, decoded := platform.clipboard_image_decode(rep.mime, data, context.temp_allocator)
+			image: platform.Clipboard_Image
+			decoded: bool
+			if rep.mime == "image/jpeg" {
+				// Captured JPEG can be progressive. Bound decoder planes as well as output pixels.
+				JPEG_DECODE_BYTES :: 256 << 20
+				pixels, format, ok := picture.decode(data, context.temp_allocator, {orient = true, max_bytes = JPEG_DECODE_BYTES})
+				decoded = ok && format == .Jpeg
+				if decoded { image = { rgba = pixels.pixels, size = { pixels.width, pixels.height } } }
+			} else {
+				image, decoded = platform.clipboard_image_decode(rep.mime, data, context.temp_allocator)
+			}
 			if !decoded do return {}, fmt.temp(i18n.tr("cannot decode {}"), rep.mime)
 			png := platform.png_encode(image, context.temp_allocator)
 			if len(png) == 0 do return {}, fmt.temp(i18n.tr("cannot encode {} as PNG"), rep.mime)
 			content.image = platform.Clipboard_Image {.png}
 		case "text/uri-list", "x-special/gnome-copied-files":
-			content.files = platform.uri_list_to_paths(string(data))
+			content.files = platform.uri_list_to_paths(string(data), context.temp_allocator)
 			if len(content.files) == 0 do return {}, i18n.tr("the file list has no local paths")
 		case:
 			return {}, fmt.temp(i18n.tr("unsupported clipboard type {}"), rep.mime)
 		}
 	}
 
-	return
-}
-
-reader_restore :: proc(r: ^Reader, id: u64) -> (done: Job_Done) {
-	done.kind, done.id = .Restore, id
-	entry := reader_entry(r, id)
-	if entry == nil {
-		done.message = fmt.to_string(i18n.tr("Entry {} is no longer available."), id)
-		return
-	}
-	content, problem := restore_content(&r.store, entry^)
-	if problem != "" {
-		done.message = fmt.to_string(i18n.tr("Entry {}: {}."), id, history_row_label(problem))
-		return
-	}
-	if r.options.write_clipboard == nil || !r.options.write_clipboard(content) {
-		done.message = fmt.to_string(i18n.tr("Entry {}: the clipboard cannot be written."), id)
-		return
-	}
-	done.ok      = true
-	done.message = fmt.to_string(i18n.tr("Entry {} copied to the clipboard."), id)
+	if plain && content.text == "" do return {}, i18n.tr("the entry has no plain text")
 	return
 }

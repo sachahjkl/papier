@@ -1,99 +1,134 @@
 #+build darwin
 #module papier
 
-#import "std:os"
+#import "std:collections"
+#import "std:sync"
+time :: #import "std:temporal"
 #import "std:testing"
-threads :: #import "std:threads"
-#import "trame:fsx"
-instance :: #import "trame:instance"
-tasks :: #import "trame:tasks"
-#import "trame:testkit"
+#import "std:threads"
+#import "trame:platform"
 #import "trame:ui"
 #import "history"
 
 @(test)
-darwin_history_startup_releases_an_unopened_window :: proc(t: ^testing.T) {
-	_ = testkit.run_worker(t, proc(data: rawptr) { test_unopened_history((^testing.T)(data)) }, t)
-}
-
-@(private = "file")
-test_unopened_history :: proc(t: ^testing.T) {
-	directory, err := os.make_directory_temp("", "papier-unopened-", context.temp_allocator)
-	if !testing.expect_value(t, err, .None) do return
-	defer _ = os.remove(directory)
-	app: Snapshot_Application
-	startup := Snapshot_Startup {app = &app, .directory}
-	if !testing.expect(t, tasks.run_startup(darwin_snapshot_prepare, &startup)) do return
-	if !testing.expect_value(t, startup.result, .First) do return
-
-	// Report a native open failure without creating a window.
-	darwin_snapshot_request(&app, .Stop)
-	if !testing.expect(t, threads.destroy(app.worker)) do return
-
-	// A single attempt proves that the failed window already released the claim.
-	ACQUIRE_ONCE :: -1
-	name := instance.key(APP_NAME, directory)
-	outcome, owner := instance.acquire({.name, identity = "different history", wait_ms = ACQUIRE_ONCE}, nil)
-	if !testing.expect_value(t, outcome, .First) do return
-	server := instance.serve_start(owner, proc(_: rawptr, _: []byte) {}, nil)
-	if !testing.expect(t, server != nil) do return
-	defer instance.serve_stop(server)
-
-	conflict: Snapshot_Application
-	rejected := Snapshot_Startup {app = &conflict, .directory}
-	if !testing.expect(t, tasks.run_startup(darwin_snapshot_prepare, &rejected)) do return
-	if rejected.result == .First {
-		darwin_snapshot_request(&conflict, .Stop)
-		_ = threads.destroy(conflict.worker)
-	}
-	testing.expect_value(t, rejected.result, .Unavailable)
+history_window_native_menu_expires_with_the_selection :: proc(t: ^testing.T) {
+	app: App
+	defer app_free(&app)
+	app.visible         = true
+	app.menu_scope      = true
+	app.menu_generation = 1 // The first native menu publication.
+	first, second      := u64(10), u64(20)
+	_ = collections.append(&app.list.entries, history.Entry {id = first, kind = .Text})
+	_ = collections.append(&app.list.entries, history.Entry {id = second, kind = .Text})
+	_ = collections.append_slice(&app.ids, {first, second})
+	_ = collections.append_slice(&app.shown, {0, 1})
+	app.vl.sel       = 0
+	app.menu_entry   = first
+	app.menu_actions = can_act_key(&app)
+	command         := darwin_menu_id(.Edit, app.menu_generation)
+	testing.expect_value(t, darwin_menu_action(&app, command, true), Maybe(Action)(Action.Edit))
+	select_row(&app, 1)
+	testing.expect_value(t, darwin_menu_action(&app, command, true), nil)
+	testing.expect_value(t, darwin_menu_action(&app, command, false), nil)
+	app.visible = false
+	testing.expect_value(t, darwin_menu_action(&app, ACTIONS[.Settings].id, false), Maybe(Action)(Action.Settings))
+	settings_open(&app)
+	testing.expect(t, app.preferences_due && !app.settings_open, "Settings requests its own window without replacing the history")
 }
 
 @(test)
-darwin_history_startup_serves_while_reporting_a_read_failure :: proc(t: ^testing.T) {
-	_ = testkit.run_worker(t, proc(data: rawptr) { test_failed_history((^testing.T)(data)) }, t)
+history_window_minimized_toggle_keeps_the_view :: proc(t: ^testing.T) {
+	WINDOW_SIZE :: [640, 480] // This window has no native surface and tests only the activation decision.
+	win := platform.open_window_offscreen(APP_TITLE, WINDOW_SIZE)
+	if !testing.expect(t, win != nil) do return
+	defer platform.destroy_window(win)
+	app := App {visible = true, main = {.win}}
+	platform.minimize(win)
+	platform.set_offscreen_active(win, true) // An activation event can precede the minimize state update.
+	if !testing.expect(t, platform.is_minimized(win)) do return
+	app_toggle(&app)
+	testing.expect(t, app.visible && !app.hide_due, "toggle raises a minimized window")
 }
 
-@(private = "file")
-test_failed_history :: proc(t: ^testing.T) {
-	directory, err := os.make_directory_temp("", "papier-invalid-history-", context.temp_allocator)
-	if !testing.expect_value(t, err, .None) do return
-	defer _ = os.remove_all(directory)
-	// A directory at the database path fails a read-only open without creating side files.
-	if !testing.expect_value(t, os.make_directory(fsx.path_join(directory, history.DB_FILE)), .None) do return
-	app: Snapshot_Application
-	ui.post_queue_init(&app.main.state.posts, ui.POST_CAPACITY_DEFAULT)
-	defer ui.post_queue_destroy(&app.main.state.posts)
-	startup := Snapshot_Startup {app = &app, .directory}
-	if !testing.expect(t, tasks.run_startup(darwin_snapshot_prepare, &startup)) do return
-	if !testing.expect_value(t, startup.result, .First) do return
-	defer {
-		snapshot_window_close(&app.window)
-		ui.post_close(&app.main.state)
-		darwin_snapshot_request(&app, .Stop)
-		_ = threads.destroy(app.worker)
+@(test)
+history_darwin_shutdown_quiesces_both_hosts :: proc(t: ^testing.T) {
+	app: App
+	WINDOW_SIZE :: [640, 480] // The fixture uses window handles without AppKit surfaces.
+	POST_SLOTS :: 2 // Fill the smallest ring so the producer must wait for space.
+	PRODUCER_BOUND :: 3 * time.Second // Fail if the test worker never reaches the full ring.
+	app.main.win = platform.open_window_offscreen(APP_TITLE, WINDOW_SIZE)
+	if !testing.expect(t, app.main.win != nil) do return
+	defer platform.destroy_window(app.main.win)
+	app.preferences.win = platform.open_window_offscreen("Settings", WINDOW_SIZE)
+	if !testing.expect(t, app.preferences.win != nil) do return
+	defer platform.destroy_window(app.preferences.win)
+	app.shared.hosts, app.preferences.next = &app.preferences, &app.main
+
+	Producer :: struct {
+		state:        ^ui.State,
+		thread:       ^threads.Thread,
+		waiting:      sync.Sema,
+		refused:      bool,
+		dropped:      int,
+		drop_thread:  int,
+		callback_ran: bool,
+	}
+	producers := [2]Producer {{state = &app.main.state}, {state = &app.preferences.state}}
+	callback :: proc(data: rawptr, _: u64) { (^Producer)(data).callback_ran = true }
+
+	drop :: proc(data: rawptr, _: u64) {
+		producer         := (^Producer)(data)
+		producer.dropped += 1
+		producer.drop_thread = sync.current_thread_id()
 	}
 
-	// The production session worker can run with only a post queue. No AppKit object or clipboard is needed.
-	darwin_snapshot_request(&app, .Open)
-	if !testing.expect(t, testkit.await(&app, proc(app: ^Snapshot_Application) -> bool {
-				return app.status.load(.Acquire) != .Starting
-			})) do return
-	if !testing.expect_value(t, app.status.load(.Acquire), .Ready) do return
-
-	name := instance.key(APP_NAME, directory)
-	testing.expect(t, instance.running({.name, identity = directory}))
-	follower: Snapshot_Application
-	forwarded := Snapshot_Startup {app = &follower, .directory}
-	if !testing.expect(t, tasks.run_startup(darwin_snapshot_prepare, &forwarded)) do return
-	if forwarded.result == .First {
-		darwin_snapshot_request(&follower, .Stop)
-		_ = threads.destroy(follower.worker)
+	defer for &producer in producers {
+		ui.post_close(producer.state)
+		if producer.thread != nil { _ = threads.destroy(producer.thread) }
+		ui.post_queue_destroy(&producer.state.posts)
 	}
-	testing.expect_value(t, forwarded.result, .Forwarded)
-	testing.expect(t, ui.posts_pending(&app.main.state))
 
-	if !testing.expect(t, testkit.await(&app.window, snapshot_window_receive)) do return
-	testing.expect(t, app.window.failed && app.window.status != "" && app.window.order == nil)
-	testing.expect(t, !snapshot_window_command(&app.window, SNAPSHOT_RESTORE.id, nil))
+	app.main.win.on_frame        = proc(_: rawptr) {}
+	app.preferences.win.on_frame = app.main.win.on_frame
+
+	for &producer in producers {
+		ui.post_queue_init(&producer.state.posts, POST_SLOTS, on_drop = drop)
+
+		for _ in 0..<POST_SLOTS {
+			if !testing.expect(t, ui.post_state(producer.state, callback, &producer)) do return
+		}
+
+		// Once the ring is full, the next wake comes from the producer waiting for space.
+		ui.set_post_wake(producer.state, proc(data: rawptr) { sync.sema_post(&(^Producer)(data).waiting) }, &producer)
+		producer.thread = threads.create_and_start_with_poly_data(&producer, proc(producer: ^Producer) {
+				producer.refused = !ui.post_state(producer.state, callback, producer)
+			}, context)
+		if !testing.expect(t, producer.thread != nil) do return
+		if !testing.expect(t, sync.sema_wait_with_timeout(&producer.waiting, PRODUCER_BOUND)) do return
+	}
+
+	Check :: struct {
+		producers: []Producer,
+		thread:    int,
+	}
+	check := Check {producers = producers[:]}
+	darwin_shutdown(&app, proc(data: rawptr) {
+			check       := (^Check)(data)
+			check.thread = sync.current_thread_id()
+
+			for &producer in check.producers {
+				_ = threads.destroy(producer.thread)
+				producer.thread = nil
+			}
+		}, &check)
+	testing.expect(t, check.thread != sync.current_thread_id(), "the shutdown worker runs outside the host thread")
+	testing.expect(t, app.main.win.on_frame == nil && app.preferences.win.on_frame == nil, "both hosts stop building frames")
+
+	for &producer in producers {
+		testing.expect(t, producer.refused, "closing the queue releases a blocked producer")
+		testing.expect(t, !producer.callback_ran, "shutdown never dispatches queued application callbacks")
+		testing.expect_value(t, producer.dropped, POST_SLOTS)
+		testing.expect_value(t, producer.drop_thread, check.thread)
+		testing.expect(t, !ui.posts_pending(producer.state), "the worker discards posts before either host detaches")
+	}
 }

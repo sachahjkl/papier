@@ -21,8 +21,8 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
   - The slow worker (`src/slow.fm`) does what takes seconds: OCR, the system's thumbnails of copied files.
 - Each worker is a `tasks.Job` on a pool of one thread of its own (`trame:tasks`): an ask while a run waits adds nothing, an
   ask during a run makes one more run.
-- On macOS, a startup worker claims the instance before AppKit opens the window. A worker then starts the instance
-  service and the read-only snapshot while AppKit draws. A second start for the same history directory raises the window.
+- On macOS, a startup worker claims the instance before AppKit opens the common history window.
+  The clipboard watcher and the reader run off the main thread.
 
 ## State machines
 
@@ -54,6 +54,8 @@ The Linux package also runs tests in Debian, where the shipped binary links agai
 - [infrastructure/one-process.md](infrastructure/one-process.md): why one resident process that hides its window, the
   second start, what the shortcut does (hide, show or bring to the front), the order of show and hide, the switch to an
   update
+- [infrastructure/macos-verification.md](infrastructure/macos-verification.md): why installed-app checks and private
+  protocol fixtures run separately, and how the runner keeps the pasteboard and profile disposable
 - [features/clipboard.md](features/clipboard.md): data-control instead of a focused window, papier's own copies, an
   empty selection, what a copy becomes (`plan_capture`, `classify`)
 - [data/history.md](data/history.md): the SQLite model (entries, reps, blobs by hash, full-text texts), one writer, one

@@ -16,6 +16,7 @@
 // a right click, Menu, Shift+F10 the entry's menu
 //   Escape                  clear the search, else hide
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:math"
@@ -116,7 +117,8 @@ refilter :: proc(app: ^App, reset: bool = false) {
 view_arrived :: proc(app: ^App, v: ^History_View) -> bool {
 	fits, next := view_fits(v^, app.query_seq, app.list.serial, app.list_next.serial, app.has_list_next)
 	if !fits do return false
-	keep := selected_id(app) // (on the list shown until now)
+	keep, previous_row := selected_id(app), app.vl.sel
+	if len(v.fixed.ids) != v.ids.count do return false
 	if next {
 		history_list_free(&app.list)
 		app.list, app.list_next, app.has_list_next = app.list_next, {}, false
@@ -126,6 +128,8 @@ view_arrived :: proc(app: ^App, v: ^History_View) -> bool {
 	app.shown, app.ids = v.shown, v.ids
 	v.shown, v.ids     = {}, {}
 	app.ids_version   += 1
+	old_rows := ui.vlist_replace_fixed(&app.vl, &v.fixed)
+	ui.fixed_rows_destroy(&old_rows)
 	count := app.shown.count
 	switch {
 	case v.reset:
@@ -136,7 +140,7 @@ view_arrived :: proc(app: ^App, v: ^History_View) -> bool {
 		// (the cursor follows its entry; the entries selected are ids: they stay, the list drops those gone)
 		app.vl.sel = v.keep_row
 	case:
-		app.vl.sel = count > 0 ?clamp(app.vl.sel, 0, count - 1): -1
+		app.vl.sel = count > 0 ?clamp(previous_row, 0, count - 1): -1
 	}
 	return true
 }
@@ -194,6 +198,7 @@ set_filter :: proc(app: ^App, f: Filter) {
 
 toggle_pin :: proc(app: ^App, e: ^history.Entry) {
 	watcher_send(&app.watcher, {verb = e.pinned ? .Unpin: .Pin, id = e.id})
+	#if target.OS == .Darwin { return } // Show the pin after SQLite accepts the change.
 	// (shown at once, in the list that waits for its view too; the watcher's index says the same at the next reload)
 	pinned  := !e.pinned
 	e.pinned = pinned
@@ -207,23 +212,17 @@ toggle_pin :: proc(app: ^App, e: ^history.Entry) {
 	reader_pin(&app.reader, e.id, pinned)
 }
 
-// The row goes at once; the reader takes the entry out of its list (a view that still holds it is not applied: the
-// query's seq moves) and the watcher deletes it.
+// The reader removes the row and its index together. The sequence rejects views made before the removal.
 remove_entry :: proc(app: ^App, id: u64) {
 	watcher_send(&app.watcher, {verb = .Delete, .id})
+	#if target.OS == .Darwin { return } // A failed transaction must leave the row visible.
 	app.query_seq += 1
 	reader_forget(&app.reader, id, app.query_seq)
 
-	for row_id, row in collections.to_slice(&app.ids) {
-		if row_id != id do continue
-		collections.ordered_remove(&app.shown, row)
-		collections.ordered_remove(&app.ids, row)
-		app.ids_version += 1
-		break
-	}
-
-	app.vl.sel = app.shown.count > 0 ?clamp(app.vl.sel, 0, app.shown.count - 1): -1
 }
+
+// Use the same keys in the event handler and in the row hints.
+ENTRY_KEY_DIGITS := [9]platform.Key {.N1, .N2, .N3, .N4, .N5, .N6, .N7, .N8, .N9}
 
 // The keys of the window, taken before the search field sees them. The window's actions first, in every page and mode
 // (the settings, the edit view, a dialog over the window): the toolkit takes their keys whatever has the keyboard.
@@ -241,9 +240,8 @@ view_keys :: proc(app: ^App) {
 	// (the entry's text, by pages: the keyboard stays in the search, so the keys are the window's, beside the list's)
 	if ui.key_press(.Page_Down, { .Shift }) { app.view.pages += 1 }
 	if ui.key_press(.Page_Up, { .Shift }) { app.view.pages -= 1 }
-	digits := [9]platform.Key {.N1, .N2, .N3, .N4, .N5, .N6, .N7, .N8, .N9}
 
-	for k, i in digits {
+	for k, i in ENTRY_KEY_DIGITS {
 		if ui.key_press(k, { .Alt }) && i < app.ids.count { entry_copy(app, app.ids.data[i]) }
 	}
 
@@ -296,7 +294,7 @@ move_keys :: proc(app: ^App) {
 view_build :: proc(h: ^host.Host, size: host.Vec2) {
 	app := (^App)(h.user)
 	em  := ui.font_size()
-	app_shortcut_follow(app)
+	#if target.OS != .Darwin { app_shortcut_follow(app) }
 	// (the user's themes file: a task looks at it now and then, and reads it when it changed; app_params shows it)
 	if prefs_page.themes_file_poll(&app.themes_file, &app.main.state) { host.host_settle(&app.main) }
 	if !app.overlay {
@@ -335,7 +333,6 @@ overlay_panel_size :: proc(app: ^App, size: host.Vec2, em: f32) -> host.Vec2 {
 }
 
 // The window's content: the views, the page, the menus. The whole window, or an overlay's panel.
-@(private = "file")
 build_window :: proc(app: ^App, em: f32) {
 	// (the dialogs, the floating views, the docked ones: around the page, and over it)
 	if ui.views_frame(&app.views) {
@@ -353,15 +350,16 @@ build_window :: proc(app: ^App, em: f32) {
 		page := ui.build_box({.Draw_Background}, "###page")
 		if ui.parent(page) { build_page(app, em) }
 		entry_menu_build(app, em)
+		confirmation_build(app)
 		about_modal_build(app)
-		setup_build(app)
+		#if target.OS != .Darwin { setup_build(app) }
 	}
 }
 
 // Whether one of papier's views is open, in whatever presentation.
 @(private = "file")
 views_open :: proc(app: ^App) -> bool {
-	return app.about_open || app.menu.open_with.choosing || ui.palette_is_open(&app.palette) || ui.shortcuts_sheet_is_open(&app.sheet) || ui.view_is_open(&app.views, QR_VIEW) ||
+	return app.confirm_action != nil || app.about_open || app.menu.open_with.choosing || ui.palette_is_open(&app.palette) || ui.shortcuts_sheet_is_open(&app.sheet) || ui.view_is_open(&app.views, QR_VIEW) ||
 	prefs_page.install_open_now(&app.install)
 }
 
@@ -426,7 +424,7 @@ build_title :: proc(app: ^App, em: f32) {
 			if icon_action(app, "back", lucide.ARROW_LEFT, ui.key_tip(i18n.tr("Back to the history"), { .Escape, {} }), em) { app.settings_open = false }
 			ui.space(ui.TOOL_GAP)
 			// (the system's title bar has its own close button)
-			if !app.settings.system_title && icon_action(app, "close", lucide.X, ui.key_tip(i18n.tr("Hide"), { .Escape, {} }), em, .Hide) { app_hide(app) }
+			if target.OS != .Darwin && !app.settings.system_title && icon_action(app, "close", lucide.X, ui.key_tip(i18n.tr("Hide"), { .Escape, {} }), em, .Hide) { app_hide(app) }
 			ui.space(ui.SPACE_2)
 			return
 		}
@@ -451,7 +449,7 @@ build_title :: proc(app: ^App, em: f32) {
 		ui.space(ui.CONTROL_GAP)
 		if icon_action(app, "settings", lucide.SETTINGS, ui.key_tip(i18n.tr("Settings"), { .Comma, { .Ctrl } }), em, .Settings) { settings_toggle(app) }
 		// (the system's title bar has its own close button)
-		if !app.settings.system_title && icon_action(app, "close", lucide.X, ui.key_tip(i18n.tr("Hide"), { .Escape, {} }), em, .Hide) { app_hide(app) }
+		if target.OS != .Darwin && !app.settings.system_title && icon_action(app, "close", lucide.X, ui.key_tip(i18n.tr("Hide"), { .Escape, {} }), em, .Hide) { app_hide(app) }
 		ui.space(ui.SPACE_2)
 	}
 }
@@ -522,7 +520,7 @@ build_body :: proc(app: ^App, em: f32) {
 @(private = "file")
 build_list :: proc(app: ^App, em: f32, folded: bool) {
 	drag_build_begin(app)
-	rows, ok := ui.vlist("###list", &app.vl, collections.to_slice(&app.ids), ids_version = app.ids_version)
+	rows, ok := ui.vlist_fixed("###list", &app.vl, ui.dense(em * ROW_EM))
 	if !ok do return
 	now := app.age_clock
 	thumbs_begin(app)
@@ -559,10 +557,10 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 			ui.next({width = ui.fill()})
 			ui.matched_label("###t", line, ui.word_ranges(line, app.query))
 			if e.pinned { glyph(app, lucide.PIN, em * 1.6, ui.color("accent")) }
-			if i < 9 && len(app.query) == 0 {
+			if i < len(ENTRY_KEY_DIGITS) && len(app.query) == 0 {
 				if ui.tags("weak") {
 					ui.next({width = ui.text_size(em * 0.3), height = ui.pct(1)})
-					if ui.style({ font_size = em * 0.8 }) { ui.label(fmt.temp("Alt+{}###n", i + 1)) }
+					if ui.style({ font_size = em * 0.8 }) { ui.label(fmt.temp("{}###n", ui.chord_text({ ENTRY_KEY_DIGITS[i], { .Alt } }))) }
 				}
 			}
 			if ui.tags("weak") {
@@ -585,7 +583,14 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 5)})
 			if ui.style({ text_align = .Center }) {
-				ui.label(fmt.temp("{}###empty", app.list.entries.count == 0 ?i18n.tr("Nothing copied yet: copy something, it shows here."): i18n.tr("No entry matches.")))
+				message := i18n.tr("No entry matches.")
+				switch {
+				case app.history_failed: message = i18n.tr("The history cannot be read. See the Papier log for details.")
+				case app.list.serial == 0: message = i18n.tr("Loading history…")
+				case app.list.entries.count == 0:
+					message = app.capture_status != "" ?i18n.tr("No saved entries"): i18n.tr("Nothing copied yet: copy something, it shows here.")
+				}
+				ui.label(fmt.temp("{}###empty", message))
 			}
 		}
 	}
@@ -624,6 +629,7 @@ build_status :: proc(app: ^App, em: f32) {
 					// (counted by the reader with the list, and kept by a pin: not counted here at each frame)
 					#if PINS { msg = fmt.temp(i18n.tr(app.list.pinned, "{} · {} pinned", "{} · {} pinned"), msg, app.list.pinned) }
 				}
+				if app.capture_status != "" && (app.status == "" || ui.now_ms() > app.status_until) { msg = app.capture_status }
 				ui.label(fmt.temp("{}###status", msg))
 				// (the hints, most useful first, as many as the room beside the status leaves: a narrow window or a
 				// language with longer words drops the last ones instead of running off the window; the update's
@@ -637,7 +643,7 @@ build_status :: proc(app: ^App, em: f32) {
 				for hint, i in hints {
 					key   := ui.chord_text(hint.key)
 					label := i18n.tr(hint.label)
-					if !app.edit.active && i == 0 && app.settings.paste_on_select { label = i18n.tr("paste") }
+					if !app.edit.active && i == 0 && app_paste_on_select(app) { label = i18n.tr("paste") }
 					w := ui.text_width(ui.mono_font(), size_now * 0.8, key) + size_now * 0.5 + ui.text_width(font_now, size_now, label) + size_now * 0.3 + em * ui.SPACE_2
 					if w > room do break
 					room -= w
@@ -788,7 +794,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 		n    := app.vl.selected.count
 		on_e := n == 0 || (n == 1 && collections.has(&app.vl.selected, e.id))
 		if room >= 32 {
-			label := app.settings.paste_on_select ?i18n.tr("Paste"): i18n.tr("Copy")
+			label := app_paste_on_select(app) ?i18n.tr("Paste"): i18n.tr("Copy")
 			copy  := ui.button("copy", label, lucide.COPY, {intent = .Primary, icon_font = app.icons, tip = action_tip(.Copy)})
 			if on_e { ui.act_command(copy.box, ACTIONS[.Copy].id) }
 			if copy.clicked { entry_copy(app, e.id) }
@@ -813,7 +819,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 		#if PINS {
 			if icon_action(app, "pin", e.pinned ?lucide.PIN_OFF: lucide.PIN, fmt.temp("{} ({})", e.pinned ?i18n.tr("Unpin"): i18n.tr("Pin"), ui.command_shortcut(ACTIONS[.Pin])), em, action_if(on_e, .Pin)) { toggle_pin(app, e) }
 		}
-		if icon_action(app, "delete", lucide.TRASH_2, action_tip(.Remove), em, action_if(on_e, .Remove)) { remove_entry(app, e.id); return }
+		if icon_action(app, "delete", lucide.TRASH_2, action_tip(.Remove), em, action_if(on_e, .Remove)) { confirmation_ask(app, .Remove, { e }); return }
 		ui.space(ui.SPACE_2)
 	}
 	// (the text of this image being read: said where the user looks, the picture still shown and the window free)

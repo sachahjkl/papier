@@ -6,9 +6,11 @@
 //
 //   Linux    it watches the clipboard (Wayland's data control), writes papier's own history, serves what goes back on
 // the clipboard.
+//   macOS    it writes the same history and supervises an AppKit pasteboard helper.
 // Windows it reads the system's clipboard history and asks the system for its changes.
 
 #import "base:intrinsics"
+#import "base:target"
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
@@ -32,19 +34,34 @@ Request :: enum u8 {
 Watcher :: struct {
 	using system: Watcher_System, // what the system's side keeps
 	settings:     Settings, // the watcher's own copy
+	startup_args: []string, // borrowed until the watcher stops
 	owner:        instance.Owner,
 	window:       ^platform.Window, // woken when there is something for it (platform.wake is thread-safe)
 	thread:       ^thread.Thread,
 	inbox:        ^Watcher_Inbox,
 	mutex:        sync.Mutex,
-	queue:        collections.Array(Command), // guarded by `mutex`
+	queue:        collections.Array(Watcher_Queued), // guarded by `mutex`
 	asked:        collections.Array(Request), // for the window, in the order they came (a hide then a show ends shown); guarded by `mutex`
 	version:      Atomic(u64), // bumped after each change of the history
 	stop:         Atomic(bool),
 	error:        string, // why it stopped, when it did by itself (read after the thread ended)
 	token:        string, // the last activation token a second start handed (owned; guarded by `mutex`)
-	next\   _settings: Settings, // the window's newer settings, while has_next_settings (guarded by `mutex`)
+	next\   _settings: Watcher_Settings, // the window's newer settings, while has_next_settings (guarded by `mutex`)
 	has_next_settings: bool,
+	settings_revision: Atomic(u64),
+	applied_settings_revision: u64, // writer only
+}
+
+Watcher_Queued :: struct {
+	command:         Command,
+	external:        bool, // a second instance does not receive window announcements
+	reload_revision: u64,
+}
+
+@(private = "file")
+Watcher_Settings :: struct {
+	values:   Settings,
+	revision: u64,
 }
 
 @(private = "file")
@@ -59,7 +76,7 @@ Watcher_Inbox :: struct {
 	mutex:     sync.Mutex,
 	watcher:   ^Watcher, // valid under mutex until shutdown
 	commands:  ^Watcher_Command,
-	settings:  ^Settings,
+	settings:  ^Watcher_Settings,
 	scheduled: bool,
 }
 
@@ -68,10 +85,13 @@ Watcher_Inbox :: struct {
 watcher_settings :: proc(wt: ^Watcher, p: ^config.Prefs) {
 	box := wt.inbox
 	if box == nil do return
-	settings := memory.new(Settings, os.heap_allocator()) or { return }
-	settings^ = prefs_read(p)
+	// Invalidate older captures even if the new settings cannot be allocated.
+	revision         := wt.settings_revision.add(1, .Acq_Rel) + 1
+	settings         := memory.new(Watcher_Settings, os.heap_allocator()) or { return }
+	settings.values   = prefs_read(p)
+	settings.revision = revision
 	if previous := intrinsics.atomic_exchange(&box.settings, settings); previous != nil {
-		settings_free(previous)
+		settings_free(&previous.values)
 		memory.free(previous, os.heap_allocator())
 	}
 	_ = watcher_flush(wt)
@@ -82,8 +102,14 @@ watcher_take_settings :: proc(wt: ^Watcher) -> bool {
 	sync.lock(&wt.mutex)
 	defer sync.unlock(&wt.mutex)
 	if !wt.has_next_settings do return false
+	defer wt.next_settings, wt.has_next_settings = {}, false
+	if wt.next_settings.revision < wt.applied_settings_revision {
+		settings_free(&wt.next_settings.values)
+		return false
+	}
 	settings_free(&wt.settings)
-	wt.settings, wt.next_settings, wt.has_next_settings = wt.next_settings, {}, false
+	wt.settings = wt.next_settings.values
+	wt.applied_settings_revision = wt.next_settings.revision
 	return true
 }
 
@@ -138,10 +164,16 @@ watcher_flush :: proc(wt: ^Watcher) -> bool {
 	if box == nil || !watcher_inbox_pending(box) do return true
 	if intrinsics.atomic_exchange(&box.scheduled, true) do return true
 	_ = box.refs.add(1, .Relaxed)
-	if ui.chore_submit(watcher_deliver, box) do return true
+	if ui.chore_submit(watcher_deliver, box, { on_drop = watcher_delivery_dropped }) do return true
+	watcher_delivery_dropped(box)
+	return false
+}
+
+@(private = "file", nonblocking)
+watcher_delivery_dropped :: proc(data: rawptr) {
+	box := (^Watcher_Inbox)(data)
 	intrinsics.atomic_store(&box.scheduled, false)
 	watcher_inbox_release(box)
-	return false
 }
 
 @(private = "file")
@@ -168,14 +200,14 @@ watcher_deliver :: proc(data: rawptr) {
 		if first != nil || settings != nil {
 			sync.lock(&wt.mutex)
 			if settings != nil {
-				if wt.has_next_settings { settings_free(&wt.next_settings) }
+				if wt.has_next_settings { settings_free(&wt.next_settings.values) }
 				wt.next_settings, wt.has_next_settings = settings^, true
 				memory.free(settings, heap)
 			}
 
 			for first != nil {
 				next := first.next
-				if collections.append(&wt.queue, first.command) != .None { memory.free(first.command.text, heap) }
+				if collections.append(&wt.queue, Watcher_Queued { command = first.command }) != .None { memory.free(first.command.text, heap) }
 				memory.free(first, heap)
 				first = next
 			}
@@ -204,7 +236,7 @@ watcher_inbox_close :: proc(wt: ^Watcher) {
 	sync.unlock(&box.mutex)
 	heap := os.heap_allocator()
 	if settings != nil {
-		settings_free(settings)
+		settings_free(&settings.values)
 		memory.free(settings, heap)
 	}
 
@@ -218,9 +250,23 @@ watcher_inbox_close :: proc(wt: ^Watcher) {
 	watcher_inbox_release(box)
 }
 
+// On shutdown, deliver local commands already accepted before the last interface turn ended.
+watcher_inbox_finish :: proc(wt: ^Watcher) {
+	box := wt.inbox
+	if box == nil do return
+	_ = box.refs.add(1, .Relaxed)
+	watcher_deliver(box)
+	watcher_inbox_close(wt)
+}
+
 // The requests for the window since the last call, in the order they came (temp allocator).
-watcher_take_requests :: proc(wt: ^Watcher) -> []Request {
-	sync.lock(&wt.mutex)
+watcher_take_requests :: proc(wt: ^Watcher, retry: ^bool = nil) -> []Request {
+	#if target.OS == .Darwin {
+		if retry != nil {
+			retry^ = !sync.try_lock(&wt.mutex)
+			if retry^ do return nil
+		} else { sync.lock(&wt.mutex) }
+	} else { sync.lock(&wt.mutex) }
 	defer sync.unlock(&wt.mutex)
 	out, _ := memory.make_slice(Request, wt.asked.count, context.temp_allocator)
 	copy(out, collections.to_slice(&wt.asked))
@@ -236,12 +282,21 @@ watcher_request :: proc(wt: ^Watcher, r: Request) {
 }
 
 // The window's commands, in the order they came (watcher_apply runs each).
-watcher_take_queue :: proc(wt: ^Watcher) -> []Command {
+watcher_take_commands :: proc(wt: ^Watcher) -> []Watcher_Queued {
 	sync.lock(&wt.mutex)
 	defer sync.unlock(&wt.mutex)
-	out, _ := memory.make_slice(Command, wt.queue.count, context.temp_allocator)
+	out, _ := memory.make_slice(Watcher_Queued, wt.queue.count, context.temp_allocator)
 	copy(out, collections.to_slice(&wt.queue))
 	collections.clear(&wt.queue)
+	return out
+}
+
+watcher_take_queue :: proc(wt: ^Watcher) -> []Command {
+	queued := watcher_take_commands(wt)
+	out, _ := memory.make_slice(Command, len(queued), context.temp_allocator)
+
+	for &command, index in out { command = queued[index].command }
+
 	return out
 }
 
@@ -257,7 +312,7 @@ watcher_version :: proc(wt: ^Watcher) -> u64 { return wt.version.load(.Acquire) 
 // What the common part initializes before starting the thread.
 watcher_init_common :: proc(wt: ^Watcher) -> bool {
 	wt.inbox         = memory.new(Watcher_Inbox, os.heap_allocator()) or { return false }
-	wt.queue         = collections.array_make(Command, 0, context.allocator)
+	wt.queue         = collections.array_make(Watcher_Queued, 0, context.allocator)
 	wt.asked         = collections.array_make(Request, 0, context.allocator)
 	wt.inbox.watcher = wt
 	wt.inbox.refs.store(1, .Relaxed)
@@ -268,14 +323,14 @@ watcher_init_common :: proc(wt: ^Watcher) -> bool {
 watcher_free :: proc(wt: ^Watcher) {
 	watcher_inbox_close(wt)
 
-	for c in collections.to_slice(&wt.queue) { memory.free(c.text, os.heap_allocator()) }
+	for c in collections.to_slice(&wt.queue) { memory.free(c.command.text, os.heap_allocator()) }
 
 	collections.destroy(&wt.queue)
 	collections.destroy(&wt.asked)
 	settings_free(&wt.settings)
 	memory.free(wt.error, context.allocator)
 	memory.free(wt.token, context.allocator)
-	if wt.has_next_settings { settings_free(&wt.next_settings) }
+	if wt.has_next_settings { settings_free(&wt.next_settings.values) }
 }
 
 now_ms :: proc() -> i64 { return i64(time.instant_to_unix_nanoseconds(time.instant_now()) / 1_000_000) }

@@ -99,6 +99,10 @@ commands :: proc() -> []toolbox.Command {
 				name = "bundle", usage = "[-out:dir]: package the development build as a macOS app and disk image",
 				checked = true, flags = {"out:"}, run = darwin_bundle,
 			})
+		_ = collections.append(&list, toolbox.Command {
+				name = "verify-installed", usage = "<disk-image> <screenshot>: check the installed history on macOS CI",
+				checked = true, positionals = 2, run = verify_installed,
+			})
 	}
 	// (the real program in a sway nobody sees: Linux)
 	#if target.OS == .Linux {

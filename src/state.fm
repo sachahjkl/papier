@@ -51,5 +51,5 @@ state_load :: proc() -> Window_State {
 
 // The state, written by the reader's thread (its folder made when it is not there).
 state_write :: proc(app: ^App) {
-	reader_job(&app.reader, {kind = .Write, path = state_path(), data = transmute([]u8) state_format(app.remembered)})
+	reader_job(&app.reader, {kind = .Write, path = app.state_file, data = transmute([]u8) state_format(app.remembered)})
 }

@@ -5,6 +5,7 @@
 // standard settings by prefs_page.standard_watch, papier's after the frame by settings_apply.
 // The preferences' writer saves the file off this thread.
 
+#import "base:target"
 #import "std:collections"
 i18n :: #import "trame:i18n"
 prefs_page :: #import "trame:prefs_page"
@@ -12,9 +13,21 @@ prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 lucide :: #import "trame:lucide"
 
+settings_open :: proc(app: ^App) {
+	#if target.OS == .Darwin {
+		app.preferences_due = true
+		platform.wake(app.main.win)
+	}
+	else { app.settings_open = true }
+	prefs_page.focus_search(&app.settings_page)
+}
+
 settings_toggle :: proc(app: ^App) {
-	app.settings_open = !app.settings_open
-	if app.settings_open { prefs_page.focus_search(&app.settings_page) }
+	#if target.OS == .Darwin { settings_open(app) }
+	else {
+		if app.settings_open { app.settings_open = false }
+		else { settings_open(app) }
+	}
 }
 
 // The keys of the settings: Escape goes back, unless an editor of a preference has the keyboard (Escape gives it back to
@@ -90,7 +103,7 @@ settings_options :: proc(app: ^App) -> prefs_page.Page_Options {
 		file    = app.prefs_path,
 		version = APP_TITLE + " " + APP_VERSION,
 		themes = collections.to_slice(&app.themes_file.all), themes_light = app.theme_shown.light, themes_file = &app.themes_file,
-		changelog = &app.changelog, licence = &app.licence, install = &app.install, diagnostics = prefs_page.diagnostics_of(&app.main),
+		changelog = &app.changelog, licence = &app.licence, install = target.OS == .Darwin ? nil: &app.install, diagnostics = prefs_page.diagnostics_of(&app.main),
 	}
 }
 
@@ -101,8 +114,11 @@ settings_changed :: proc(user: rawptr, _: string) {
 }
 
 settings_apply :: proc(app: ^App) {
+	next := prefs_read(&app.prefs)
+	shortcut_changed := next.shortcut != app.settings.shortcut
 	settings_free(&app.settings)
-	app.settings = prefs_read(&app.prefs)
+	app.settings = next
+	if shortcut_changed { app_shortcut(app) }
 	watcher_settings(&app.watcher, &app.prefs)
 	app.announcer.mode = app.settings.messages
 	app_title_follow(app)

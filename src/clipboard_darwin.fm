@@ -3,36 +3,170 @@
 
 cli :: #import "trame:cli"
 #import "trame:platform"
+config :: #import "trame:config"
+instance :: #import "trame:instance"
+tasks :: #import "trame:tasks"
+prefs_page :: #import "trame:prefs_page"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sys/darwin"
 #import "std:text/strconv"
+#import "std:collections"
+#import "std:strings"
 #import "history"
 
-DARWIN_USAGE :: `papier: restore an entry from an existing history
+DARWIN_USAGE :: `papier: the clipboard's history
 
-  papier                     open the history window
+  papier                     show the history
+  papier --hidden            start the resident without showing the history
+  papier toggle              show, raise or hide the history
+  papier show | hide | quit  send a command to the resident
   papier list [count]        list entries in the history
   papier get <id> [mime]     print the bytes of an entry
   papier copy <id>           put an entry back on the clipboard
+  papier pin | unpin | delete <id>
+  papier clear               remove every entry that is not pinned
+  papier prefs               list the preferences
+  papier set <name> <value>  change a preference
   papier --version
-
-Papier does not record new copies on macOS.
+  --pref name=value          set a preference for this run
 `
 
+darwin_unavailable_pref :: proc(name: string) -> bool {
+	switch name {
+	case "paste.on_select", "paste.keys", prefs_page.UPDATE_AUTO_PREF, prefs_page.UPDATE_BASE_URL_PREF,
+		prefs_page.UPDATE_CHANNEL_PREF, prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF:
+		return true
+	}
+	return false
+}
+
+@(private)
+Darwin_Launch :: struct {
+	args:      []string,
+	prefs:     config.Prefs,
+	owner:     instance.Owner,
+	directory: string,
+	start:     bool,
+	hidden:    bool,
+	result:    cli.Exit,
+}
+
 run_darwin :: proc(raw_args: []string) -> cli.Exit {
-	args := cli.launch_arguments(raw_args)
-	if len(args) == 0 do return darwin_history_window()
-	switch args[0] {
-	case "list": return cmd_list(nil, args[1:])
-	case "get": return cmd_get(nil, args[1:])
-	case "copy": return darwin_copy(args[1:])
+	launch := Darwin_Launch {args = cli.launch_arguments(raw_args)}
+	defer config.prefs_destroy(&launch.prefs)
+	defer memory.free(launch.directory, os.heap_allocator())
+	if !tasks.run_startup(darwin_launch, &launch) {
+		errln("papier: cannot start the launch worker")
+		return .Failed
+	}
+	if launch.start do return app_run(&launch.prefs, launch.hidden, launch.owner, directory = launch.directory, startup_args = launch.args)
+	return launch.result
+}
+
+@(private = "file")
+darwin_launch :: proc(data: rawptr) {
+	launch       := (^Darwin_Launch)(data)
+	launch.result = darwin_dispatch(launch)
+}
+
+@(private = "file")
+darwin_dispatch :: proc(launch: ^Darwin_Launch) -> cli.Exit {
+	args := launch.args
+	verb := len(args) > 0 ?args[0]: ""
+	rest := len(args) > 1 ?args[1:]: nil
+	// These commands need neither a preference registry nor a session.
+	switch verb {
+	case "list": return cmd_list(nil, rest)
+	case "get": return cmd_get(nil, rest)
+	case "copy": return darwin_copy(rest)
 	case "version", "--version":
 		outf("papier {}", APP_VERSION)
 		return .Done
 	case "help", "-h", "--help":
 		outs(DARWIN_USAGE)
 		return .Done
+	case "--setup", "--install", "--uninstall", "--status":
+		errln("papier: manage Papier.app in Finder")
+		return .Failed
+	}
+	if strings.has_prefix(verb, "-psn") { errs(DARWIN_USAGE); return .Usage }
+	arguments, problems := prefs_open(&launch.prefs, args)
+
+	for problem in collections.to_slice(&problems) { errf("papier: {}", problem) }
+
+	for name in config.sorted_names(&launch.prefs) {
+		if !darwin_unavailable_pref(name) do continue
+		if config.entry(&launch.prefs, config.ref_of(&launch.prefs, name)).source == .Command_Line {
+			errf("papier: {} is unavailable on macOS", name)
+			return .Failed
+		}
+	}
+
+	args = collections.to_slice(&arguments)
+	verb = len(args) > 0 ?args[0]: ""
+	rest = len(args) > 1 ?args[1:]: nil
+	switch verb {
+	case "", "--hidden", "toggle":
+		if len(rest) > 0 { errs(DARWIN_USAGE); return .Usage }
+		return darwin_claim(launch, verb, history_dir(true))
+	case "show", "hide", "quit", "pin", "unpin", "delete", "clear", "reload":
+		command, valid := command_parse(strings.join(args, " ", context.temp_allocator) or_else "")
+		if !valid { errs(DARWIN_USAGE); return .Usage }
+		if !command_send(command) {
+			errln("papier: open Papier before sending this command")
+			return .Failed
+		}
+		return .Done
+	case "prefs": return cmd_prefs(&launch.prefs)
+	case "set":
+		if len(rest) == 2 && darwin_unavailable_pref(rest[0]) {
+			errf("papier: {} is unavailable on macOS", rest[0])
+			return .Failed
+		}
+		return cmd_set(&launch.prefs, rest)
 	}
 	errs(DARWIN_USAGE)
 	return .Usage
+}
+
+@(private)
+darwin_claim :: proc(launch: ^Darwin_Launch, verb, directory: string) -> cli.Exit {
+	if directory == "" || os.make_directory_all(directory, { .Read_User, .Write_User, .Execute_User }) != .None {
+		errln("papier: the history directory cannot be opened")
+		return .Failed
+	}
+	options, available := darwin_instance_options(directory)
+	if !available {
+		errln("papier: the history directory cannot be opened")
+		return .Failed
+	}
+	launch.hidden   = verb == "--hidden"
+	message        := launch.hidden ?instance.MESSAGE_PING: verb == "toggle" ?"toggle": "show"
+	outcome, owner := instance.acquire(options, transmute([]u8) message)
+	if outcome == .Forwarded do return .Done
+	if outcome != .First {
+		errln("papier: the resident did not accept the launch")
+		return .Failed
+	}
+	launch.directory = strings.clone(directory, os.heap_allocator()) or {
+		instance.owner_stop(&owner)
+		return .Failed
+	}
+	launch.start, launch.owner = true, owner
+	return .Done
+}
+
+// Directory identity makes symlinks and case aliases use the same writer.
+darwin_instance_options :: proc(directory: string) -> (instance.Instance_Options, bool) {
+	path := strings.clone_to_cstring(directory, context.temp_allocator) or { return {}, false }
+	status: darwin.File_Status
+	if darwin.stat(path, &status) != 0 || transmute(u16) status.st_mode & darwin.S_IFMT != darwin.S_IFDIR {
+		return {}, false
+	}
+	name := fmt.temp("{}.{}.{}", DAEMON_NAME, u32(status.st_dev), status.st_ino)
+	return {.name}, name != ""
 }
 
 // An explicit restore does not start the resident process or change the history.
@@ -54,7 +188,7 @@ darwin_copy :: proc(args: []string) -> cli.Exit {
 			return .Failed
 		}
 	}
-	if !platform.clipboard_set(nil, content) {
+	if !darwin_clip_restore_explicit(content) {
 		errln("papier: the clipboard cannot be written")
 		return .Failed
 	}

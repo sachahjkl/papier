@@ -1,0 +1,122 @@
+#+build linux, darwin
+#module papier
+
+#import "base:target"
+#import "std:memory"
+#import "std:os"
+config :: #import "trame:config"
+#import "history"
+
+// The window's commands, in the order they came.
+watcher_drain :: proc(wt: ^Watcher) {
+	if watcher_take_settings(wt) {
+		// The latest setting can replace a pending Pause before the writer sees it.
+		#if target.OS == .Darwin { wt.baseline = false }
+		_ = watcher_trim(wt)
+	}
+
+	for item in watcher_take_commands(wt) {
+		#if target.OS == .Darwin {
+			watcher_apply(wt, item.command, notify = !item.external, reload_revision = item.reload_revision)
+		} else { watcher_apply(wt, item.command) }
+		memory.free(item.command.text, os.heap_allocator())
+	}
+}
+
+watcher_apply :: proc(wt: ^Watcher, c: Command, notify: bool = true, reload_revision: u64 = 0, prefs_path: string = "") {
+	changed := false
+	switch c.verb {
+	case .Ping, .Refresh: // (the history is papier's own: always up to date)
+	case .Show: watcher_token(wt, c.token); watcher_request(wt, .Show)
+	case .Hide: watcher_request(wt, .Hide)
+	case .Toggle: watcher_token(wt, c.token); watcher_request(wt, .Toggle)
+	case .Quit:
+		#if target.OS == .Darwin { watcher_begin_quit(wt) }
+		watcher_request(wt, .Quit)
+	case .Setup: watcher_token(wt, c.token); watcher_request(wt, .Setup)
+	case .Copy, .Copy_Plain:
+		served, moved := watcher_serve(wt, c.id, true, plain = c.verb == .Copy_Plain, notify = notify)
+		changed        = moved
+		#if target.OS == .Linux { if served && c.paste { watcher_request(wt, .Paste) } }
+	case .Add_Text:
+		// an edited text, copied: a new entry at the top, on the clipboard
+		id, ok := history.add(&wt.store, text_reps(c.text), 0, .Text, c.text, now_ms())
+		if !ok {
+			errln("papier: the history cannot be written")
+			#if target.OS == .Darwin { if notify { watcher_copy_report(wt, .Unavailable) } }
+			break
+		}
+		served, _ := watcher_serve(wt, id, false, notify = notify)
+		#if target.OS == .Linux { if served && c.paste { watcher_request(wt, .Paste) } }
+		#if target.OS == .Darwin { _ = watcher_trim(wt) }
+		changed = true
+	case .Replace_Text:
+		#if target.OS == .Darwin {
+			if history.find(&wt.store, c.id) < 0 {
+				if notify { watcher_edit_report(wt, .Missing) }
+				break
+			}
+		}
+		changed = history.replace(&wt.store, c.id, text_reps(c.text), 0, .Text, c.text)
+		if changed { _ = history.collect(&wt.store) }
+		#if target.OS == .Darwin { if notify { watcher_edit_report(wt, changed ? .Saved: .Unavailable) } }
+	case .Pin: changed = history.set_pinned(&wt.store, c.id, true)
+	case .Unpin: changed = history.set_pinned(&wt.store, c.id, false)
+	case .Delete:
+		changed = history.remove(&wt.store, c.id)
+		if changed { _ = history.collect(&wt.store) }
+	case .Clear:
+		changed = history.clear_all(&wt.store) > 0
+		_       = history.collect(&wt.store)
+	case .Reload:
+		if reload_revision != 0 && reload_revision < wt.applied_settings_revision {
+			watcher_request(wt, .Reload)
+			break
+		}
+		prefs: config.Prefs
+		_, _ = prefs_open(&prefs, wt.startup_args, context.temp_allocator, path = prefs_path)
+		settings_free(&wt.settings)
+		wt.settings = prefs_read(&prefs)
+		config.prefs_destroy(&prefs)
+		#if target.OS == .Darwin {
+			wt.baseline = false
+			if reload_revision != 0 { wt.applied_settings_revision = reload_revision }
+		}
+		_ = watcher_trim(wt)
+		watcher_request(wt, .Reload)
+	}
+	if changed { watcher_changed(wt) }
+	#if target.OS == .Darwin { if notify { watcher_history_applied(wt, c, changed) } }
+}
+
+watcher_trim :: proc(wt: ^Watcher) -> bool {
+	DAY_MILLISECONDS :: 86_400_000
+	max_age := i64(wt.settings.max_age_days) * DAY_MILLISECONDS
+	if history.trim(&wt.store, wt.settings.max_entries, max_age, now_ms()) == 0 { return false }
+	_ = history.collect(&wt.store)
+	watcher_changed(wt)
+	return true
+}
+
+watcher_record :: proc(wt: ^Watcher, reps: []history.Rep_Data, guard: ^history.Commit_Guard = nil) -> bool {
+	kind, main, preview := classify(reps) or_return
+	if _, added := history.add(&wt.store, reps, main, kind, preview, now_ms(), guard); !added {
+		if guard == nil || !guard.denied { errln("papier: the history cannot be written") }
+		return false
+	}
+	if !watcher_trim(wt) { watcher_changed(wt) }
+	return true
+}
+
+watcher_capture_revision_current :: proc(revision: ^Atomic(u64), expected: u64) -> bool {
+	// Order commit authorization against the interface's revision increment in the same atomic modification order.
+	_, current := revision.compare_exchange(expected, expected, .Acq_Rel, .Acquire)
+	return current
+}
+
+// One text, as the history stores it.
+text_reps :: proc(text: string) -> []history.Rep_Data {
+	r, _ := memory.make_slice(history.Rep_Data, 1, context.temp_allocator)
+	r[0]  = {TEXT_MIME, transmute([]u8) text}
+	return r
+}

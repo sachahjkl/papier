@@ -45,30 +45,62 @@ jobs:
         id: app
         with:
           program: papier
-      - name: Check SQLite snapshots, the window model and restore preparation
-        timeout-minutes: 10
+      - name: Check shared history and private clipboard frames
+        timeout-minutes: 15
         run: |
           set -euo pipefail
-          TMPDIR="$(mktemp -d "$RUNNER_TEMP/papier-tests.XXXXXX")"
-          export TMPDIR
+          test_root="$(mktemp -d /tmp/papier-unit.XXXXXX)"
+          trap 'rm -rf -- "$test_root"' EXIT
+          profile="$(cd -- "$test_root" && pwd -P)"
+          # The test command also builds native dependencies. Keep the runner's Rust toolchain.
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export HOME="$profile/home" CFFIXED_USER_HOME="$profile/home" TMPDIR="$profile/tmp"
+          export XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data"
+          export XDG_CACHE_HOME="$profile/cache" XDG_STATE_HOME="$profile/state" XDG_RUNTIME_DIR="$profile/runtime"
+          mkdir -m 700 -- "$HOME" "$TMPDIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" \
+            "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
 
-          # papiertool runs src first (three window tests and one launch test), then src/history.
-          snapshot_log="$RUNNER_TEMP/papier-snapshot.log"
-          FORMULA_TEST_FILTER=snapshot ./build/papiertool test | tee "$snapshot_log"
-          grep -E '^PASS [0-9]+ FAIL [0-9]+ TOTAL [0-9]+$' "$snapshot_log" |
-            diff -u <(printf '%s\n' 'PASS 4 FAIL 0 TOTAL 4' 'PASS 3 FAIL 0 TOTAL 3') -
+          unset FORMULA_TEST_FILTER FORMULA_TEST_TRAP PAPIER_DESKTOP_CI TRAME_DEVTOOLS
+          unset TRAME_WINDOW_TEST TRAME_WINDOW_READY TRAME_WINDOW_PNG
+          # A public stream cannot enter the helper protocol in the release executable.
+          helper_status=0
+          ./build/papier --clipboard-helper 0 </dev/null >"$TMPDIR/helper.out" || helper_status=$?
+          test "$helper_status" -eq 1
+          test ! -s "$TMPDIR/helper.out"
 
-          # Only src has restore preparation tests: supported types, image conversion and UTF-8.
-          restore_log="$RUNNER_TEMP/papier-restore.log"
-          FORMULA_TEST_FILTER=restore_ ./build/test_src | tee "$restore_log"
-          grep -Fx 'PASS 3 FAIL 0 TOTAL 3' "$restore_log"
+          ./build/papiertool test | tee "$TMPDIR/history.log"
+          # The unfiltered application harness counts the private child fixture once.
+          # Its protocol subprocess exits before printing a test summary.
+          grep -E '^PASS [0-9]+ FAIL [0-9]+ TOTAL [0-9]+$' "$TMPDIR/history.log" |
+            diff -u <(printf '%s\n' 'PASS 79 FAIL 0 TOTAL 79' 'PASS 12 FAIL 0 TOTAL 12') -
+      - name: Check AppKit clipboard frames and Quick Look
+        timeout-minutes: 10
+        env:
+          PAPIER_DESKTOP_CI: "1"
+        run: |
+          set -euo pipefail
+          test_root="$(mktemp -d /tmp/papier-desktop.XXXXXX)"
+          trap 'rm -rf -- "$test_root"' EXIT
+          profile="$(cd -- "$test_root" && pwd -P)"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export HOME="$profile/home" CFFIXED_USER_HOME="$profile/home" TMPDIR="$profile/tmp"
+          export XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data"
+          export XDG_CACHE_HOME="$profile/cache" XDG_STATE_HOME="$profile/state" XDG_RUNTIME_DIR="$profile/runtime"
+          mkdir -m 700 -- "$HOME" "$TMPDIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" \
+            "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
 
-          # Exercise the startup worker and isolated instance handoff without AppKit or the pasteboard.
-          startup_log="$RUNNER_TEMP/papier-startup.log"
-          FORMULA_TEST_FILTER=darwin_history_startup ./build/test_src | tee "$startup_log"
-          grep -Fx 'PASS 2 FAIL 0 TOTAL 2' "$startup_log"
+          unset FORMULA_TEST_FILTER FORMULA_TEST_TRAP TRAME_DEVTOOLS
+          unset TRAME_WINDOW_TEST TRAME_WINDOW_READY TRAME_WINDOW_PNG
+          # The desktop filter selects two tests. The helper uses a separate child filter.
+          ./build/papiertool test -desktop | tee "$TMPDIR/desktop.log"
+          grep -E '^PASS [0-9]+ FAIL [0-9]+ TOTAL [0-9]+$' "$TMPDIR/desktop.log" |
+            diff -u <(printf '%s\n' 'PASS 2 FAIL 0 TOTAL 2') -
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
+        env:
+          # Trame creates a private window profile under this short temporary path.
+          TMPDIR: /private/tmp
+          TRAME_DEVTOOLS: ""
         with:
           executable: build/papier
           name: Papier
@@ -78,12 +110,41 @@ jobs:
           launch-test: --version
           window-test: "true"
           window-screenshot: "true"
-      - name: Keep the installed window with its AppKit frame
-        if: always()
+      - name: Check cold and warm opens of the installed history
+        timeout-minutes: 8
+        env:
+          PAPIER_DESKTOP_CI: "1"
+        run: |
+          set -euo pipefail
+          test_root="$(mktemp -d /tmp/papier-install.XXXXXX)"
+          # If the verifier cannot detach an image, leave its mount alone.
+          trap 'rm -rfx -- "$test_root"' EXIT
+          profile="$(cd -- "$test_root" && pwd -P)"
+          export HOME="$profile/home" CFFIXED_USER_HOME="$profile/home" TMPDIR="$profile/tmp"
+          export XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data"
+          export XDG_CACHE_HOME="$profile/cache" XDG_STATE_HOME="$profile/state" XDG_RUNTIME_DIR="$profile/runtime"
+          mkdir -m 700 -- "$HOME" "$TMPDIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" \
+            "$XDG_CACHE_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
+
+          # The verifier starts the installed resident with its own loopback DevTools port.
+          unset FORMULA_TEST_FILTER FORMULA_TEST_TRAP TRAME_DEVTOOLS
+          unset TRAME_WINDOW_TEST TRAME_WINDOW_READY TRAME_WINDOW_PNG
+          ./build/papiertool verify-installed build/macos/Papier.dmg build/macos/finder.png
+      - name: Check the disk image and both screenshots
+        run: |
+          set -euo pipefail
+          test -s build/macos/Papier.dmg
+          for png in build/macos/window.png build/macos/finder.png; do
+            test -s "$png"
+            /usr/bin/sips -g format "$png" | grep -Fx '  format: png'
+          done
+      - name: Keep the installed windows
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: papier-window
-          path: build/macos/window.png
+          path: |
+            build/macos/window.png
+            build/macos/finder.png
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

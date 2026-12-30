@@ -1,0 +1,203 @@
+#+build linux, darwin
+#module papier
+
+#import "base:target"
+fmt :: #import "std:format"
+#import "std:sync"
+#import "std:testing"
+#import "std:strings"
+time :: #import "std:temporal"
+thread :: #import "std:threads"
+config :: #import "trame:config"
+#import "trame:platform"
+#import "trame:testkit"
+#import "history"
+
+@(test)
+history_watcher_reload_keeps_resident_overrides :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			store, directory := reader_test_store(t, "reload_overrides")
+			defer reader_test_store_free(&store, directory)
+			path := strings.concatenate({ directory, "/prefs" }, context.temp_allocator) or { return }
+			#if target.OS == .Darwin {
+				override :: "capture.enabled=false"
+			} else {
+				override :: "capture.text=false"
+			}
+			args := []string {"--pref", override}
+			initial: config.Prefs
+			_, _ = prefs_open(&initial, args, context.temp_allocator, path = path)
+			defer config.prefs_destroy(&initial)
+			window: platform.Window
+			wt := Watcher {system = {.store}, window = &window, startup_args = args, settings = prefs_read(&initial)}
+			defer store = wt.store
+			defer watcher_free(&wt)
+
+			// A second instance writes an unrelated setting and asks the resident to reload.
+			NEW_HISTORY_LIMIT :: 42
+			edit: config.Prefs
+			_, _ = prefs_open(&edit, nil, context.temp_allocator, path = path)
+			defer config.prefs_destroy(&edit)
+			if !testing.expect_value(t, config.set_int(&edit, "history.max_entries", NEW_HISTORY_LIMIT), config.Set_Error.None) do return
+			if !testing.expect(t, config.save_user(&edit, path)) do return
+			watcher_apply(&wt, {verb = .Reload}, prefs_path = path)
+			#if target.OS == .Darwin {
+				// Replay a baseline, a refusal and a valid copy if the reload incorrectly enables capture.
+				environment := []string {fmt.temp("{}=darwin_clipboard_child_fixture", testing.TEST_FILTER_VARIABLE)}
+				if !testing.expect(t, darwin_clip_start(&wt.helper, environment)) do return
+				defer darwin_clip_stop(&wt.helper)
+				formats := darwin_clip_formats(wt.settings.capture)
+				if formats != {} {
+					watcher_capture(&wt, formats)
+					watcher_capture(&wt, formats)
+					watcher_capture(&wt, formats)
+				}
+				testing.expect(t, wt.settings.capture.paused)
+				testing.expect_value(t, formats, platform.Clipboard_Formats {})
+				testing.expect_value(t, wt.store.entries.count, 0)
+			} else {
+				testing.expect(t, !wt.settings.capture.text)
+			}
+			testing.expect_value(t, wt.settings.max_entries, NEW_HISTORY_LIMIT)
+		}, t)
+}
+
+@(test)
+history_watcher_pause_at_commit_rolls_back :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			store, directory := reader_test_store(t, "capture_commit")
+			defer reader_test_store_free(&store, directory)
+			window: platform.Window
+			wt := Watcher {system = {.store}, window = &window}
+			defer store = wt.store
+			if !testing.expect(t, watcher_init_common(&wt)) do return
+			defer watcher_free(&wt)
+			prefs: config.Prefs
+			path := strings.concatenate({ directory, "/prefs" }, context.temp_allocator) or { return }
+			_, _  = prefs_open(&prefs, nil, context.temp_allocator, path = path)
+			defer config.prefs_destroy(&prefs)
+			#if target.OS == .Darwin { _ = config.set_bool(&prefs, "capture.enabled", false) }
+			else { _ = config.set_bool(&prefs, "capture.text", false) }
+			// Bound both semaphore waits so a failure cannot strand either thread.
+			GATE_LIMIT :: 5 * time.Second
+			Gate :: struct {
+				watcher: ^Watcher,
+				prefs:   ^config.Prefs,
+				at_commit, paused: sync.Sema,
+				expected:        u64,
+				authorize_first: bool,
+				reached:         bool,
+			}
+			allow_commit :: proc(gate: ^Gate) -> bool {
+				#if target.OS == .Darwin {
+					cancel := Darwin_Clip_Cancel {&gate.watcher.cancel_capture, &gate.watcher.settings_revision, gate.expected}
+					return watcher_capture_commit_allowed(&cancel)
+				} else {
+					return watcher_capture_revision_current(&gate.watcher.settings_revision, gate.expected)
+				}
+			}
+			reps := text_reps("synthetic capture at commit")
+
+			for authorize_first in [false, true] {
+				gate := Gate {
+					watcher = &wt, prefs = &prefs, expected = wt.settings_revision.load(.Acquire), .authorize_first,
+				}
+				publisher := thread.create_and_start_with_poly_data(&gate, proc(gate: ^Gate) {
+						if !sync.sema_wait_with_timeout(&gate.at_commit, GATE_LIMIT) do return
+						watcher_settings(gate.watcher, gate.prefs)
+						sync.sema_post(&gate.paused)
+					}, context)
+				if !testing.expect(t, publisher != nil) do return
+				defer thread.destroy(publisher)
+
+				guard := history.Commit_Guard {
+					data = &gate,
+					allow = proc(data: rawptr) -> bool {
+						gate       := (^Gate)(data)
+						authorized := gate.authorize_first && allow_commit(gate)
+						sync.sema_post(&gate.at_commit)
+						gate.reached = sync.sema_wait_with_timeout(&gate.paused, GATE_LIMIT)
+						if !gate.reached do return false
+						if gate.authorize_first do return authorized
+						return allow_commit(gate)
+					},
+				}
+				committed := watcher_record(&wt, reps, &guard)
+				thread.join(publisher)
+				expected_count := authorize_first ?1: 0
+				testing.expect(t, gate.reached, "the pause arrived in SQLite's commit hook")
+				testing.expect_value(t, committed, authorize_first)
+				testing.expect_value(t, guard.denied, !authorize_first)
+				testing.expect_value(t, wt.store.entries.count, expected_count)
+				testing.expect_value(t, watcher_version(&wt), u64(expected_count))
+
+				reader: history.Store
+				opened, why := history.open_reader(&reader, directory)
+				if !testing.expectf(t, opened, "the reader opens: {}", why) do return
+				testing.expect_value(t, reader.entries.count, expected_count)
+				history.close(&reader)
+			}
+		}, t)
+}
+
+@(test)
+history_watcher_records_and_trims_without_removing_pins :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			store, dir := reader_test_store(t, "writer_retention")
+			defer reader_test_store_free(&store, dir)
+			// Keep one unpinned copy so the third write exercises trimming.
+			UNPINNED_LIMIT :: 1
+			window: platform.Window // A zero-value window has no native wake descriptor.
+			wt := Watcher {settings = {max_entries = UNPINNED_LIMIT}, system = {.store}, window = &window}
+			defer store = wt.store
+
+			if !testing.expect(t, watcher_record(&wt, text_reps("first synthetic copy"))) do return
+			first := wt.store.entries.data[0].id
+			watcher_apply(&wt, {verb = .Pin, id = first})
+			if !testing.expect(t, wt.store.entries.data[0].pinned) do return
+			if !testing.expect(t, watcher_record(&wt, text_reps("second synthetic copy"))) do return
+			second := wt.store.entries.data[0].id
+			if !testing.expect(t, watcher_record(&wt, text_reps("third synthetic copy"))) do return
+			testing.expect(t, history.find(&wt.store, first) >= 0)
+			testing.expect(t, history.find(&wt.store, second) < 0)
+
+			watcher_apply(&wt, {verb = .Replace_Text, id = first, text = "synthetic edit"})
+			at := history.find(&wt.store, first)
+			if !testing.expect(t, at >= 0) do return
+			testing.expect_value(t, wt.store.entries.data[at].preview, "synthetic edit")
+			watcher_apply(&wt, {verb = .Unpin, id = first})
+			at = history.find(&wt.store, first)
+			if !testing.expect(t, at >= 0) do return
+			testing.expect(t, !wt.store.entries.data[at].pinned)
+			watcher_apply(&wt, {verb = .Delete, id = first})
+			testing.expect(t, history.find(&wt.store, first) < 0)
+			watcher_apply(&wt, {verb = .Clear})
+			testing.expect(t, wt.store.entries.count == 0)
+		}, t)
+}
+
+@(test)
+history_restore_plain_refuses_an_entry_without_text :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			store, dir := reader_test_store(t, "writer_plain")
+			defer reader_test_store_free(&store, dir)
+			// This fixture has a single HTML representation and no plain text alternative.
+			ONLY_REP :: 0
+			FIRST_TIME :: i64(0)
+			html     := "<b>synthetic</b>"
+			reps     := []history.Rep_Data {{HTML_MIME, transmute([]u8) html}}
+			_, added := history.add(&store, reps, ONLY_REP, .Html, "synthetic", FIRST_TIME)
+			if !testing.expect(t, added) do return
+			entry := store.entries.data[0]
+			plain, problem := restore_content(&store, entry, plain = true)
+			testing.expect_value(t, problem, "the entry has no plain text")
+			testing.expect(t, plain.text == "" && plain.html == "")
+			full, problem := restore_content(&store, entry)
+			testing.expect_value(t, problem, "")
+			testing.expect_value(t, full.html, html)
+		}, t)
+}

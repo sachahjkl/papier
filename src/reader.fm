@@ -22,6 +22,7 @@
 #import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
+#import "std:log"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -34,9 +35,9 @@ diff :: #import "trame:diff"
 i18n :: #import "trame:i18n"
 #import "trame:markdown"
 #import "trame:platform"
+#import "trame:ui"
 syntax :: #import "trame:syntax"
 tasks :: #import "trame:tasks"
-#import "trame:ui"
 #import "history"
 
 // The history as the window shows it: a copy of the reader's list (heap; history_list_free).
@@ -55,7 +56,8 @@ History_View :: struct {
 	serial:   u64, // the list it was computed on
 	reset:    bool, // a new look: the first row selected, the list at its top
 	shown:    collections.Array(int), // indices in the list's entries
-	ids:      collections.Array(u64), // their ids
+	ids:      collections.Array(u64), // their IDs
+	fixed:    ui.Fixed_Rows, // The worker prepares the row index before publishing the view.
 	keep_id:  u64, // the entry selected when it was computed
 	keep_row: int, // its row in `ids` (-1: not shown)
 }
@@ -88,7 +90,6 @@ Job_Kind :: enum u8 {
 	Join, // ids: the texts of several entries as one
 	Write, // path, data: a file of the window (its state)
 	Read_Prefs, // the preferences file, read again
-	Restore, // id: publish an entry from the read-only history
 }
 
 // A job for the reader (heap; the reader frees it).
@@ -96,6 +97,7 @@ Job :: struct {
 	kind:    Job_Kind,
 	id:      u64,
 	ids:     []u64,
+	key:     Maybe(u64), // The content version captured by a dialog.
 	path:    string,
 	handler: string,
 	text:    string,
@@ -117,7 +119,6 @@ Job_Done :: struct {
 Reader_Results :: struct {
 	failure:    string, // the history cannot be opened: why ("" it can)
 	failed:     bool,
-	snapshot:   ^ui.Tree_Order, // borrowed until reader_stop
 	list:       History_List,
 	has_list:   bool,
 	view:       History_View,
@@ -127,21 +128,16 @@ Reader_Results :: struct {
 	done:       []Job_Done, // in the order they were asked (temp slice)
 }
 
-Reader_Options :: struct {
-	snapshot_only:   bool,
-	write_clipboard: proc(content: platform.Clipboard_Content) -> bool,
-}
-
 Reader :: struct {
-	pool:      tasks.Pool, // one thread
-	requests:  ^Reader_Request, // the window publishes; the reader takes one batch at a time
-	scheduled: bool, // a dispatch is queued or running
-	up:        bool, // the pool runs (reader_stop stops it)
-	window:    ^platform.Window, // woken when the mailbox has something (nil: a test reads it itself)
-	mutex:     sync.Mutex,
-	stop:      bool,
-	dir:       string, // the store's directory (heap)
-	options:   Reader_Options,
+	pool:         tasks.Pool, // one thread
+	startup_args: []string, // borrowed until the reader stops
+	requests:     ^Reader_Request, // the window publishes; the reader takes one batch at a time
+	scheduled:    bool, // a dispatch is queued or running
+	up:     bool, // the pool runs (reader_stop stops it)
+	window: ^platform.Window, // woken when the mailbox has something (nil: a test reads it itself)
+	mutex:  sync.Mutex,
+	stop:   bool,
+	dir:    string, // the store's directory (heap)
 
 	// Requests coalesced by the reader before it starts a turn.
 	reload_asked:   bool,
@@ -158,7 +154,6 @@ Reader :: struct {
 	// the mailbox (guarded by `mutex`)
 	failure:    string,
 	failed:     bool,
-	snapshot:   ^ui.Tree_Order, // the snapshot order ready to show
 	list:       History_List,
 	has_list:   bool,
 	view:       History_View,
@@ -169,7 +164,6 @@ Reader :: struct {
 
 	// the job's own
 	store:   history.Store,
-	order:   ^ui.Tree_Order, // immutable once published; the reader frees the row labels at shutdown
 	started: bool, // the store was opened (or failed to)
 	opened:  bool,
 	lowered: collections.Array(string), // each entry's preview in lower case (the search's short words)
@@ -207,10 +201,10 @@ Reader_Request :: struct {
 
 // Starts the reader on the store of `dir`: it opens it on its thread and puts the first list in the mailbox (or why
 // it cannot be opened).
-reader_start :: proc(r: ^Reader, window: ^platform.Window, dir: string, options: Reader_Options = {}) {
-	heap     := os.heap_allocator()
-	r.window  = window
-	r.options = options
+reader_start :: proc(r: ^Reader, window: ^platform.Window, dir: string, startup_args: []string = nil) {
+	heap    := os.heap_allocator()
+	r.window = window
+	r.startup_args = startup_args
 	r.dir     = strings.clone(dir, heap) or_else ""
 	r.forgets = collections.array_make(Reader_Forget, 0, heap)
 	r.pins    = collections.array_make(Reader_Pin, 0, heap)
@@ -316,7 +310,7 @@ reader_job :: proc(r: ^Reader, j: Job) {
 
 @(private = "file")
 job_clone :: proc(j: Job, heap: Allocator) -> Job {
-	own := Job {kind = j.kind, id = j.id}
+	own := Job {kind = j.kind, id = j.id, key = j.key}
 	if j.ids != nil { own.ids, _ = memory.make_slice(u64, len(j.ids), heap); copy(own.ids, j.ids) }
 	own.path    = strings.clone(j.path, heap) or_else ""
 	own.handler = strings.clone(j.handler, heap) or_else ""
@@ -331,7 +325,6 @@ reader_take :: proc(r: ^Reader, wait: bool = true) -> (out: Reader_Results) {
 	defer sync.unlock(&r.mutex)
 	out.failure, out.failed    = r.failure, r.failed
 	r.failure, r.failed        = "", false
-	out.snapshot, r.snapshot   = r.snapshot, nil
 	out.list, out.has_list     = r.list, r.has_list
 	r.list, r.has_list         = {}, false
 	out.view, out.has_view     = r.view, r.has_view
@@ -372,6 +365,7 @@ history_list_free :: proc(l: ^History_List) {
 history_view_free :: proc(v: ^History_View) {
 	collections.destroy(&v.shown)
 	collections.destroy(&v.ids)
+	ui.fixed_rows_destroy(&v.fixed)
 	v^ = {}
 }
 
@@ -489,8 +483,6 @@ reader_dispatch :: proc(data: rawptr) {
 // Only the reader's thread owns the store and the query it last used.
 @(private = "file")
 reader_close :: proc(r: ^Reader) {
-	if r.order != nil { snapshot_order_free(r.order) }
-
 	for s in collections.to_slice(&r.lowered) { memory.free(s, context.allocator) }
 
 	collections.destroy(&r.lowered)
@@ -502,31 +494,16 @@ reader_close :: proc(r: ^Reader) {
 @(private = "file")
 reader_open :: proc(r: ^Reader) {
 	r.started = true
-	ok: bool
-	why: string
-	#if target.OS != .Windows {
-		if r.options.snapshot_only {
-			ok, why = history.open_snapshot(&r.store, r.dir, missing_is_empty = true)
-		} else {
-			ok, why = history.open(&r.store, r.dir)
-		}
-	} else {
-		ok, why = history.open(&r.store, r.dir)
-	}
+	#if target.OS == .Darwin { ok, why := history.open_reader(&r.store, r.dir) }
+	else { ok, why := history.open(&r.store, r.dir) }
 	r.opened = ok
-	if ok && r.options.snapshot_only {
-		r.order = snapshot_order_make(history.entries_slice(&r.store))
-		sync.lock(&r.mutex)
-		r.snapshot = r.order
-		sync.unlock(&r.mutex)
-	} else if ok {
+	if ok {
 		reader_lower(r)
 		r.serial = 1
 		reader_publish(r, true, r.selected)
 	} else {
-		message := r.options.snapshot_only ?history_row_label(why): why
 		sync.lock(&r.mutex)
-		r.failure, r.failed = strings.clone(message, context.allocator) or_else "", true
+		r.failure, r.failed = strings.clone(why, context.allocator) or_else "", true
 		sync.unlock(&r.mutex)
 	}
 	if r.window != nil { platform.wake(r.window) }
@@ -558,7 +535,7 @@ reader_turn :: proc(r: ^Reader) -> bool {
 		collections.ordered_remove(&r.jobs, 0)
 	}
 	woke := false
-	if r.opened && !r.options.snapshot_only && !stopping {
+	if r.opened && !stopping {
 		list_changed := false
 
 		for f in forgets {
@@ -579,10 +556,25 @@ reader_turn :: proc(r: ^Reader) -> bool {
 		}
 
 		if reload {
-			history.reload(&r.store)
-			reader_lower(r)
-			r.version    = version
-			list_changed = true
+			#if target.OS == .Darwin { reloaded, why := history.reload_reader(&r.store) }
+			else {
+				#if target.OS == .Windows {
+					history.reload(&r.store)
+					reloaded, why := true, ""
+				} else { reloaded, why := history.reload(&r.store) }
+			}
+			if reloaded {
+				reader_lower(r)
+				r.version    = version
+				list_changed = true
+			} else {
+				log.errorf("papier: the history cannot be refreshed: {}", why)
+				sync.lock(&r.mutex)
+				memory.free(r.failure, context.allocator)
+				r.failure = strings.clone(i18n.tr("The history could not be refreshed"), context.allocator) or_else ""
+				sync.unlock(&r.mutex)
+				woke = true
+			}
 		}
 		if has_query {
 			memory.free(r.current.text, context.allocator)
@@ -608,12 +600,15 @@ reader_turn :: proc(r: ^Reader) -> bool {
 		memory.free(query.text, context.allocator)
 	}
 	if has_job {
-		d := reader_run_job(r, &job)
-		job_free(&job)
-		sync.lock(&r.mutex)
-		_ = collections.append(&r.done, d)
-		sync.unlock(&r.mutex)
-		woke = true
+		defer job_free(&job)
+		// After Quit there is nobody to receive a read or start a pending desktop action.
+		if target.OS != .Darwin || !stopping || job.kind == .Write || job.kind == .Save_As {
+			d := reader_run_job(r, &job)
+			sync.lock(&r.mutex)
+			_ = collections.append(&r.done, d)
+			sync.unlock(&r.mutex)
+			woke = true
+		}
 	}
 	if woke && r.window != nil { platform.wake(r.window) }
 	memory.free_all(context.temp_allocator)
@@ -693,6 +688,7 @@ reader_view :: proc(r: ^Reader, keep: u64) -> History_View {
 		_ = collections.append(&v.ids, e.id)
 	}
 
+	v.fixed, _ = ui.fixed_rows_prepare(collections.to_slice(&v.ids), allocator = heap)
 	return v
 }
 
@@ -839,15 +835,11 @@ entry_file :: proc(r: ^Reader, e: ^history.Entry) -> (path: string, ok: bool) {
 reader_run_job :: proc(r: ^Reader, j: ^Job) -> (d: Job_Done) {
 	d.kind, d.id = j.kind, j.id
 	switch j.kind {
-	case .Restore:
-		#if target.OS != .Windows {
-			if r.options.snapshot_only do return reader_restore(r, j.id)
-		}
 	case .Write:
 		if i := strings.last_index_any(j.path, "/\\"); i > 0 { fsx.make_dirs(j.path[:i]) }
 		d.ok = fsx.write_atomic(j.path, j.data)
 	case .Read_Prefs:
-		_, _ = prefs_open(&d.prefs, nil)
+		_, _ = prefs_open(&d.prefs, r.startup_args)
 		d.ok = true
 	case .Open_Url:
 		d.ok = platform.open_url(j.text)
@@ -859,6 +851,10 @@ reader_run_job :: proc(r: ^Reader, j: ^Job) -> (d: Job_Done) {
 		if !r.opened { d.message = strings.clone(i18n.tr("The history cannot be read"), context.allocator) or_else ""; break }
 		e := reader_entry(r, j.id)
 		if e == nil { d.message = strings.clone(i18n.tr("The entry is gone"), context.allocator) or_else ""; break }
+		if key, known := j.key.?; known && e.key != key {
+			d.message = strings.clone(i18n.tr("The entry changed. Choose it again."), context.allocator) or_else ""
+			break
+		}
 		reader_entry_job(r, j, e, &d)
 	case .Join:
 		if !r.opened do break
@@ -929,5 +925,8 @@ reader_entry_job :: proc(r: ^Reader, j: ^Job, e: ^history.Entry, d: ^Job_Done) {
 			if path, ok := entry_file(r, e); ok { _ = collections.append(&data.files, strings.clone(path, context.allocator) or_else "") }
 		}
 		d.ok = !platform.drag_data_empty(data^)
+		#if target.OS == .Darwin {
+			if !d.ok { d.message = strings.clone(i18n.tr("This entry cannot be dragged. Copy it instead."), context.allocator) or_else "" }
+		}
 	}
 }

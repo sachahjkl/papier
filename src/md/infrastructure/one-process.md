@@ -21,6 +21,25 @@ never closed. The toolkit marks the window closed when the request comes; `host_
   its window frozen and its memory growing by tens of megabytes a second. `papiertool live` closes the window through
   sway (`swaymsg kill`) and checks that it hides and comes back.
 
+On Linux and Windows, quit closes the UI post queues before detaching Setup on the UI thread. The shutdown worker
+finishes Setup on that same Install object. Launch the installed copy only after the watcher releases the instance.
+
+The startup worker must obtain the chores pool before preparing DevTools or starting profile services. If the pool
+is unavailable, startup releases the instance claim without opening a window. This prevents a pool startup retry
+on the interface thread. A production build can open the window with no DevTools server.
+
+Papier owns every prepared server. After the window opens, the interface thread submits startup once. The chores
+read the environment and start the loopback transport. A prepared server does not mean the endpoint is ready.
+
+On all platforms, detach DevTools from the live history window state after the last build. This releases its edits
+and accessibility capture before the window closes. If the window never opens, detach without a state. The shutdown
+worker takes sole ownership of the server and finishes it before stopping the chores. This order also covers a
+refused submission or quit while the transport starts.
+
+The DevTools shutdown fixtures call `tasks.run_startup` from a fresh worker. Earlier offscreen frames mark the test
+runner as an interface thread for its lifetime, so startup on that thread depends on test order. Keep window setup,
+submission and shutdown on the runner because Darwin shutdown must run on the AppKit main thread.
+
 ## The second start
 
 A second `papier` takes the instance name (`trame:instance`: a lock file and a Unix socket in `$XDG_RUNTIME_DIR`), finds it
@@ -31,6 +50,8 @@ global key of its own.
   a silent one ends the wait at once. papier keeps no wait of its own: no command needs a shorter one.
 - An installer's `--status` and `--quit` are the toolkit's `instance.running` and `instance.quit`: the running papier
   takes the toolkit's quit message as its own Quit.
+- A reload reads the current preference file and reapplies the resident's startup overrides in both workers.
+  The second process can change the file; its command-line overrides belong only to its own run.
 
 ## What the shortcut does
 
@@ -58,24 +79,36 @@ toggle, reload, quit). Both are in order: a hide then a show that come between t
 
 ## The macOS window
 
-On macOS, the history window uses Trame's instance key for the path to the history directory.
-Use Trame's launch argument parser before selecting a command. An invalid process serial must reach
-the usage diagnostic instead of opening the user's history.
-A joined startup worker resolves the full history path and claims the name or forwards the launch.
-It prepares the catalogue once for the current system language. AppKit opens the window on the main thread.
-The startup worker leaves the claimed name and path in stable memory for the session worker.
-If AppKit cannot open the window, the session worker releases the claim before the process exits.
-Otherwise the session worker starts the instance service and the snapshot reader while AppKit pumps events.
-The window can show its loading state before the reader is ready. It reads the mailbox only after the worker publishes readiness.
-A second launch for that path raises the window without replacing its selection or reopening the snapshot.
-Ignore the legacy process serial number that LaunchServices can put before the app's arguments.
-macOS does not start a clipboard watcher.
+Parse LaunchServices arguments before choosing a command. An invalid process serial reaches the usage diagnostic.
+AppKit opens the common host on the main thread. A second launch raises a visible history window without changing
+its search or selection. Dock reactivation opens the hidden history when no window is visible or minimized.
+AppKit restores a minimized window. Closing either window hides only that window.
 
-On close, take the window off screen and release its borrow of the snapshot order. The session worker
-then stops the reader, finishes any accepted restore and releases the instance name. A late result has
-no window to update. AppKit continues to pump events until the worker releases its references.
-Drain queued font completions after stopping the instance service so Trame can destroy the host without
-waiting for font jobs or processing a late launch.
+The instance name uses the data directory's device and inode. Paths with different spellings to the same directory
+must share a writer. Each launch that can become the resident claims this name before any profile writer starts.
+Public `list`, `get` and `copy` open a read-only snapshot and never claim the profile. Explicit `copy` uses the private
+clipboard helper only after it finds a restorable entry. A resident starts recording from a change-count baseline.
+
+Trame consumes the claim even when starting the command server fails. Start the checked server before any profile
+writer opens. Its handler refuses admission until the writer and application queues are ready. A successful response
+means the command entered the queue, not that it ran. Malformed commands, a full queue and a stopping resident must
+refuse admission, with no retry of a rejected command.
+
+Quit closes admission before the final save. The writer cancels automatic capture and commits commands already
+accepted, including local edits that still wait in the window's inbox. The reader finishes its pending file writes.
+It cancels pending reads and desktop actions. The main thread closes menus, retires panels and closes every host's post
+queue before it starts a shutdown worker. The worker joins producers and discards queued callbacks before the main
+thread detaches any host. AppKit can complete native work during this wait without drawing frames or running
+application callbacks.
+
+Each Darwin shutdown worker has one minute to finish. Final storage writes need more time than a command exchange.
+The history writer terminates and reaps its private clipboard helper before releasing its references.
+If the shutdown worker cannot start, Papier reports the failure and exits.
+On expiry after admission, Trame exits the process with code 124.
+Both failures leave live worker dependencies in place until the process exits.
+
+Keep the profile claim through SQLite close, the final preference and view writes, and the end of the crash session.
+Keep the handler's memory alive until Trame completes the server stop.
 
 ## Updates
 

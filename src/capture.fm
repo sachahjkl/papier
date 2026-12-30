@@ -22,6 +22,7 @@ SECRET_HINT_MIME :: "x-kde-passwordManagerHint"
 
 Capture_Options :: struct {
 	text, html, image, files: bool,
+	paused:         bool,
 	ignore_secrets: bool,
 	ignore_mimes:   []string, // a selection that offers one of these is not recorded
 }

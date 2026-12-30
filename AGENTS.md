@@ -1,6 +1,6 @@
 # papier
 
-A clipboard manager for Linux (Wayland) and Windows, in Formula, on the `ext/trame` submodule (Trame, collections `trame` and `vendor`).
+A clipboard manager for Linux (Wayland), Windows and macOS, in Formula, on the `ext/trame` submodule (Trame, collections `trame` and `vendor`).
 
 Read first: [README.md](README.md), [src/md/README.md](src/md/README.md), [docs/architecture.md](docs/architecture.md),
 [docs/development.md](docs/development.md).
@@ -16,7 +16,9 @@ Every step is a command of `tools/papiertool` (`help` lists them). Build it once
     formula build --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o && cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f build/papiertool.o
 
 - `./build/papiertool build [release]` builds `build/papier` (`build.sh` / `build.bat` are shortcuts).
-- `./build/papiertool check`: the changelog fragments and the roadmap, the scopes, the catalogues, the flake pin, `formula check` (Linux, Windows, and this tool), the unit tests, and a release build. `live`: the real program in a headless sway.
+- `./build/papiertool check`: the changelog fragments and the roadmap, the scopes, the catalogues, the flake pin,
+  `formula check` (Linux, Windows, macOS and this tool), the unit tests, and a release build.
+- `live`: the real program in a headless sway.
 - `shots` makes the pictures, `package` the release archive, `ship <patch|minor|major|x.y.z>` a release, `site build` the site, `changelog new` a fragment.
 - Linux: `nix develop` first (`flake.nix`). `nix build` builds the package.
 
@@ -25,7 +27,7 @@ Every step is a command of `tools/papiertool` (`help` lists them). Build it once
 - What more than one program needs goes in trame, generic, with its docs, test and changelog fragment; papier then
   points to the toolkit's new tag.
 - A preference is a `config.Def` in `src/settings.fm` with its line in `docs/configuration.md` (a test checks it).
-- Tests never read or write the person's clipboard or desktop: `live` and `shots` run in a sway of their own.
+- Tests never read or write the person's clipboard or desktop. The macOS desktop checks use a synthetic pasteboard on the hosted runner.
 - Automation is a command of `tools/papiertool`, never a shell, batch, PowerShell, Python or Node script.
 - Comments and commit messages are in English. Comments say why.
 - Commits: author and committer `sachahjkl <sacha@sacha.house>`, no attribution trailer, no session link.

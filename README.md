@@ -22,6 +22,7 @@ One small native program, written in [Formula](https://github.com/sachahjkl/form
 - **Fast to reach**: one process per session; `papier toggle` on a key (Linux) or Ctrl+Shift+ù (Windows) shows the window,
   the newest entry selected, the keyboard in the search.
 - **Windows**: papier shows the system's clipboard history (the one Win+V shows) with its search, filters and menus.
+- **macOS**: Papier records new copies in its own history. Open the history with Control+Shift+V.
 - **Search as you type**, filters (All, Text, Images, Files, Pinned), Enter to paste into the program you were in
   (Ctrl+V pressed for it; or only copy), Alt+1…9 for the first nine.
 - **Pinned entries** stay whatever the limits.
@@ -46,7 +47,7 @@ One small native program, written in [Formula](https://github.com/sachahjkl/form
 
 ## Install
 
-Papier needs a Wayland compositor with data-control (Hyprland, Sway, KDE Plasma 6.2+, river, niri, labwc, Wayfire…),
+On Linux, Papier needs a Wayland compositor with data-control (Hyprland, Sway, KDE Plasma 6.2+, river, niri, labwc, Wayfire…),
 Vulkan and fontconfig. GNOME has no data-control: papier cannot watch the clipboard there.
 
 **The archive** (Linux x64), from the [releases](https://github.com/sachahjkl/papier/releases/latest):
@@ -71,6 +72,8 @@ hl.bind("SUPER + V", hl.dsp.exec_cmd("papier toggle"))
 ```
 
 Sway, older Hyprland, KDE and NixOS: [docs/desktop.md](docs/desktop.md).
+
+For Apple Silicon and macOS 13 or later, see the [development build](docs/development.md#macos-development-build).
 
 ## Use
 

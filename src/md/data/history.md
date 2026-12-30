@@ -14,16 +14,16 @@ One SQLite database, `history.db`, in WAL mode. SQLite is linked into papier: it
 
 ## Decisions
 
-- **Read-only snapshot on macOS.** A read transaction keeps the list, representations and blobs on the
-  same database version. The window holds one snapshot until it closes. It treats a missing history as
-  empty and shows SQLite errors separately. It never creates a database, imports old data or updates
-  history after a restore.
-
-- **One writer.** The watcher is the only writer. The reader and the decoder read through connections of their own; WAL
-  lets them read while it writes.
+- **One writer.** On macOS and Linux, the watcher is the only writer. The reader and the decoder read through their
+  own connections. WAL lets them read while the watcher writes. On macOS the pasteboard helper owns no store.
 - **One transaction per change.** A copy, an edit, a removal, a trim: each is one transaction, so another connection sees
   the old list or the new one, never half of one. After each, the watcher bumps a version; the window asks the reader
   for the list again when the version moves.
+- **Pause and pending captures.** Publishing new settings advances the capture revision without waiting for SQLite.
+  An admitted macOS reload advances it too. The writer takes a new baseline after it applies a reload.
+  In SQLite's commit hook, the writer atomically checks the same revision before authorizing commit.
+  A pause that advances the revision first makes the writer roll back. A capture authorized first can still complete
+  after a pause. Holding a lock across SQLite to delay the pause would block the interface.
 - **Two opens of a new file.** The watcher and the reader open the history together at the start; on a new file both
   make its schema. The switch to WAL fails at once in the second connection (SQLite calls no busy handler there): it is
   tried again for `BUSY_WAIT_MS`. The schema is one `BEGIN IMMEDIATE` transaction, which waits for the write lock;

@@ -1,5 +1,6 @@
 #+build !windows
 #+build !linux
+#+build !darwin
 #module papier
 
 // The resident watcher needs a clipboard monitor that can reject private offers before it reads any data.

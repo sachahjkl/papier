@@ -1,245 +1,322 @@
 #+build darwin
 #module papier
 
-#import "std:memory"
+fmt :: #import "std:format"
+#import "std:log"
 #import "std:os"
-#import "std:strings"
-#import "std:sync"
-threads :: #import "std:threads"
-cli :: #import "trame:cli"
+time :: #import "std:temporal"
+config :: #import "trame:config"
+#import "trame:fsx"
 #import "trame:host"
 i18n :: #import "trame:i18n"
-instance :: #import "trame:instance"
+prefs_page :: #import "trame:prefs_page"
 #import "trame:platform"
 tasks :: #import "trame:tasks"
 #import "trame:ui"
 
-@(private)
-Snapshot_Application :: struct {
-	shared:     host.Shared,
-	main:       host.Host,
-	service:    host.Instance_Service,
-	window:     Snapshot_Window,
-	menu_entry: Maybe(u64),
-	menu_language: u32,
-	menu_installed, menu_disabled: bool,
-	worker:    ^threads.Thread,
-	directory: string, // Owned by the session worker once it starts.
-	language:  ^i18n.Language,
-	owner:     instance.Owner, // Claimed during startup, then consumed by the session worker.
-	request:   sync.Futex,
-	status:    Atomic(Snapshot_Service_Status),
-}
+// Leave enough room for both the preference categories and their controls.
+PREFERENCES_SIZE :: [840, 620]
 
-@(private)
-Snapshot_Session_Request :: enum u32 { Pending, Open, Stop }
-
-@(private)
-Snapshot_Service_Status :: enum u8 { Starting, Ready, Failed }
-
-@(private)
-Snapshot_Startup :: struct {
-	app:       ^Snapshot_Application,
-	directory: string, // Explicit history path for isolated sessions. Empty uses the user's data directory.
-	result:    Snapshot_Startup_Result,
-}
-
-@(private)
-Snapshot_Startup_Result :: enum u8 { No_Directory, First, Forwarded, Unavailable, Worker_Failed }
-
-// Give the list enough room for several copies and the restore result in the default window.
 @(private = "file")
-SNAPSHOT_WINDOW_SIZE :: [720, 480]
+DARWIN_SHOW_HISTORY :: "show_history"
 
-// Check shutdown completion within this interval even if no native event arrives.
-@(private = "file") SNAPSHOT_CLOSE_PUMP_MS :: 50
+@(private = "file")
+History_Menu_Item :: struct { group: platform.Menu_Group, action: Action }
 
-darwin_history_window :: proc() -> cli.Exit {
-	app := memory.new(Snapshot_Application, context.allocator) or { return .Failed }
-	defer memory.free(app, context.allocator)
-	startup := Snapshot_Startup {.app}
-	if !tasks.run_startup(darwin_snapshot_prepare, &startup) {
-		errln("papier: cannot start the history startup worker")
-		return .Failed
+@(private = "file")
+HISTORY_MENU := History_Menu_Item.[
+	{.Application, .Settings},
+	{.File, .Open}, {.File, .Save_As},
+	{.Edit, .Copy}, {.Edit, .Copy_Plain}, {.Edit, .Edit}, {.Edit, .Pin}, {.Edit, .Remove}, {.Edit, .Clear_History},
+	{.View, .Filter_All}, {.View, .Filter_Text}, {.View, .Filter_Images}, {.View, .Filter_Files}, {.View, .Filter_Pinned},
+	{.View, .Toggle_Markdown_Source},
+	{.Help, .Shortcuts},
+]
+
+darwin_resident_start :: proc(app: ^App) {
+	_ = platform.set_clipboard_source(app.main.win, DARWIN_CLIP_SOURCE)
+	if !platform.set_resident_window(app.main.win) { log.error("papier: cannot register the resident window") }
+	darwin_menu_update(app)
+}
+
+darwin_resident_poll :: proc(app: ^App) {
+	if platform.take_resident_quit(app.main.win) { app.quit = true; return }
+	if platform.take_resident_reopen(app.main.win) { app_show(app) }
+	if app.history_failed do return
+	previous := app.capture_status
+	switch watcher_capture_status(&app.watcher) {
+	case .Starting: app.capture_status = i18n.tr("Starting clipboard recording…")
+	case .Paused: app.capture_status = i18n.tr("Clipboard recording is paused")
+	case .Unavailable: app.capture_status = i18n.tr("Clipboard recording is unavailable")
+	case .Recording: app.capture_status = ""
 	}
-	switch startup.result {
-	case .No_Directory:
-		errln("papier: no history directory")
-		return .Failed
-	case .Forwarded: return .Done
-	case .Unavailable:
-		errln("papier: the history window does not answer")
-		return .Failed
-	case .Worker_Failed:
-		errln("papier: cannot start the history session worker")
-		return .Failed
-	case .First:
-	}
-	defer _ = threads.destroy(app.worker)
+	if app.capture_status != previous { host.host_settle(&app.main) }
 
-	platform.set_app_id(APP_NAME)
-	i18n.use(app.language)
-	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = SNAPSHOT_WINDOW_SIZE, integrated_title = true }, darwin_snapshot_build, app) {
-		darwin_snapshot_request(app, .Stop)
-		return .Failed
+	if result := watcher_take_copy_result(&app.watcher); result != .None {
+		hide := app.copy_pending && app.copy_hide
+		app.copy_pending, app.copy_hide = false, false
+		switch result {
+		case .Copied:
+			announce(app, i18n.tr("Copied. Press Command-V to paste."))
+			if hide { app_hide(app) }
+		case .Missing: say(app, i18n.tr("The entry is no longer available"))
+		case .Unsupported: say(app, i18n.tr("This entry contains clipboard data that macOS cannot restore"))
+		case .Unavailable: say(app, i18n.tr("The clipboard could not be written"))
+		case .None:
+		}
+		host.host_settle(&app.main)
 	}
-	defer host.host_close(&app.main)
-	ui.set_app_look(&app.shared.theme, HISTORY_LOOK)
-	// The host opens a transparent surface. Keep the desktop from showing through the history.
-	app.main.background   = ui.theme_lookup(&app.shared.theme, {}, "background")
-	app.main.background.a = 1
-	defer {
-		// A posted launch must never raise the window after it goes off screen.
-		snapshot_window_close(&app.window)
-		app.main.win.on_frame = nil
-		platform.hide_window(app.main.win)
-		ui.post_close(&app.main.state)
-		darwin_snapshot_request(app, .Stop)
+	result := watcher_take_edit_result(&app.watcher)
+	if result != .None {
+		if result == .Saved && app.edit.active && app.edit.saving && app.edit.saved_generation == app.edit.generation && app.edit.saved_text == ui.text_edit_string(&app.edit.area) { edit_end(app) }
+		edit_save_finished(app)
+		switch result {
+		case .Saved: announce(app, i18n.tr("Saved"))
+		case .Missing: say(app, i18n.tr("The entry is no longer available"))
+		case .Unavailable: say(app, i18n.tr("The history could not be written"))
+		case .None:
+		}
+		host.host_settle(&app.main)
+	}
 
-		for {
-			if threads.is_done(app.worker) {
-				_ = ui.drain_posts(&app.main.state)
-				if sync.wait_group_count(&app.main.state.font_jobs) == 0 do break
-			}
-			_ = platform.poll_events(app.main.win, true, SNAPSHOT_CLOSE_PUMP_MS)
-			_ = platform.take_paint_request(app.main.win)
+	history_result := watcher_take_history_result(&app.watcher)
+	if history_result == .None do return
+	switch history_result {
+	case .Pinned: announce(app, i18n.tr("Pinned"))
+	case .Unpinned: announce(app, i18n.tr("Unpinned"))
+	case .Removed: announce(app, i18n.tr("Removed"))
+	case .Cleared: announce(app, i18n.tr("Cleared unpinned entries"))
+	case .Nothing_To_Clear: say(app, i18n.tr("There are no unpinned entries to clear"))
+	case .Missing: say(app, i18n.tr("The entry is no longer available"))
+	case .Unavailable: say(app, i18n.tr("The history could not be written"))
+	case .None:
+	}
+	host.host_settle(&app.main)
+}
+
+darwin_queue_copy :: proc(app: ^App, command: Command, hide: bool) -> bool {
+	if app.copy_pending {
+		say(app, i18n.tr("Wait for the current copy to finish"))
+		return false
+	}
+	app.copy_pending, app.copy_hide = true, hide
+	watcher_send(&app.watcher, command)
+	return true
+}
+
+darwin_prepare_fonts :: proc(app: ^App) {
+	path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF)
+	if path == "" do return
+	app.emoji_data, _ = fsx.read_all(path, os.heap_allocator())
+}
+
+darwin_theme :: proc(app: ^App) {
+	background  := ui.theme_lookup(&app.shared.theme, {}, "background")
+	background.a = 1
+	app.main.background, app.preferences.background = background, background
+	if app.preferences.win != nil { platform.set_dark_title(app.preferences.win, !app.theme_shown.light) }
+}
+
+darwin_window_step :: proc(app: ^App) {
+	if app.quit do return
+	darwin_menu_drain(app, app.main.win)
+	if app.quit do return
+	preferences := &app.preferences
+	if app.preferences_due {
+		app.preferences_due = false
+		darwin_preferences_show(app)
+	}
+	if preferences.win != nil && !preferences.hidden {
+		ui.style_follow(&preferences.state, &app.main.state)
+		host.host_set_title(preferences, i18n.tr("Settings"))
+		host.host_frame(preferences)
+		darwin_menu_drain(app, preferences.win)
+		if app.preferences_hide {
+			app.preferences_hide = false
+			host.host_hide(preferences)
+			if !app.hotkey_held && app.shortcut_problem == "" { app_shortcut(app) }
 		}
 	}
-
-	darwin_snapshot_menu(app)
-	host.host_show(&app.main)
-	darwin_snapshot_request(app, .Open)
-
-	for !platform.is_closed(app.main.win) {
-		host.host_frame(&app.main)
-		if app.status.load(.Acquire) == .Failed do return .Failed
-		darwin_snapshot_after_frame(app)
-		if !platform.is_closed(app.main.win) { host.hosts_wait({ &app.main }) }
-	}
-
-	return .Done
-}
-
-@(private)
-darwin_snapshot_prepare :: proc(data: rawptr) {
-	startup   := (^Snapshot_Startup)(data)
-	app       := startup.app
-	heap      := os.heap_allocator()
-	directory := startup.directory != "" ? (strings.clone(startup.directory, heap) or_else ""): history_dir(true, heap)
-	if directory == "" {
-		startup.result = .No_Directory
-		return
-	}
-	defer if startup.result != .First { memory.free(directory, heap) }
-	name := instance.key(APP_NAME, directory)
-	outcome, owner := instance.acquire({.name, identity = directory}, instance.launch_encode({}))
-	switch outcome {
-	case .Forwarded:
-		startup.result = .Forwarded
-		return
-	case .Other_Instance, .Unresponsive:
-		startup.result = .Unavailable
-		return
-	case .First:
-	}
-
-	app.directory, app.owner = directory, owner
-	app.worker = threads.create_and_start_with_data(app, darwin_snapshot_session, context)
-	if app.worker == nil {
-		instance.owner_stop(&app.owner)
-		app.directory  = ""
-		startup.result = .Worker_Failed
-		return
-	}
-	app.language, _ = i18n.load(platform.system_language(context.temp_allocator), PROGRAM_CATALOGUES)
-	startup.result  = .First
-}
-
-@(private)
-darwin_snapshot_request :: proc(app: ^Snapshot_Application, request: Snapshot_Session_Request) {
-	app.request.store(u32(request), .Release)
-	sync.futex_signal(&app.request)
+	darwin_menu_update(app)
 }
 
 @(private = "file")
-darwin_snapshot_build :: proc(h: ^host.Host, _: host.Vec2) {
-	app := (^Snapshot_Application)(h.user)
-	snapshot_window_build(&app.window)
+darwin_preferences_show :: proc(app: ^App) {
+	preferences := &app.preferences
+	if preferences.win == nil {
+		options := host.Open_Options {title = i18n.tr("Settings"), size = PREFERENCES_SIZE, headless = platform.is_offscreen(app.main.win)}
+		if !host.host_open(preferences, &app.shared, options, darwin_preferences_build, app) {
+			say(app, i18n.tr("The Settings window cannot be opened"))
+			return
+		}
+		ui.set_views(&preferences.state, &app.views)
+		_ = platform.set_clipboard_source(preferences.win, DARWIN_CLIP_SOURCE)
+		app.licence.state, app.licence.options.owner = &preferences.state, preferences.win
+		preferences.params      = app_params
+		preferences.close_asked = proc(h: ^host.Host) { (^App)(h.user).preferences_hide = true }
+		darwin_theme(app)
+		darwin_menu_update(app, force = true)
+	}
+	if preferences.hidden { host.host_show(preferences) }
+	platform.raise_window(preferences.win)
+	host.host_settle(preferences)
 }
 
 @(private = "file")
-darwin_snapshot_menu :: proc(app: ^Snapshot_Application) {
+darwin_preferences_build :: proc(h: ^host.Host, _: host.Vec2) {
+	app := (^App)(h.user)
+	if (!app.visible || platform.is_minimized(app.main.win)) && prefs_page.themes_file_poll(&app.themes_file, &h.state) {
+		host.host_settle(h)
+	}
+	if ui.views_frame(&app.views) {
+		app_shortcut_follow(app)
+		if !ui.views_hold_keys(&app.views) && prefs_page.escape_leaves(&app.settings_page) { app.preferences_hide = true }
+		settings_build(app)
+	}
+}
+
+@(private = "file")
+darwin_menu_scope :: proc(app: ^App) -> bool {
+	return app.visible && !app.hide_due && !app.quit && !app.edit.active && !app.about_open &&
+	app.confirm_action == nil && !ui.palette_is_open(&app.palette, &app.views) && !ui.shortcuts_sheet_is_open(&app.sheet, &app.views) &&
+	!app.menu.open_with.choosing && app.save_id == 0 && !platform.is_minimized(app.main.win)
+}
+
+darwin_menu_id :: proc(action: Action, generation: u64) -> string {
+	if ACTIONS[action].scope == .Window do return ACTIONS[action].id
+	return fmt.temp("{}:{}", ACTIONS[action].id, generation)
+}
+
+@(private = "file")
+darwin_menu_update :: proc(app: ^App, force: bool = false) {
 	if platform.is_offscreen(app.main.win) do return
-	entry, valid := snapshot_restore_entry(&app.window).?
-	language     := i18n.version()
-	disabled     := !valid
-	if !app.menu_installed || app.menu_disabled != disabled || app.menu_language != language {
-		item := platform.Menu_Command {
-			menu = .File, command = SNAPSHOT_RESTORE.id, title = i18n.tr(SNAPSHOT_RESTORE.label), .disabled,
+	scope      := darwin_menu_scope(app)
+	key        := can_act_key(app)
+	entry      := selected_id(app)
+	language   := i18n.version()
+	generation := app.menu_generation + 1
+	if !force && app.menu_generation != 0 && app.menu_scope == scope && app.menu_actions == key &&
+	app.menu_entry == entry && app.menu_language == language && app.menu_filter == app.filter &&
+	app.menu_key_version == app.keymap.version do return
+
+	items: [len(HISTORY_MENU) + 1]platform.Menu_Command
+
+	for item, index in HISTORY_MENU {
+		command := ACTIONS[item.action]
+		global  := command.scope == .Window
+		items[index] = {
+			menu = item.group, title = i18n.tr(command.label), command = darwin_menu_id(item.action, generation),
+			disabled = !global && (!scope || !action_enabled(app, item.action)),
+			checked  = item.action == FILTER_ACTIONS[app.filter],
 		}
-		item.key, item.mods = ui.command_menu_key(SNAPSHOT_RESTORE)
-		if !platform.set_menu_commands(app.main.win, { item }) do return
-		app.menu_installed, app.menu_disabled, app.menu_language = true, disabled, language
+		#partial switch item.action {
+		case .Copy: items[index].title = i18n.tr("Copy History Entry")
+		case .Settings: items[index].title = fmt.temp("{}…", items[index].title)
+		}
+		items[index].key, items[index].mods = ui.command_menu_key(command, &app.keymap)
 	}
-	app.menu_entry = valid ?Maybe(u64)(entry): nil
+
+	items[len(HISTORY_MENU)] = {menu = .Window, title = i18n.tr("Show the history"), command = DARWIN_SHOW_HISTORY}
+	if !platform.set_menu_commands(app.main.win, items) do return
+	if app.preferences.win != nil {
+		_ = platform.set_menu_commands(app.preferences.win, {items[0], items[len(HISTORY_MENU)]})
+	}
+	app.menu_generation, app.menu_actions, app.menu_entry, app.menu_scope, app.menu_language = generation, key, entry, scope, language
+	app.menu_filter, app.menu_key_version = app.filter, app.keymap.version
 }
 
+// Dispatch only after AppKit's outer event pump. A late menu item must never act on the replacement selection.
 @(private = "file")
-darwin_snapshot_after_frame :: proc(app: ^Snapshot_Application) {
-	h := &app.main
-	if platform.is_closed(h.win) do return
-	// A resize can draw inside the event pump. Take commands only after the outer frame returns.
-	defer memory.free_all(context.temp_allocator)
-
-	for {
-		command := platform.take_menu_command(h.win, context.temp_allocator)
+darwin_menu_drain :: proc(app: ^App, win: ^platform.Window) {
+	for !app.quit {
+		command := platform.take_menu_command(win, context.temp_allocator)
 		if command == "" do break
-		if snapshot_window_command(&app.window, command, app.menu_entry) { host.host_settle(h) }
+		if command == DARWIN_SHOW_HISTORY { app_show(app); continue }
+		if action, ok := darwin_menu_action(app, command, win == app.main.win).?; ok {
+			if action == .Shortcuts { app_show(app) }
+			action_run(app, action)
+			host.host_settle(&app.main)
+		} else if app.visible && !app.hide_due {
+			say(app, i18n.tr("That menu command is no longer available"))
+		}
 	}
-
-	if app.status.load(.Acquire) == .Ready && snapshot_window_receive(&app.window) { host.host_settle(h) }
-	darwin_snapshot_menu(app)
 }
 
+darwin_menu_action :: proc(app: ^App, command: string, from_history: bool) -> Maybe(Action) {
+	for item in HISTORY_MENU {
+		action := item.action
+		if command != darwin_menu_id(action, app.menu_generation) do continue
+		if ACTIONS[action].scope == .Window do return action
+		if !from_history || !app.menu_scope || !darwin_menu_scope(app) || app.menu_entry != selected_id(app) ||
+		app.menu_actions != can_act_key(app) || !action_enabled(app, action) do return nil
+		return action
+	}
+
+	return nil
+}
+
+darwin_release_views :: proc(app: ^App) {
+	close: ui.Storage_Close
+
+	for h := app.shared.hosts; h != nil; h = h.next { ui.file_pickers_destroy_begin(&h.state, &close) }
+
+	ui.palette_destroy_begin(&app.palette, &close)
+	ui.views_destroy_begin(&app.views, &close)
+	darwin_finish(proc(data: rawptr) { ui.storage_close_finish((^ui.Storage_Close)(data)) }, &close)
+}
+
+darwin_connect :: proc(app: ^App, work: tasks.Work, data: rawptr) {
+	window := app.main.win
+	frame  := window.on_frame
+	window.on_frame = nil
+	defer window.on_frame = frame
+	darwin_finish(work, data)
+}
+
+// Final database and preference writes have longer to finish than a command exchange.
+DARWIN_LIFECYCLE_LIMIT :: time.Minute
+
 @(private = "file")
-darwin_snapshot_session :: proc(data: rawptr) {
-	app := (^Snapshot_Application)(data)
-	defer memory.free(app.directory, os.heap_allocator())
+Darwin_Shutdown :: struct {
+	app:  ^App,
+	work: tasks.Work,
+	data: rawptr,
+}
 
-	request := Snapshot_Session_Request(app.request.load(.Acquire))
-
-	for request == .Pending {
-		sync.futex_wait(&app.request, u32(request))
-		request = Snapshot_Session_Request(app.request.load(.Acquire))
+// Hide the desktop surfaces and retire their admission on the main thread. The hosts still own the States.
+darwin_shutdown :: proc(app: ^App, work: tasks.Work, data: rawptr) {
+	for h := app.shared.hosts; h != nil; h = h.next {
+		h.win.on_frame = nil
+		ui.post_close(&h.state)
 	}
 
-	if request == .Stop {
-		instance.owner_stop(&app.owner)
-		return
+	platform.tray_destroy(app.tray)
+	app.tray = nil
+
+	for h := app.shared.hosts; h != nil; h = h.next {
+		_ = platform.set_menu_commands(h.win, nil)
+		platform.darwin_close_panels(h.win)
+		platform.hide_window(h.win)
 	}
 
-	// The service consumes the claim even when it fails to start.
-	owner    := app.owner
-	app.owner = {}
-	if !host.instance_serve(&app.service, &app.main, owner, nil) {
-		errln("papier: cannot serve the history window's instance")
-		app.status.store(.Failed, .Release)
-		platform.wake(app.main.win)
-		return
-	}
-	defer host.instance_serve_stop(&app.service)
-	reader_start(&app.window.reader, app.main.win, app.directory, {
-			snapshot_only = true,
-			write_clipboard = proc(content: platform.Clipboard_Content) -> bool {
-				return platform.clipboard_set(nil, content)
-			},
-		})
-	// Keep the instance name until the snapshot and any accepted restore are finished.
-	defer reader_stop(&app.window.reader)
-	app.status.store(.Ready, .Release)
-	platform.wake(app.main.win)
+	shutdown := Darwin_Shutdown {.app, .work, .data}
+	darwin_finish(proc(data: rawptr) {
+			shutdown := (^Darwin_Shutdown)(data)
+			shutdown.work(shutdown.data)
 
-	for app.request.load(.Acquire) != u32(Snapshot_Session_Request.Stop) {
-		sync.futex_wait(&app.request, u32(Snapshot_Session_Request.Open))
+			for h := shutdown.app.shared.hosts; h != nil; h = h.next {
+				if !ui.post_discard_closed(&h.state) {
+					errln("papier: the UI post queue is still open")
+					os.exit(1)
+				}
+			}
+		}, &shutdown)
+}
+
+// A refusal means the callback did not run. Do not detach resources that its producers still borrow.
+darwin_finish :: proc(work: tasks.Work, data: rawptr) {
+	if !platform.run_shutdown(work, data, DARWIN_LIFECYCLE_LIMIT) {
+		errln("papier: cannot start the lifecycle worker")
+		os.exit(1)
 	}
 }

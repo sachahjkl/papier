@@ -9,7 +9,9 @@
 //
 // Rich text is edited as its text: what is saved is text.
 
+#import "base:target"
 fmt :: #import "std:format"
+#import "std:memory"
 #import "std:strings"
 #import "std:text/utf8"
 i18n :: #import "trame:i18n"
@@ -20,11 +22,15 @@ lucide :: #import "trame:lucide"
 // The edit view's states: closed (not active, no pending), waiting for the entry's text from the reader (pending: the
 // entry's id), open (active). A wait ends open when the text comes, closed when the selection moves on (view_load).
 Edit :: struct {
-	active:  bool,
-	id:      u64, // the entry edited
-	pending: u64, // the entry whose edit waits for its text (0: none)
-	area:    ui.Text_Edit,
-	fresh:   bool, // the editor takes the keyboard at the next build
+	active:     bool,
+	id:         u64, // the entry edited
+	pending:    u64, // the entry whose edit waits for its text (0: none)
+	area:       ui.Text_Edit,
+	fresh:      bool, // the editor takes the keyboard at the next build
+	generation: u64, // A new editor does not consume an earlier session's save result.
+	saving:     bool,
+	saved_generation: u64,
+	saved_text:       string, // A reply closes the editor only if its text still matches the submitted text.
 }
 
 // Opens the edit view on the text of `e` (text and rich text), the selected entry: at once when the reader has loaded
@@ -36,6 +42,7 @@ edit_begin :: proc(app: ^App, e: ^history.Entry) {
 	ui.text_edit_set(&app.edit.area, app.loaded.text)
 	ui.text_edit_clear_history(&app.edit.area)
 	app.edit.active, app.edit.id, app.edit.fresh = true, e.id, true
+	app.edit.generation += 1
 }
 
 edit_end :: proc(app: ^App) {
@@ -49,7 +56,11 @@ edit_end :: proc(app: ^App) {
 edit_copy :: proc(app: ^App) {
 	text := ui.text_edit_string(&app.edit.area)
 	if strings.trim_space(text) == "" { say(app, i18n.tr("Nothing to copy")); return }
-	paste := app.settings.paste_on_select
+	#if target.OS == .Darwin {
+		if darwin_queue_copy(app, { verb = .Add_Text, .text }, app.settings.close_on_copy) { edit_end(app) }
+		return
+	}
+	paste := app_paste_on_select(app)
 	watcher_send(&app.watcher, {verb = .Add_Text, .text, .paste})
 	edit_end(app)
 	if app.settings.close_on_copy || paste { app_hide(app) } else { announce(app, i18n.tr("Copied")) }
@@ -58,9 +69,18 @@ edit_copy :: proc(app: ^App) {
 edit_save :: proc(app: ^App) {
 	text := ui.text_edit_string(&app.edit.area)
 	if strings.trim_space(text) == "" { say(app, i18n.tr("An empty entry is not saved: remove it instead")); return }
+	#if target.OS == .Darwin {
+		if app.edit.saving { say(app, i18n.tr("Wait for the current edit to finish saving")); return }
+		app.edit.saved_text = strings.clone(text, context.allocator) or { return }
+		app.edit.saving, app.edit.saved_generation = true, app.edit.generation
+	}
 	watcher_send(&app.watcher, {verb = .Replace_Text, id = app.edit.id, .text})
-	edit_end(app)
-	announce(app, i18n.tr("Saved"))
+	#if target.OS != .Darwin { edit_end(app); announce(app, i18n.tr("Saved")) }
+}
+
+edit_save_finished :: proc(app: ^App) {
+	memory.free(app.edit.saved_text, context.allocator)
+	app.edit.saved_text, app.edit.saving, app.edit.saved_generation = "", false, 0
 }
 
 // The keys of the edit view, taken before the editor sees them.

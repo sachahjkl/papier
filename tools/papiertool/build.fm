@@ -68,8 +68,8 @@ papier_build_commands :: proc() -> [3]toolbox.Command {
 		},
 		{
 			name  = "test",
-			usage = ": the unit tests of src and src/history",
-			run = test_cmd, checked = true,
+			usage = "[-desktop]: the unit tests of src and src/history, or the macOS CI pasteboard test",
+			run = test_cmd, checked = true, flags = {"desktop"},
 		},
 		{
 			name  = "check",
@@ -90,8 +90,12 @@ build_cmd :: proc(args: []string) -> cli.Exit {
 }
 
 @(private = "file")
-test_cmd :: proc(_: []string) -> cli.Exit {
-	return toolbox.ended(papier_test())
+test_cmd :: proc(args: []string) -> cli.Exit {
+	desktop := toolbox.has_flag(args, "desktop")
+	if desktop && (target.OS != .Darwin || os.get_env("PAPIER_DESKTOP_CI", context.temp_allocator) != "1") {
+		return toolbox.done("test -desktop requires the isolated macOS runner")
+	}
+	return toolbox.ended(papier_test(desktop))
 }
 
 @(private = "file")
@@ -161,7 +165,7 @@ test_env :: proc() -> []string {
 	return toolbox.env_with({"VK_ICD_FILENAMES"}, strings.concatenate([]string {"VK_DRIVER_FILES=", lvp}, context.temp_allocator) or_else "")
 }
 
-papier_test :: proc() -> bool {
+papier_test :: proc(desktop: bool = false) -> bool {
 	p := project()
 	if !papier_prepare(p) do return false
 	env    := test_env()
@@ -175,6 +179,11 @@ papier_test :: proc() -> bool {
 		defs := collections.array_make(string, 12, context.temp_allocator)
 		_     = collections.append_slice(&defs, toolbox.project_defines(p, target.OS, linked = false, lucide = lucide))
 		_     = collections.append(&defs, "TOOLKIT_BLOCKING_CHECK=true")
+		if desktop {
+			_   = collections.append(&defs, "TRAME_DARWIN_DESKTOP_TEST=true")
+			env = toolbox.env_with(nil, "FORMULA_TEST_FILTER=papier_darwin_desktop_")
+			if env == nil do return false
+		}
 		opts := toolbox.Formula_Build_Options {
 			pkg         = "src",
 			out         = exe,
@@ -189,6 +198,7 @@ papier_test :: proc() -> bool {
 		if !toolbox.formula_build_exe(opts, { echo = true }) do return false
 		if !toolbox.run({ exe }, { echo = true, .env }) do return false
 	}
+	if desktop do return true
 	// 2. src/history
 	{
 		exe  := fmt.temp("{}/test_src_history{}", toolbox.BUILD_DIR, toolbox.EXE_SUFFIX)

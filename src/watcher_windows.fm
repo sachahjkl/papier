@@ -134,7 +134,7 @@ watcher_apply :: proc(wt: ^Watcher, c: Command) {
 	case .Clear: _ = history.system_clear()
 	case .Reload:
 		prefs: config.Prefs
-		_, _ = prefs_open(&prefs, nil, context.temp_allocator)
+		_, _ = prefs_open(&prefs, wt.startup_args, context.temp_allocator)
 		settings_free(&wt.settings)
 		wt.settings = prefs_read(&prefs)
 		config.prefs_destroy(&prefs)

@@ -1,0 +1,214 @@
+#+build darwin
+#module papier
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "std:threads"
+cli :: #import "trame:cli"
+config :: #import "trame:config"
+#import "trame:fsx"
+instance :: #import "trame:instance"
+#import "trame:testkit"
+#import "trame:ui"
+#import "history"
+
+// These fixtures wait for local IPC and a writer with capture disabled.
+DARWIN_INSTANCE_TEST_BOUND :: 3 * time.Second
+
+@(test)
+history_darwin_launch_claims_and_recovers_the_profile :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			directory, error := os.make_directory_temp(fsx.temp_dir(), "papier-instance-", context.temp_allocator)
+			if !testing.expect_value(t, error, os.Error.None) do return
+			defer fsx.remove_tree(directory)
+			launch: Darwin_Launch
+			if !testing.expect_value(t, darwin_claim(&launch, "--hidden", directory), cli.Exit.Done) do return
+			defer memory.free(launch.directory, os.heap_allocator())
+			if !testing.expect(t, launch.start && launch.hidden) do return
+			defer instance.owner_stop(&launch.owner)
+			options, ready := darwin_instance_options(directory)
+			if !testing.expect(t, ready) do return
+			alias, found := darwin_instance_options(fmt.temp("{}/.", directory))
+			if !testing.expect(t, found) do return
+			testing.expect_value(t, alias.name, options.name)
+
+			watcher: Watcher
+			if !testing.expect(t, watcher_init_common(&watcher)) do return
+			defer watcher_free(&watcher)
+			watcher.server = instance.serve_start_checked(launch.owner, watcher_message, &watcher)
+			launch.owner   = {}
+			if !testing.expect(t, watcher.server != nil) do return
+			defer instance.serve_stop(watcher.server)
+			testing.expect(t, !instance.running(options), "a published endpoint refuses commands before the handler is ready")
+			watcher_open_admission(&watcher)
+			testing.expect(t, instance.running(options))
+
+			separate: Darwin_Launch
+			defer memory.free(separate.directory, os.heap_allocator())
+			defer instance.owner_stop(&separate.owner)
+			testing.expect_value(t, darwin_claim(&separate, "--hidden", fmt.temp("{}/separate", directory)), cli.Exit.Done)
+			testing.expect(t, separate.start, "a different profile takes its own claim")
+
+			second: Darwin_Launch
+			defer memory.free(second.directory, os.heap_allocator())
+			defer instance.owner_stop(&second.owner)
+			testing.expect_value(t, darwin_claim(&second, "", fmt.temp("{}/.", directory)), cli.Exit.Done)
+			testing.expect(t, !second.start, "a second launch forwards to the resident")
+			requests := watcher_take_commands(&watcher)
+			if testing.expect_value(t, len(requests), 1) { testing.expect_value(t, requests[0].command.verb, Verb.Show) }
+
+			watcher_close_admission(&watcher)
+			probe        := options
+			probe.wait_ms = -1 // One attempt must not take over a closing profile.
+			outcome, contender := instance.acquire(probe, transmute([]u8) string("show"))
+			testing.expect_value(t, outcome, instance.Outcome.Unresponsive)
+			instance.owner_stop(&contender)
+
+			instance.serve_stop(watcher.server)
+			watcher.server = nil
+			testing.expect_value(t, darwin_claim(&second, "toggle", directory), cli.Exit.Done)
+			testing.expect(t, second.start && !second.hidden, "a fresh launch recovers the released claim")
+		}, t)
+}
+
+@(test)
+history_darwin_checked_server_refuses_saturation_and_stop :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			directory, error := os.make_directory_temp(fsx.temp_dir(), "papier-admission-", context.temp_allocator)
+			if !testing.expect_value(t, error, os.Error.None) do return
+			defer fsx.remove_tree(directory)
+			options, ready := darwin_instance_options(directory)
+			if !testing.expect(t, ready) do return
+			outcome, owner := instance.acquire(options, nil)
+			if !testing.expect_value(t, outcome, instance.Outcome.First) do return
+			defer instance.owner_stop(&owner)
+			watcher: Watcher
+			if !testing.expect(t, watcher_init_common(&watcher)) do return
+			defer watcher_free(&watcher)
+			server := instance.serve_start_checked(owner, watcher_message, &watcher)
+			owner   = {}
+			if !testing.expect(t, server != nil) do return
+			defer instance.serve_stop(server)
+			watcher_open_admission(&watcher)
+
+			toggle := transmute([]u8) string("toggle")
+
+			for _ in 0..<DARWIN_PENDING_COMMAND_LIMIT {
+				if !testing.expect_value(t, instance.send(options, toggle), instance.Outcome.Forwarded) do return
+			}
+
+			rejected, contender := instance.acquire(options, toggle)
+			testing.expect_value(t, rejected, instance.Outcome.Unresponsive)
+			instance.owner_stop(&contender)
+			testing.expect(t, instance.running(options), "a ping does not consume queue space")
+			queued := watcher_take_commands(&watcher)
+			testing.expect_value(t, len(queued), DARWIN_PENDING_COMMAND_LIMIT)
+			testing.expect_value(t, instance.send(options, transmute([]u8) string("delete")), instance.Outcome.Unresponsive)
+			testing.expect_value(t, instance.send(options, toggle), instance.Outcome.Forwarded)
+			watcher.stop.store(true, .Release)
+			testing.expect_value(t, instance.send(options, toggle), instance.Outcome.Unresponsive)
+			testing.expect(t, !instance.running(options))
+			testing.expect_value(t, len(watcher_take_commands(&watcher)), 1)
+		}, t)
+}
+
+@(test)
+history_darwin_shutdown_flushes_the_writer_before_releasing_the_profile :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			directory, error := os.make_directory_temp(fsx.temp_dir(), "papier-flush-", context.temp_allocator)
+			if !testing.expect_value(t, error, os.Error.None) do return
+			defer fsx.remove_tree(directory)
+			options, ready := darwin_instance_options(directory)
+			if !testing.expect(t, ready) do return
+			outcome, owner := instance.acquire(options, nil)
+			if !testing.expect_value(t, outcome, instance.Outcome.First) do return
+			defer instance.owner_stop(&owner)
+			watcher: Watcher
+			watcher.server = instance.serve_start_checked(owner, watcher_message, &watcher)
+			owner = {}
+			if !testing.expect(t, watcher.server != nil) do return
+			defer instance.serve_stop(watcher.server)
+
+			// A cold snapshot and both blob readers must leave the database absent.
+			snapshot: history.Store
+			opened, why := history.open_snapshot(&snapshot, directory, missing_is_empty = true)
+			if !testing.expectf(t, opened, "the cold snapshot opens: {}", why) do return
+			history.close(&snapshot)
+			blob: history.Blob_Reader
+			MISSING_HASH :: u64(0)
+			testing.expect(t, history.blob_reader_read(&blob, directory, MISSING_HASH) == nil)
+			history.blob_reader_close(&blob)
+			testing.expect(t, history.blob_read_in(directory, MISSING_HASH) == nil)
+			_, status := os.stat(fmt.temp("{}/{}", directory, history.DB_FILE), context.temp_allocator)
+			if !testing.expect_value(t, status, os.Error.Not_Found) do return
+
+			// Seed a fixture while the claim is held, before the resident writer takes the connection.
+			seed: history.Store
+			opened, why = history.open(&seed, directory)
+			if !testing.expectf(t, opened, "the fixture store opens: {}", why) do return
+			ORIGINAL :: "original fixture"
+			EDITED :: "edited during quit"
+			id, added := history.add(&seed, text_reps(ORIGINAL), 0, .Text, ORIGINAL, now_ms())
+			history.close(&seed)
+			if !testing.expect(t, added) do return
+			prefs := config.prefs_make()
+			defer config.prefs_destroy(&prefs)
+			config.register(&prefs, PREF_DEFS)
+			config.register(&prefs, PREF_DEFS_SYSTEM)
+			if !testing.expect_value(t, config.set_bool(&prefs, "capture.enabled", false), config.Set_Error.None) do return
+			if !testing.expect(t, watcher_start(&watcher, nil, &prefs, directory)) do return
+			defer {
+				if watcher.thread != nil do watcher_stop(&watcher)
+				ui.chores_stop()
+			}
+			if !testing.expect(t, watcher_store_ready(&watcher)) do return
+			watcher_open_admission(&watcher)
+			pin := command_format({verb = .Pin, .id})
+			if !testing.expect_value(t, instance.send(options, transmute([]u8) pin), instance.Outcome.Forwarded) do return
+			if !testing.expect(t, instance.quit(options)) do return
+			deadline := time.monotonic_advance(time.monotonic_now(), DARWIN_INSTANCE_TEST_BOUND)
+			quit     := false
+
+			for !quit && time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
+				for request in watcher_take_requests(&watcher) { quit ||= request == .Quit }
+
+				if !quit do threads.yield()
+			}
+
+			if !testing.expect(t, quit, "the writer reaches Quit before the late inbox edit") do return
+			watcher_send(&watcher, {verb = .Replace_Text, .id, text = EDITED})
+			reader: Reader
+			reader_start(&reader, nil, directory)
+			state_path := fmt.temp("{}/final-state.txt", directory)
+			reader_job(&reader, {kind = .Write, path = state_path, data = transmute([]u8) EDITED})
+			reader_stop(&reader)
+			saved_state, read := fsx.read_all(state_path, context.temp_allocator)
+			testing.expect(t, read && string(saved_state) == EDITED, "the reader flushes the last window-state write")
+			watcher_stop(&watcher)
+			probe         := options
+			probe.wait_ms  = -1 // The lock must survive the writer; no retry is needed for this assertion.
+			held, earlier := instance.acquire(probe, nil)
+			testing.expect_value(t, held, instance.Outcome.Unresponsive)
+			instance.owner_stop(&earlier)
+			instance.serve_stop(watcher.server)
+			watcher.server = nil
+
+			recovered, replacement := instance.acquire(probe, nil)
+			testing.expect_value(t, recovered, instance.Outcome.First)
+			defer instance.owner_stop(&replacement)
+			opened, why = history.open_snapshot(&snapshot, directory)
+			if !testing.expectf(t, opened, "the next resident can read the saved history: {}", why) do return
+			defer history.close(&snapshot)
+			entry := history.find(&snapshot, id)
+			if testing.expect(t, entry >= 0) {
+				testing.expect(t, snapshot.entries.data[entry].pinned)
+				testing.expect_value(t, snapshot.entries.data[entry].preview, EDITED)
+			}
+		}, t)
+}

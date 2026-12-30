@@ -8,7 +8,6 @@
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
-#import "std:os"
 #import "std:sys/linux"
 #import "std:sys/posix"
 thread :: #import "std:threads"
@@ -107,65 +106,11 @@ watcher_main :: proc(wt: ^Watcher) {
 	instance.owner_closing(&wt.owner)
 }
 
-// The window's commands, in the order they came.
-@(private = "file")
-watcher_drain :: proc(wt: ^Watcher) {
-	if watcher_take_settings(wt) { _ = watcher_trim(wt) } // (a smaller history.max_entries applies at once)
-
-	for c in watcher_take_queue(wt) {
-		watcher_apply(wt, c)
-		memory.free(c.text, os.heap_allocator())
-	}
-}
-
 // A command from another process (the instance socket), on this thread. What the window must do (quit) goes to it
 // through watcher_request: the window's state is never touched here.
 watcher_message :: proc(user: rawptr, message: []u8) {
 	wt := (^Watcher)(user)
 	if c, ok := command_received(message); ok { watcher_apply(wt, c) }
-}
-
-@(private = "file")
-watcher_apply :: proc(wt: ^Watcher, c: Command) {
-	changed := false
-	switch c.verb {
-	case .Ping, .Refresh: // (the history is papier's own: always up to date)
-	case .Show: watcher_token(wt, c.token); watcher_request(wt, .Show)
-	case .Hide: watcher_request(wt, .Hide)
-	case .Toggle: watcher_token(wt, c.token); watcher_request(wt, .Toggle)
-	case .Quit: watcher_request(wt, .Quit)
-	case .Setup: watcher_token(wt, c.token); watcher_request(wt, .Setup)
-	case .Copy, .Copy_Plain:
-		served, moved := watcher_serve(wt, c.id, true, plain = c.verb == .Copy_Plain)
-		changed        = moved
-		if served && c.paste { watcher_request(wt, .Paste) }
-	case .Add_Text:
-		// an edited text, copied: a new entry at the top, on the clipboard
-		id, ok := history.add(&wt.store, text_reps(c.text), 0, .Text, c.text, now_ms())
-		if !ok { errln("papier: the history cannot be written"); break }
-		if served, _ := watcher_serve(wt, id, false); served && c.paste { watcher_request(wt, .Paste) }
-		changed = true
-	case .Replace_Text:
-		changed = history.replace(&wt.store, c.id, text_reps(c.text), 0, .Text, c.text)
-		if changed { _ = history.collect(&wt.store) }
-	case .Pin: changed = history.set_pinned(&wt.store, c.id, true)
-	case .Unpin: changed = history.set_pinned(&wt.store, c.id, false)
-	case .Delete:
-		changed = history.remove(&wt.store, c.id)
-		if changed { _ = history.collect(&wt.store) }
-	case .Clear:
-		changed = history.clear_all(&wt.store) > 0
-		_       = history.collect(&wt.store)
-	case .Reload:
-		prefs: config.Prefs
-		_, _ = prefs_open(&prefs, nil, context.temp_allocator)
-		settings_free(&wt.settings)
-		wt.settings = prefs_read(&prefs)
-		config.prefs_destroy(&prefs)
-		changed = watcher_trim(wt)
-		watcher_request(wt, .Reload)
-	}
-	if changed { watcher_changed(wt) }
 }
 
 // A selection that changed: recorded, unless it is papier's own or not worth it; put back when it went empty.
@@ -186,37 +131,13 @@ watcher_selection :: proc(wt: ^Watcher, w: wlclip.Which) {
 		_     = collections.append(&reps, history.Rep_Data {want.store, data})
 	}
 
-	kind, main, preview, ok := classify(collections.to_slice(&reps))
-	if !ok do return
-	if _, added := history.add(&wt.store, collections.to_slice(&reps), main, kind, preview, now_ms()); !added {
-		errln("papier: the history cannot be written")
-		return
-	}
-	_ = watcher_trim(wt)
-	watcher_changed(wt)
-}
-
-@(private = "file")
-watcher_trim :: proc(wt: ^Watcher) -> bool {
-	max_age := i64(wt.settings.max_age_days) * 24 * 3600 * 1000
-	if history.trim(&wt.store, wt.settings.max_entries, max_age, now_ms()) == 0 { return false }
-	_ = history.collect(&wt.store)
-	watcher_changed(wt)
-	return true
-}
-
-// One text, as the history stores it.
-@(private = "file")
-text_reps :: proc(text: string) -> []history.Rep_Data {
-	r, _ := memory.make_slice(history.Rep_Data, 1, context.temp_allocator)
-	r[0]  = {TEXT_MIME, transmute([]u8) text}
-	return r
+	_ = watcher_record(wt, collections.to_slice(&reps))
 }
 
 // Puts the entry `id` on the clipboard (`to_top`: and first in the history; `plain`: its text only, without its rich
 // text). served: it is on the clipboard; moved: it went to the top.
-@(private = "file")
-watcher_serve :: proc(wt: ^Watcher, id: u64, to_top: bool, plain: bool = false) -> (served, moved: bool) {
+watcher_serve :: proc(wt: ^Watcher, id: u64, to_top: bool, plain: bool = false, notify: bool = true) -> (served, moved: bool) {
+	_   = notify
 	at := history.find(&wt.store, id)
 	if at < 0 do return false, false
 	e    := wt.store.entries.data[at]

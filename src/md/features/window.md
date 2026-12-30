@@ -20,8 +20,10 @@ date. These rules keep what the window shows consistent.
 - The reader keeps the list and computes from it what goes over the whole history: the search, the count of pinned
   entries, an entry by its id. It computes them when the list changes, not in a frame.
 - A new list comes with its view, in one hold of the mailbox: the window never shows the view of one list with another.
-- An entry the user removes leaves the reader's list at once, and the view comes again without it. The window does not
-  wait for the watcher's transaction to see it go.
+- The reader prepares the row index with each view. Scroll and resize use the same fixed row height and index.
+  The window installs the index with the view before the next frame.
+- Remove confirms the captured entry IDs. A new selection cannot change those IDs.
+- On macOS, the list reflects history changes after the writer commits them. A refusal leaves the entries in place.
 - The window publishes reader requests to a lock-free inbox. One scheduled run takes each batch in submission order.
   The reader keeps the newest query and preview request. At shutdown it finishes queued writes before closing the store.
 - The reader publishes results under the mailbox mutex. It does not hold that mutex while searching or reading a file.
@@ -31,27 +33,16 @@ date. These rules keep what the window shows consistent.
   system handle or takes the watcher's mutex.
 - The list and preview use the wall-clock sample from Trame's time worker to format entry ages.
 
-## The read-only window on macOS
+## The history window on macOS
 
-The history window uses the same row labels and format icons. Trame's indexed tree gives the flat
-list fixed row heights and uses an index that the reader builds. The standard history list recalculates
-variable row heights when the width changes. The macOS window lists one snapshot, with no search or full preview.
-Draw the first frame after showing the window, without waiting for the snapshot.
-The history browser has an opaque canvas. Its text must stay legible over any desktop background.
-It distinguishes a load in progress, an empty history, and a read error.
-If there are no saved entries, explain that the window can browse and restore an existing history.
-The window does not record new copies on macOS, so waiting for new entries does not help.
-Load the catalogue before opening the window so the title, content and native menu use the same language.
+Use the common list, preview, editor and settings. The title bar reserves space for the AppKit window buttons.
+Native settings open separately. The history window can stay hidden while the resident process keeps recording.
+Copy reports success after the pasteboard accepts the data. Paste in the destination app with Command-V.
+The history reader opens SQLite read-only after the watcher creates the schema. Each reload uses a short transaction.
 
-The history size does not affect a frame: the reader prepares the list, and the window draws visible rows.
-The unified title bar leaves room for AppKit's buttons. The Restore button stays below the list so a narrow
-title bar does not squeeze it.
-
-Selection alone never touches the pasteboard. The Restore button and File menu validate the same selected
-entry and send its ID to the reader. A menu command expires if the selection changes before dispatch.
-Handle commands after the outer frame's event pump and before taking a reader result. AppKit can draw a resize
-frame inside the pump, before it delivers a close or a selection change. A late command cannot start another
-restore just because the previous restore ended in the same frame.
+Publish native menu commands from the same definitions as the command palette. Resolve selection-dependent actions
+against the selection offered when the menu was built. Dispatch after the outer event pump, because an AppKit resize
+can draw a nested frame before the pump delivers a close or selection change.
 
 ## The search
 

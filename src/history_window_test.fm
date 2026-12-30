@@ -1,0 +1,269 @@
+#+build !windows
+#module papier
+
+#import "base:target"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "std:threads"
+config :: #import "trame:config"
+prefs_page :: #import "trame:prefs_page"
+#import "trame:platform"
+tasks :: #import "trame:tasks"
+#import "trame:testkit"
+#import "trame:testkit/session"
+#import "trame:ui"
+#import "history"
+
+// An offscreen test has no compositor. The bound catches a lost reader or watcher wake.
+HISTORY_TEST_DEADLINE :: 3 * time.Second
+
+@(private = "file")
+History_Window_Test :: struct {
+	test: ^testing.T,
+	app:  ^App,
+	dir:  string,
+	first, second: u64,
+}
+
+@(private = "file")
+history_window_prepare :: proc(data: rawptr) {
+	fixture    := (^History_Window_Test)(data)
+	app        := fixture.app
+	store, dir := reader_test_store(fixture.test, "window")
+	fixture.dir = dir
+	app.watcher.store = store
+	app.prefs         = config.prefs_make()
+	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL, prefs_page.STANDARD_DEFAULTS)
+	config.register(&app.prefs, PREF_DEFS)
+	config.register(&app.prefs, PREF_DEFS_SYSTEM)
+	app.settings = prefs_read(&app.prefs)
+	#if target.OS != .Darwin { prefs_page.install_init(&app.install, &app.prefs, setup_options()) }
+	_ = watcher_init_common(&app.watcher)
+	#if target.OS == .Linux { app.watcher.wake_fd = -1 } // No native watcher or device belongs to this fixture.
+
+	first, second := "alpha fixture text", "beta fixture text"
+	FIRST_ENTRY\  _TIME :: 1 // The newest entry starts selected.
+	SECOND_ENTRY\ _TIME :: 2
+	fixture.first, _  = history.add(&app.watcher.store, []history.Rep_Data {{TEXT_MIME, transmute([]u8) first}}, 0, .Text, first, FIRST_ENTRY_TIME)
+	fixture.second, _ = history.add(&app.watcher.store, []history.Rep_Data {{TEXT_MIME, transmute([]u8) second}}, 0, .Text, second, SECOND_ENTRY_TIME)
+	reader_start(&app.reader, nil, dir)
+}
+
+@(private = "file")
+history_window_cleanup :: proc(fixture: ^History_Window_Test) {
+	app := fixture.app
+	ui.views_destroy(&app.views)
+	_ = testkit.run_worker(fixture.test, proc(data: rawptr) {
+			fixture := (^History_Window_Test)(data)
+			app     := fixture.app
+			reader_stop(&app.reader)
+			watcher_free(&app.watcher)
+			reader_test_store_free(&app.watcher.store, fixture.dir)
+		}, fixture)
+	view_clear(app)
+	app_free(app)
+}
+
+@(private = "file")
+history_reader_idle :: proc(t: ^testing.T, app: ^App) -> bool {
+	Wait :: struct { app: ^App, idle: bool }
+	wait := Wait {.app}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			wait     := (^Wait)(data)
+			wait.idle = tasks.wait_rest(&wait.app.reader.pool, HISTORY_TEST_DEADLINE)
+		}, &wait) || !testing.expect(t, wait.idle, "the reader completes its requests") do return false
+	_ = app_follow_reader(app)
+	return true
+}
+
+@(private = "file")
+history_window_test_build :: proc(s: ^session.Session) {
+	app := (^App)(s.user)
+	ui.set_views(s.state, &app.views)
+	app.icons = ui.lucide_icons()
+	app.room  = f32(s.win.size.x) / ui.scale()
+	build_window(app, ui.font_size())
+}
+
+@(private = "file")
+history_write_command :: proc(fixture: ^History_Window_Test, verb: Verb, id: u64) -> bool {
+	Write :: struct { fixture: ^History_Window_Test, verb: Verb, id: u64, sent: bool }
+	write := Write {.fixture, .verb, .id}
+	if !testkit.run_worker(fixture.test, proc(data: rawptr) {
+			write   := (^Write)(data)
+			fixture := write.fixture
+			watcher := &fixture.app.watcher
+			start   := time.monotonic_now()
+
+			for time.monotonic_since(start) < HISTORY_TEST_DEADLINE {
+				commands := watcher_take_queue(watcher)
+				if len(commands) == 0 { threads.yield(); continue }
+				defer for command in commands { memory.free(command.text, os.heap_allocator()) }
+				if !testing.expect_value(fixture.test, len(commands), 1) do return
+				command := commands[0]
+				if !testing.expect_value(fixture.test, command.verb, write.verb) ||
+				!testing.expect_value(fixture.test, command.id, write.id) do return
+				// These commands affect only the temporary store. Never dispatch a clipboard command in this fixture.
+				if command.verb != .Replace_Text && command.verb != .Delete do return
+				watcher_apply(watcher, command)
+				reader_reload(&fixture.app.reader, watcher_version(watcher))
+				write.sent = true
+				return
+			}
+		}, &write) do return false
+	return testing.expect(fixture.test, write.sent, "the requested history command reaches the writer")
+}
+
+@(test)
+history_window_search_preview_and_edit :: proc(t: ^testing.T) {
+	app: App
+	app.visible = true
+	fixture    := History_Window_Test {test = t, app = &app}
+	if !testkit.run_worker(t, history_window_prepare, &fixture) do return
+	defer history_window_cleanup(&fixture)
+	if !history_reader_idle(t, &app) do return
+
+	s := session.start(t, {user = &app, build = history_window_test_build, no_renderer = true})
+	app.watcher.window = s.win
+	session.click(s, "search")
+	session.type_text(s, "alpha")
+	if !testing.expect_value(t, app.query, "alpha") || !history_reader_idle(t, &app) do return
+	if !testing.expect_value(t, app.shown.count, 1) do return
+	testing.expect_value(t, selected_id(&app), fixture.first)
+
+	// The frame requests the selected entry's full text instead of displaying the row's label as a preview.
+	session.frame(s)
+	if !history_reader_idle(t, &app) do return
+	if !testing.expect_value(t, app.loaded.text, "alpha fixture text") do return
+	action_run(&app, .Edit)
+	if !testing.expect(t, app.edit.active, "the real editor opens for the loaded entry") do return
+	ui.text_edit_set(&app.edit.area, " ")
+	edit_save(&app)
+	testing.expect(t, app.edit.active && app.status != "", "the editor refuses an empty replacement")
+
+	ui.text_edit_set(&app.edit.area, "renamed fixture text")
+	edit_save(&app)
+	if !history_write_command(&fixture, .Replace_Text, fixture.first) || !history_reader_idle(t, &app) do return
+	entry := list_entry(&app, fixture.first)
+	if testing.expect(t, entry != nil) { testing.expect_value(t, entry.preview, "renamed fixture text") }
+}
+
+@(test)
+history_window_remove_requires_confirmation :: proc(t: ^testing.T) {
+	app: App
+	fixture := History_Window_Test {test = t, app = &app}
+	if !testkit.run_worker(t, history_window_prepare, &fixture) do return
+	defer history_window_cleanup(&fixture)
+	if !history_reader_idle(t, &app) do return
+	select_row(&app, 0)
+	action_run(&app, .Remove)
+	if !testing.expect(t, app.confirm_action == Maybe(Action)(Action.Remove), "remove requests confirmation") do return
+	confirmation_apply(&app, .Cancelled)
+	testing.expect_value(t, app.shown.count, 2)
+
+	action_run(&app, .Remove)
+	select_row(&app, 1)
+	confirmation_apply(&app, .Confirmed)
+	// Exercise the real writer without a clipboard or a native window.
+	WINDOW_SIZE :: [640, 480] // The writer only needs an offscreen wake target.
+	win := platform.open_window_offscreen(APP_TITLE, WINDOW_SIZE)
+	if !testing.expect(t, win != nil) do return
+	defer platform.destroy_window(win)
+	app.watcher.window = win
+	if !history_write_command(&fixture, .Delete, fixture.second) do return
+	if !history_reader_idle(t, &app) do return
+	testing.expect_value(t, app.shown.count, 1)
+	testing.expect_value(t, selected_id(&app), fixture.first)
+}
+
+@(test)
+history_window_settings_and_ordered_requests :: proc(t: ^testing.T) {
+	app: App
+	app.visible     = true
+	app.main.shared = &app.shared
+	WINDOW_SIZE :: [640, 480] // The offscreen fixture only needs window state.
+	app.main.win = platform.open_window_offscreen(APP_TITLE, WINDOW_SIZE)
+	if !testing.expect(t, app.main.win != nil) do return
+	defer platform.destroy_window(app.main.win)
+	app.watcher.window = app.main.win
+	ui.use(&app.main.state)
+	defer ui.use(nil)
+	app.prefs = config.prefs_make()
+	defer app_free(&app)
+	prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL, prefs_page.STANDARD_DEFAULTS)
+	config.register(&app.prefs, PREF_DEFS)
+	config.register(&app.prefs, PREF_DEFS_SYSTEM)
+	app.settings = prefs_read(&app.prefs)
+	_ = watcher_init_common(&app.watcher)
+	#if target.OS == .Linux { app.watcher.wake_fd = -1 }
+	defer watcher_free(&app.watcher)
+	if !testing.expect_value(t, config.set_bool(&app.prefs, "window.close_on_copy", false), .None) do return
+	settings_apply(&app)
+	testing.expect(t, !app.settings.close_on_copy, "the history uses the same preferences as the settings page")
+
+	watcher_request(&app.watcher, .Hide)
+	watcher_request(&app.watcher, .Show)
+	app_requests(&app)
+	testing.expect(t, app.visible && !app.hide_due, "hide followed by show leaves the existing window visible")
+	watcher_request(&app.watcher, .Show)
+	watcher_request(&app.watcher, .Hide)
+	app_requests(&app)
+	testing.expect(t, app.hide_due, "show followed by hide closes the visible window at the end of the turn")
+}
+
+@(test)
+history_window_read_only_store_sees_new_copies :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			writer, directory := reader_test_store(t, "window_read_only")
+			defer reader_test_store_free(&writer, directory)
+			reader: history.Store
+			ok, problem := history.open_reader(&reader, directory)
+			if !testing.expectf(t, ok, "the reader opens the existing schema: {}", problem) do return
+			defer history.close(&reader)
+
+			SYNTHETIC_TEXT :: "read-only fixture"
+			FIRST_COPY_TIME :: 1 // Only one synthetic copy is needed in this store.
+			reps        := []history.Rep_Data {{TEXT_MIME, transmute([]u8) SYNTHETIC_TEXT}}
+			id, written := history.add(&writer, reps, 0, .Text, SYNTHETIC_TEXT, FIRST_COPY_TIME)
+			if !testing.expect(t, written, "the writer adds a copy after the reader opens") do return
+			ok, problem = history.reload_reader(&reader)
+			if !testing.expectf(t, ok, "the reader sees the next transaction: {}", problem) do return
+			testing.expect(t, history.find(&reader, id) >= 0)
+			testing.expect(t, !history.set_pinned(&reader, id, true), "the reader cannot write a pin")
+		}, t)
+}
+
+@(test)
+history_window_save_refuses_a_replaced_entry :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			writer, directory := reader_test_store(t, "window_stale_save")
+			defer reader_test_store_free(&writer, directory)
+			TEXT_BEFORE :: "old content"
+			TEXT_AFTER :: "new content"
+			FIRST_COPY_TIME :: 1 // The replacement retains the original entry and its time.
+			original    := []history.Rep_Data {{TEXT_MIME, transmute([]u8) TEXT_BEFORE}}
+			id, written := history.add(&writer, original, 0, .Text, TEXT_BEFORE, FIRST_COPY_TIME)
+			if !testing.expect(t, written) do return
+			key         := writer.entries.data[0].key
+			replacement := []history.Rep_Data {{TEXT_MIME, transmute([]u8) TEXT_AFTER}}
+			if !testing.expect(t, history.replace(&writer, id, replacement, 0, .Text, TEXT_AFTER)) do return
+
+			reader: Reader
+			reader_start(&reader, nil, directory)
+			defer reader_stop(&reader)
+			path := fmt.temp("{}/export.txt", directory)
+			reader_job(&reader, {kind = .Save_As, .id, key = Maybe(u64)(key), .path})
+			if !testing.expect(t, tasks.wait_rest(&reader.pool, HISTORY_TEST_DEADLINE)) do return
+			results := reader_take(&reader)
+			defer reader_results_free(&results)
+			if !testing.expect_value(t, len(results.done), 1) do return
+			testing.expect(t, !results.done[0].ok && results.done[0].message != "", "the reader reports that the entry changed")
+			_, err := os.stat(path, context.temp_allocator)
+			testing.expect_value(t, err, .Not_Found)
+		}, t)
+}

@@ -9,6 +9,7 @@
 // the moves, Ctrl+Space, Ctrl+Shift+A), or on the cursor's row when none is. What shows one entry (the preview, Edit,
 // Open, Save as, the QR code) is the cursor's.
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -32,8 +33,15 @@ Action :: enum u8 {
 	Clear_History, Settings, Check_Updates, Shortcuts, About, Hide, Restart, Quit,
 }
 
+#if target.OS == .Darwin {
+	// Keep AppKit's standard Edit > Copy shortcut for the focused text field.
+	HISTORY_COPY_KEYS := []ui.Chord {{.C, {.Ctrl, .Shift}}, {.Return, {}}}
+} else {
+	HISTORY_COPY_KEYS := []ui.Chord {{.Return, {}}}
+}
+
 ACTIONS := [Action]ui.Command {
-	.Copy = {id = "copy", label = i18n.later("Copy"), group = i18n.later("Entry"), keys = {{.Return, {}}}, icon = lucide.COPY, tags = {"paste", "clipboard"}},
+	.Copy = {id = "copy", label = i18n.later("Copy"), group = i18n.later("Entry"), keys = HISTORY_COPY_KEYS, icon = lucide.COPY, tags = {"paste", "clipboard"}},
 	.Copy_Plain = {id = "copy_plain", label = i18n.later("Copy as plain text"), group = i18n.later("Entry"), icon = lucide.TYPE, tags = {"text", "unformatted"}},
 	.Edit = {id = "edit", label = i18n.later("Edit…"), group = i18n.later("Entry"), keys = {{.E, {.Ctrl}}}, icon = lucide.EDIT, tags = {"change", "modify"}},
 	.Open = {id = "open", label = i18n.later("Open"), group = i18n.later("Entry"), keys = {{.O, {.Ctrl}}}, icon = lucide.EXTERNAL_LINK, tags = {"launch", "browser"}},
@@ -102,11 +110,11 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	n, one := acted_count(app), selected(app)
 	switch a {
 	// (several: their texts joined by the reader; none of them a text says so then)
-	case .Copy: return n >= 1
-	case .Copy_Plain: return one != nil && one.kind == .Html && history.rep_find(one^, TEXT_MIME) >= 0
+	case .Copy: return n >= 1 && !app.copy_pending
+	case .Copy_Plain: return !app.copy_pending && one != nil && one.kind == .Html && history.rep_find(one^, TEXT_MIME) >= 0
 	case .Edit: return one != nil && (one.kind == .Text || one.kind == .Html)
 	case .Open: return one != nil
-	case .Save_As: return one != nil && one.kind != .Files
+	case .Save_As: return app.save_id == 0 && one != nil && one.kind != .Files && entry_open_rep(one) >= 0
 	case .Pin: return PINS && n > 0
 	case .Remove: return n > 0
 	case .Show_QR: return one != nil && qr_text(app, one) != ""
@@ -117,20 +125,79 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	case .Select_All: return app.shown.count > 0
 	case .Select_One: return app.vl.selected.count > 1
 	case .Filter_Pinned: return PINS
-	case .Clear_History: return app.list.entries.count > 0
+	case .Clear_History: return app.list.entries.count > app.list.pinned
+	case .Check_Updates: return target.OS != .Darwin
 	case .Filter_All, .Filter_Text, .Filter_Images, .Filter_Files, .Filter_Next, .Filter_Previous,
-		.Settings, .Check_Updates, .Shortcuts, .About, .Hide, .Restart, .Quit:
+		.Settings, .Shortcuts, .About, .Hide, .Restart, .Quit:
 		return true
 	}
 	return false
 }
 
+@(private = "file")
+HISTORY_CONFIRMATION :: "history_confirm"
+
+confirmation_ask :: proc(app: ^App, action: Action, entries: []^history.Entry) {
+	if app.confirm_action != nil || (action == .Remove && len(entries) == 0) do return
+	ids := memory.make_slice(u64, len(entries), context.allocator) or { return }
+
+	for entry, index in entries { ids[index] = entry.id }
+
+	app.confirm_action, app.confirm_ids = action, ids
+}
+
+confirmation_cancel :: proc(app: ^App) {
+	if app.confirm_opened { ui.view_close(&app.views, HISTORY_CONFIRMATION) }
+	memory.free(app.confirm_ids, context.allocator)
+	app.confirm_ids = nil
+	app.confirm_action, app.confirm_opened = nil, false
+}
+
+// Only a confirmed answer acts, and only on the IDs captured when the question opened.
+confirmation_apply :: proc(app: ^App, answer: ui.Confirm_Answer) {
+	action, pending := app.confirm_action.?
+	if !pending || answer == .None do return
+	defer confirmation_cancel(app)
+	if answer != .Confirmed do return
+	if action == .Clear_History { watcher_send(&app.watcher, { verb = .Clear }); return }
+
+	for id in app.confirm_ids {
+		if list_entry(app, id) != nil { remove_entry(app, id) }
+	}
+
+	select_row(app, app.vl.sel)
+}
+
+confirmation_build :: proc(app: ^App) {
+	if app.hide_due || app.quit { confirmation_cancel(app); return }
+	action, pending := app.confirm_action.?
+	if !pending do return
+	if app.confirm_opened {
+		confirmation_apply(app, ui.confirm_answer(HISTORY_CONFIRMATION))
+		return
+	}
+	// Discard the result of a dialog closed when the history window hid.
+	_ = ui.confirm_answer(HISTORY_CONFIRMATION)
+	options := ui.Confirm_Options {
+		title = i18n.tr("Clear the history?"), note = i18n.tr("Pinned entries will stay."), act = i18n.tr("Clear history"),
+	}
+	if action == .Remove {
+		count := len(app.confirm_ids)
+		options = {
+			title = fmt.temp(i18n.tr(count, "Remove {} entry?", "Remove {} entries?"), count),
+			act   = i18n.tr("Remove"),
+		}
+	}
+	ui.confirm_open(HISTORY_CONFIRMATION, options)
+	app.confirm_opened = true
+}
+
 action_run :: proc(app: ^App, a: Action) {
 	if !action_enabled(app, a) do return
-	on  := acted_on(app)
 	cur := selected(app) // (the cursor's: what the preview shows)
 	switch a {
 	case .Copy:
+		on := acted_on(app)
 		if len(on) == 1 { entry_copy(app, on[0].id); break }
 		if len(on) == 0 do break
 		// (several: their texts as one new entry, a line between two, in the list's order; the reader reads them,
@@ -146,22 +213,14 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Open: entry_open(app, cur)
 	case .Save_As: entry_save_as(app, cur)
 	case .Pin:
+		on := acted_on(app)
 		// (one pin for all: pinned if one of them is not)
 		pin := false
 
 		for e in on { if !e.pinned { pin = true } }
 
 		for e in on { if e.pinned != pin { toggle_pin(app, e) } }
-	case .Remove:
-		ids, _ := memory.make_slice(u64, len(on), context.temp_allocator)
-
-		for e, i in on { ids[i] = e.id }
-
-		for id in ids { remove_entry(app, id) }
-
-		// (the row that takes the cursor's place, alone selected)
-		select_row(app, app.vl.sel)
-		if len(ids) > 1 { announce(app, i18n.tr(len(ids), "Removed {} entry", "Removed {} entries"), len(ids)) }
+	case .Remove: confirmation_ask(app, .Remove, acted_on(app))
 	case .Show_QR: qr_open(app, cur)
 	case .Toggle_Markdown_Source: app.markdown_source = !app.markdown_source
 	case .Copy_Qr_Content: copy_new_text(app, image_qr(app, cur), i18n.tr("Copied the QR code's content"), chosen = false)
@@ -179,7 +238,7 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Filter_Pinned: set_filter(app, .Pinned)
 	case .Filter_Next: set_filter(app, Filter((int(app.filter) + 1) % FILTER_COUNT))
 	case .Filter_Previous: set_filter(app, Filter((int(app.filter) + FILTER_COUNT - 1) % FILTER_COUNT))
-	case .Clear_History: watcher_send(&app.watcher, {verb = .Clear})
+	case .Clear_History: confirmation_ask(app, .Clear_History, nil)
 	case .Settings: settings_toggle(app)
 	case .Check_Updates: update_check_asked(app)
 		// (the sheet adds the toolkit's palette command itself)
@@ -224,31 +283,33 @@ Palette_State :: struct {
 // shown (ids_version: papier's own moves of the cursor go with it), the cursor's answer of the reader and picture, a
 // reading of OCR, the history's size. A change of one reads `disabled` again; else nothing is read.
 Can_Act_Key :: struct {
-	made:        bool,
-	selection:   u64,
-	rows:        u64,
-	loaded:      [2]u64,
-	view:        [2]u64,
-	view_qr:     bool,
-	ocr_reading: u64,
-	ocr_offered: bool,
-	entries:     int,
+	made:         bool,
+	selection:    u64,
+	rows:         u64,
+	query:        u64,
+	loaded:       [2]u64,
+	view:         [2]u64,
+	view_qr:      bool,
+	ocr_reading:  u64,
+	ocr_offered:  bool,
+	entries:      int,
+	pinned:       int,
+	copy_pending: bool,
+	save_pending: bool,
 }
 
-@(private = "file")
 can_act_key :: proc(app: ^App) -> Can_Act_Key {
 	return {
-		made = true, selection = app.vl.selection.version, rows = app.ids_version,
+		made = true, selection = app.vl.selection.version, rows = app.ids_version, query = app.query_seq,
 		loaded = {app.loaded.id, app.loaded.key}, view = {app.view.id, app.view.key}, view_qr = app.view.has_tex && app.view.qr != "",
-		ocr_reading = app.ocr_reading, ocr_offered = app.ocr_offered, entries = app.list.entries.count,
+		ocr_reading = app.ocr_reading, ocr_offered = app.ocr_offered, entries = app.list.entries.count, pinned = app.list.pinned, copy_pending = app.copy_pending, save_pending = app.save_id != 0,
 	}
 }
 
 // The usage memory and the settings source, once the window, the updater and the install are made. The source asks
 // for the page's options when it reads or acts: the themes read again or a new registry need nothing here.
 palette_init :: proc(app: ^App) {
-	ui.palette_memory_open(&app.palette, &app.main.state, palette_choices_path())
-	open :: proc(user: rawptr) { (^App)(user).settings_open = true }
+	open :: proc(user: rawptr) { settings_open((^App)(user)) }
 
 	options :: proc(user: rawptr) -> prefs_page.Page_Options { return settings_options((^App)(user)) }
 	prefs_page.palette_settings_add(&app.palette, &app.palette_state.settings, &app.prefs, &app.settings_page, options, open, app)
@@ -304,7 +365,7 @@ about_modal_build :: proc(app: ^App) {
 			copyright = "© 2026 Froment Software",
 			on_whats_new = proc(user: rawptr) {
 				app := (^App)(user)
-				app.settings_open = true
+				settings_open(app)
 				prefs_page.show(&app.settings_page, &app.prefs, settings_options(app), prefs_page.CHANGELOG_PAGE)
 			},
 			website_url  = PAPIER_SITE_URL,

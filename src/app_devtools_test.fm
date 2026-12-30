@@ -1,0 +1,82 @@
+#module papier
+
+time :: #import "std:temporal"
+#import "std:testing"
+#import "trame:devtools"
+#import "trame:platform"
+#import "trame:tasks"
+#import "trame:testkit"
+#import "trame:ui"
+
+// Allow normal pool teardown and catch a shutdown that waits for a startup job that cannot run.
+@(private = "file") DEVTOOLS_TEST_BOUND :: 10 * time.Second
+
+@(private = "file")
+devtools_test_startup :: proc(t: ^testing.T, startup: ^App_Startup) -> bool {
+	// Earlier offscreen frames can mark the runner as an interface thread for its lifetime.
+	Fixture :: struct { startup: ^App_Startup, ran: bool }
+	fixture := Fixture {.startup}
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			fixture    := (^Fixture)(data)
+			fixture.ran = tasks.run_startup(app_prepare_devtools, fixture.startup)
+		}, &fixture) do return false
+	return testing.expect(t, fixture.ran, "the lifecycle startup worker runs")
+}
+
+@(test)
+app_devtools_shutdown_without_window :: proc(t: ^testing.T) {
+	testing.set_fail_timeout(t, DEVTOOLS_TEST_BOUND)
+	app: App
+	startup := App_Startup {app = &app}
+	if !devtools_test_startup(t, &startup) do return
+	testing.expect(t, startup.chores_ready, "chores are required even with no DevTools server")
+	when_enabled := devtools.TRAME_DEVTOOLS ?devtools.Start_Status.Pending: .Disabled
+	testing.expect_value(t, devtools.start_status(app.devtools), when_enabled)
+	app_shutdown(&startup)
+	testing.expect(t, app.devtools == nil, "window failure still consumes the prepared server")
+	testing.expect(t, !ui.chore_submit(proc(_: rawptr) {}, nil), "shutdown retires the chores")
+}
+
+#if devtools.TRAME_DEVTOOLS {
+	@(test)
+	app_devtools_shutdown_after_refused_submission :: proc(t: ^testing.T) {
+		testing.set_fail_timeout(t, DEVTOOLS_TEST_BOUND)
+		app: App
+		startup := App_Startup {app = &app}
+		if !devtools_test_startup(t, &startup) do return
+		defer {
+			app_shutdown(&startup)
+			testing.expect(t, app.devtools == nil, "refusal leaves the server with Papier until shutdown")
+		}
+		if !testing.expect(t, startup.chores_ready) do return
+		if !testing.expect_value(t, devtools.start_status(app.devtools), devtools.Start_Status.Pending) do return
+		// Stop admission before submitting to force refusal without reading the environment or opening a socket.
+		stopped := false
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				(^bool)(data)^ = ui.chores_stop()
+			}, &stopped) do return
+		if !testing.expect(t, stopped, "the chores stop before submission") do return
+		testing.expect_value(t, devtools.start_from_env_async(app.devtools, nil), devtools.Start_Status.Refused)
+		testing.expect_value(t, devtools.start_status(app.devtools), devtools.Start_Status.Refused)
+	}
+
+	@(test)
+	app_devtools_shutdown_after_submit :: proc(t: ^testing.T) {
+		testing.set_fail_timeout(t, DEVTOOLS_TEST_BOUND)
+		app: App
+		startup := App_Startup {app = &app}
+		if !devtools_test_startup(t, &startup) do return
+		defer {
+			app_shutdown(&startup)
+			testing.expect(t, app.devtools == nil, "shutdown consumes the server before the window is destroyed")
+			if app.main.win != nil { platform.destroy_window(app.main.win) }
+		}
+		if !testing.expect(t, startup.chores_ready) do return
+		if !testing.expect_value(t, devtools.start_status(app.devtools), devtools.Start_Status.Pending) do return
+		WINDOW_SIZE :: [32, 32] // Only a wake target is needed; there is no renderer or native surface.
+		app.main.win = platform.open_window_offscreen("Papier DevTools test", WINDOW_SIZE)
+		if !testing.expect(t, app.main.win != nil) do return
+		testing.expect_value(t, devtools.start_from_env_async(app.devtools, app.main.win), devtools.Start_Status.Pending)
+		// A quit can follow submission without any frame or a wait for readiness.
+	}
+}

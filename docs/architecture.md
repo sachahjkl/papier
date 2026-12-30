@@ -11,7 +11,7 @@ papier --hidden ─┬─ the window's thread (app.fm, view.fm)
                  │     the window, hidden or shown; the tray icon; the list and the view the reader gave it
                  │
                  ├─ the watcher thread (watcher.fm)
-                 │     the clipboard (wlclip), the history it writes (history), the instance socket
+                 │     the clipboard, the history it writes (history), the instance socket
                  │
                  ├─ the reader (reader.fm)
                  │     the history as the window reads it, the search, the selected entry's text, the window's files
@@ -29,10 +29,13 @@ The reader, the decoder and the slow worker are each a `tasks.Job` on a `tasks.P
 an ask while a run waits adds nothing, an ask during a run makes one more run, and none of the three waits behind
 another.
 
-- **The watcher** sleeps in one `poll` on three descriptors: the Wayland connection of the data-control protocol, the
+- **On Linux**, the watcher sleeps in one `poll` on three descriptors: the Wayland connection of the data-control protocol, the
   instance socket (commands of other processes), an eventfd (commands of the window). It is the only writer of the
   history. Each change is one transaction of the database; then it bumps a version, and the window asks the reader for
   the list again when the version moves.
+- **On macOS**, the watcher checks the pasteboard change count through a private AppKit helper process.
+  The helper reads and writes the pasteboard on its own main thread. The watcher writes the history.
+  The same window reads and updates the history through the shared workers. The slow worker requests file thumbnails from Quick Look.
 - **The reader** owns the window's connection to the history. It reads the list again, computes the view of a search
   (the newest query wins), reads the selected entry's text (the newest selection wins), and does the window's jobs in
   order: an entry saved or opened as a file, a program started, a drag's data, the preferences read again, the window's
@@ -65,7 +68,7 @@ At rest every thread sleeps: 0 % CPU, hidden or shown (the caret's blink aside).
 | Part | Code | Its reasons |
 |---|---|---|
 | The one process, the instance socket | `src/app.fm`, `src/commands.fm` | [one-process.md](../src/md/infrastructure/one-process.md) |
-| The clipboard (Wayland data-control) | `src/wlclip`, `src/watcher.fm` | [clipboard.md](../src/md/features/clipboard.md) |
+| The clipboard | `src/wlclip`, `src/watcher_darwin.fm`, `src/clipboard_helper_darwin.fm` | [clipboard.md](../src/md/features/clipboard.md) |
 | What a copy becomes | `src/capture.fm` (pure, tested) | [clipboard.md](../src/md/features/clipboard.md) |
 | The history (SQLite, `history.db`) | `src/history`, SQLite in `ext/sqlite` | [history.md](../src/md/data/history.md) |
 | The window: list, search, preview, thumbnails | `src/view.fm`, `src/reader.fm`, `src/decoder.fm`, `src/thumbs.fm` | [window.md](../src/md/features/window.md) |

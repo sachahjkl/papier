@@ -97,10 +97,19 @@ fr Redémarrer Papier
 en Quit Papier
 fr Quitter Papier
 
-en Removed {} entry
-en+ Removed {} entries
-fr {} élément supprimé
-fr+ {} éléments supprimés
+en Clear the history?
+fr Vider l’historique ?
+
+en Pinned entries will stay.
+fr Les éléments épinglés resteront dans l’historique.
+
+en Clear history
+fr Vider l’historique
+
+en Remove {} entry?
+en+ Remove {} entries?
+fr Supprimer {} élément ?
+fr+ Supprimer {} éléments ?
 
 en Copied the QR code's content
 fr Contenu du code QR copié
@@ -114,8 +123,14 @@ fr Dépôt
 en The preferences cannot be written
 fr Les réglages ne peuvent pas être enregistrés
 
+en {:q} is not a shortcut. Enter the modifiers and a key, such as Ctrl+Shift+V.
+fr {:q} n’est pas un raccourci. Saisissez les touches de modification et une touche, par exemple Ctrl+Maj+V.
+
 en {:q} is not a shortcut: click the field and press the keys.
 fr {:q} n'est pas un raccourci : cliquez dans le champ et appuyez sur les touches.
+
+en {} is unavailable. Choose a different shortcut.
+fr {} est indisponible. Choisissez un autre raccourci.
 
 en {} cannot be used: Windows or another program holds it, or this keyboard has no such key. Choose other keys.
 fr {} est indisponible : Windows ou un autre programme l'utilise, ou ce clavier n'a pas cette touche. Choisissez d'autres touches.
@@ -134,6 +149,9 @@ en+ Copied the text of the image ({} lines)
 fr Texte de l'image copié ({} ligne)
 fr+ Texte de l'image copié ({} lignes)
 
+en Manage Papier.app in Finder
+fr Gérer Papier.app dans le Finder
+
 en Show the history
 fr Afficher l'historique
 
@@ -148,6 +166,9 @@ fr Copié
 
 en An empty entry is not saved: remove it instead
 fr Un élément vide n'est pas enregistré : supprimez-le plutôt
+
+en Wait for the current edit to finish saving
+fr Attendez la fin de l’enregistrement de la modification en cours
 
 en Saved
 fr Enregistré
@@ -204,11 +225,20 @@ fr Désépingler
 en Pin
 fr Épingler
 
+en The entry has no data to save
+fr Cet élément ne contient aucune donnée à enregistrer
+
 en Save the entry
 fr Enregistrer l'élément
 
+en The Save dialog could not be opened
+fr Impossible d’ouvrir la fenêtre d’enregistrement
+
 en QR code
 fr Code QR
+
+en The history could not be refreshed
+fr Impossible d’actualiser l’historique
 
 en No program opens addresses
 fr Aucun programme n'ouvre les adresses
@@ -221,6 +251,9 @@ fr L'historique ne peut pas être lu
 
 en The entry is gone
 fr L'élément n'existe plus
+
+en The entry changed. Choose it again.
+fr L’élément a changé. Sélectionnez-le à nouveau.
 
 en Copied {} entry
 en+ Copied {} entries
@@ -242,8 +275,14 @@ fr Aucun programme n'ouvre {}
 en The program does not start
 fr Le programme ne démarre pas
 
+en This entry cannot be dragged. Copy it instead.
+fr Impossible de faire glisser cet élément. Copiez-le.
+
 en the entry has no clipboard data
 fr l’élément ne contient aucune donnée de presse-papiers
+
+en the entry is too large to put on the clipboard
+fr l’élément est trop volumineux pour le presse-papiers
 
 en missing {} data
 fr les données {} sont manquantes
@@ -263,17 +302,8 @@ fr la liste de fichiers ne contient aucun chemin local
 en unsupported clipboard type {}
 fr le type {} n’est pas pris en charge
 
-en Entry {} is no longer available.
-fr L’élément {} n’est plus disponible.
-
-en Entry {}: {}.
-fr Élément {}: {}.
-
-en Entry {}: the clipboard cannot be written.
-fr Élément {}: impossible d’écrire dans le presse-papiers.
-
-en Entry {} copied to the clipboard.
-fr L’élément {} a été copié dans le presse-papiers.
+en the entry has no plain text
+fr l’élément ne contient pas de texte brut
 
 en On select
 fr Coller l'élément choisi
@@ -317,12 +347,6 @@ fr Âge maximal
 en Entries older than this many days go, pinned ones aside. 0: no limit.
 fr Les éléments plus anciens que ce nombre de jours sont supprimés, hors éléments épinglés. 0 : sans limite.
 
-en Persist
-fr Conserver
-
-en Keep the history on the disk across sessions. Off: it lives in $XDG_RUNTIME_DIR and goes at logout.
-fr Garder l'historique sur le disque d'une session à l'autre. Désactivé : il reste dans $XDG_RUNTIME_DIR et disparaît à la déconnexion.
-
 en Text
 fr Texte
 
@@ -347,11 +371,17 @@ fr Fichiers
 en Record files copied in a file manager.
 fr Enregistrer les fichiers copiés dans un gestionnaire de fichiers.
 
-en Primary
-fr Sélection primaire
+en Ignore mimes
+fr Types MIME ignorés
 
-en Also record the primary selection (the text selected with the mouse).
-fr Enregistrer aussi la sélection primaire (le texte sélectionné à la souris).
+en MIME types, separated by commas: a copy that offers one of them is not recorded.
+fr Types MIME, séparés par des virgules : une copie qui en propose un n'est pas enregistrée.
+
+en Record new copies
+fr Enregistrer les nouvelles copies
+
+en Record new copies while Papier runs. Turning this off keeps existing history.
+fr Enregistrer les nouvelles copies tant que Papier est ouvert. Si vous désactivez cette option, Papier conserve l’historique.
 
 en Size limit
 fr Taille maximale
@@ -359,17 +389,29 @@ fr Taille maximale
 en A representation larger than this is not recorded.
 fr Une représentation plus grande que cette taille n'est pas enregistrée.
 
+en Shortcut
+fr Raccourci
+
+en The keys that show the history from any app. Control is the physical Control key.
+fr Raccourci pour afficher l’historique depuis toute application. Contrôle désigne la touche physique Contrôle.
+
+en Persist
+fr Conserver
+
+en Keep the history on the disk across sessions. Off: it lives in $XDG_RUNTIME_DIR and goes at logout.
+fr Garder l'historique sur le disque d'une session à l'autre. Désactivé : il reste dans $XDG_RUNTIME_DIR et disparaît à la déconnexion.
+
+en Primary
+fr Sélection primaire
+
+en Also record the primary selection (the text selected with the mouse).
+fr Enregistrer aussi la sélection primaire (le texte sélectionné à la souris).
+
 en Ignore secrets
 fr Ignorer les secrets
 
 en Do not record what a password manager marks as secret (x-kde-passwordManagerHint).
 fr Ne pas enregistrer ce qu'un gestionnaire de mots de passe marque comme secret (x-kde-passwordManagerHint).
-
-en Ignore mimes
-fr Types MIME ignorés
-
-en MIME types, separated by commas: a copy that offers one of them is not recorded.
-fr Types MIME, séparés par des virgules : une copie qui en propose un n'est pas enregistrée.
 
 en Overlay
 fr Superposition
@@ -440,9 +482,6 @@ fr Contenus à enregistrer
 en When choosing an entry
 fr À la sélection d’un élément
 
-en Shortcut
-fr Raccourci
-
 en The keys that show the history from any program. In the settings, click the field and press them; as text, Ctrl, Shift, Alt, Win and a key joined by + (Ctrl+Shift+ù). Win+V stays the system's.
 fr Les touches qui affichent l'historique depuis n'importe quel programme. Dans les réglages, cliquez dans le champ et appuyez dessus ; en texte, les noms anglais Ctrl, Shift (Maj), Alt, Win et une touche, reliés par + (Ctrl+Shift+ù). Win+V reste celui du système.
 
@@ -460,24 +499,6 @@ fr Fenêtre active
 
 en Papier in the terminal (on the PATH)
 fr Papier dans le terminal (dans le PATH)
-
-en Loading history…
-fr Chargement de l’historique…
-
-en No saved entries
-fr Aucune entrée enregistrée
-
-en You can browse a saved history and restore its entries. Papier does not record new copies on macOS.
-fr Vous pouvez parcourir un historique enregistré et restaurer ses entrées. Papier n’enregistre pas les nouvelles copies sous macOS.
-
-en The history cannot be read.
-fr Impossible de lire l’historique.
-
-en Restoring…
-fr Restauration en cours…
-
-en Restore to Clipboard
-fr Restaurer dans le presse-papiers
 
 en Rich text
 fr Texte enrichi
@@ -500,11 +521,20 @@ fr Masquer
 en Search the history
 fr Rechercher dans l'historique
 
-en Nothing copied yet: copy something, it shows here.
-fr Rien de copié pour l'instant : copiez quelque chose, cela s'affiche ici.
-
 en No entry matches.
 fr Aucun élément ne correspond.
+
+en The history cannot be read. See the Papier log for details.
+fr Impossible de lire l’historique. Consultez le journal de Papier pour en savoir plus.
+
+en Loading history…
+fr Chargement de l’historique…
+
+en No saved entries
+fr Aucune entrée enregistrée
+
+en Nothing copied yet: copy something, it shows here.
+fr Rien de copié pour l'instant : copiez quelque chose, cela s'affiche ici.
 
 en Reading the text of the image…
 fr Lecture du texte de l'image…
@@ -586,3 +616,51 @@ fr Images
 
 en Pinned
 fr Épinglés
+
+en Starting clipboard recording…
+fr Démarrage de l’enregistrement des copies…
+
+en Clipboard recording is paused
+fr Enregistrement des copies en pause
+
+en Clipboard recording is unavailable
+fr Enregistrement des copies indisponible
+
+en Copied. Press Command-V to paste.
+fr Élément copié. Appuyez sur Commande + V pour le coller.
+
+en The entry is no longer available
+fr L’élément n’est plus disponible
+
+en This entry contains clipboard data that macOS cannot restore
+fr Cet élément contient des données que macOS ne peut pas remettre dans le presse-papiers
+
+en The clipboard could not be written
+fr Impossible d’écrire dans le presse-papiers
+
+en The history could not be written
+fr Impossible d’enregistrer l’historique
+
+en Unpinned
+fr Élément désépinglé
+
+en Removed
+fr Élément supprimé
+
+en Cleared unpinned entries
+fr Éléments non épinglés supprimés
+
+en There are no unpinned entries to clear
+fr Aucun élément non épinglé à supprimer
+
+en Wait for the current copy to finish
+fr Attendez la fin de la copie en cours
+
+en The Settings window cannot be opened
+fr Impossible d’ouvrir la fenêtre des réglages
+
+en Copy History Entry
+fr Copier l’élément de l’historique
+
+en That menu command is no longer available
+fr Cette commande de menu n’est plus disponible

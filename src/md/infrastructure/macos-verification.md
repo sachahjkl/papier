@@ -1,0 +1,11 @@
+# macOS verification
+
+The shared tests exercise the history window, SQLite and private clipboard frames without reading the session pasteboard.
+Protocol fixtures control ordering and failure. This gives a repeatable test for a provider that refuses or exits mid-frame.
+The installed app must also start its own helper and publish to the real pasteboard. Run that check only on the hosted
+macOS 26 runner. Replace the pasteboard with a known fixture before launching Papier. Use an empty profile.
+
+LaunchServices tests reopening the resident application. Papier does not register to open documents, so use an application
+reopen event. The separate Trame window check proves that the signed copy from the disk image presents a decorated
+window and exits cleanly on a native quit. Use the same disk image for the history check and for the CI artifact.
+Upload the screenshots only after checking that the run produced PNG files.

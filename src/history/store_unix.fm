@@ -17,6 +17,7 @@
 //
 // The history of papier 0.4 and before (a text index and a directory of blobs) is imported at open.
 
+#import "base:target"
 #import "std:collections"
 fmt :: #import "std:format"
 #import "std:memory"
@@ -101,6 +102,26 @@ open :: proc(s: ^Store, dir: string) -> (ok: bool, why: string) {
 	ok, why = reload(s)
 	if !ok { close(s) }
 	return
+}
+
+// The watcher creates the schema. Each reload uses a short transaction so it can see later commits.
+open_reader :: proc(s: ^Store, dir: string) -> (ok: bool, why: string) {
+	if dir == "" do return false, "no history directory"
+	path     := strings.concatenate([]string {dir, "/", DB_FILE}, context.temp_allocator) or_else ""
+	s.db, why = sqlite.open(path, read_only = true)
+	if s.db == nil do return false, why
+	s.dir     = strings.clone(dir, context.allocator) or_else ""
+	s.entries = collections.array_make(Entry, 0, context.allocator)
+	ok, why   = reload_reader(s)
+	if !ok { close(s) }
+	return
+}
+
+reload_reader :: proc(s: ^Store) -> (ok: bool, why: string) {
+	ok, why = sqlite.exec(s.db, "BEGIN")
+	if !ok do return
+	defer { _, _ = sqlite.exec(s.db, "ROLLBACK") }
+	return reload(s)
 }
 
 // A read transaction keeps the list and the blobs in the same snapshot. It never imports or creates a history.
@@ -213,8 +234,14 @@ reload :: proc(store: ^Store) -> (ok: bool, why: string) {
 begin :: proc(s: ^Store) -> bool { ok, _ := sqlite.exec(s.db, "BEGIN IMMEDIATE"); return ok }
 
 @(private)
-end :: proc(s: ^Store, ok: bool) -> bool {
-	if ok { done, _ := sqlite.exec(s.db, "COMMIT"); if done do return true }
+end :: proc(s: ^Store, ok: bool, guard: ^Commit_Guard = nil) -> bool {
+	if ok {
+		if guard != nil {
+			done, denied := sqlite.commit_checked(s.db, guard.allow, guard.data)
+			guard.denied  = denied
+			if done || denied do return done
+		} else if done, _ := sqlite.exec(s.db, "COMMIT"); done { return true }
+	}
 	_, _ = sqlite.exec(s.db, "ROLLBACK")
 	return false
 }
@@ -262,7 +289,10 @@ delete_entry :: proc(s: ^Store, id: u64) -> bool {
 // Adds a copy at the top. `main` is the index in `reps` of the representation that makes the key; `preview` is the
 // copy's whole text (what the search reads; the list keeps its first PREVIEW_MAX_BYTES). A copy of an entry already
 // there moves it to the top (pinned stays pinned) with the new representations. False when it cannot be written.
-add :: proc(s: ^Store, reps: []Rep_Data, main: int, kind: Kind, preview: string, now_ms: i64) -> (id: u64, ok: bool) {
+add :: proc(s: ^Store, reps: []Rep_Data, main: int, kind: Kind, preview: string, now_ms: i64,
+	guard: ^Commit_Guard = nil,
+) -> (id: u64, ok: bool) {
+	if guard != nil { guard.denied = false }
 	if len(reps) == 0 || main < 0 || main >= len(reps) || !begin(s) { return 0, false }
 	out, stored := store_reps(s, reps)
 	if !stored { end(s, false); return 0, false }
@@ -272,11 +302,16 @@ add :: proc(s: ^Store, reps: []Rep_Data, main: int, kind: Kind, preview: string,
 	if at >= 0 {
 		e.id, e.pinned = s.entries.data[at].id, s.entries.data[at].pinned
 	} else {
+		if collections.array_reserve(&s.entries, s.entries.count + 1) != .None {
+			_ = end(s, false)
+			entry_free(&e)
+			return 0, false
+		}
 		next += 1
 		e.id  = next
 	}
 	written := write_entry(s, e, preview) && sqlite.run_sql(s.db, "INSERT OR REPLACE INTO meta (k, v) VALUES ('next_id', ?)", next)
-	if !end(s, written) { entry_free(&e); return 0, false }
+	if !end(s, written, guard) { entry_free(&e); return 0, false }
 	s.next_id = next
 	if at >= 0 {
 		entry_free(&s.entries.data[at])
@@ -284,6 +319,13 @@ add :: proc(s: ^Store, reps: []Rep_Data, main: int, kind: Kind, preview: string,
 	}
 	_ = collections.insert(&s.entries, 0, e)
 	return e.id, true
+}
+
+// SQLite calls allow after all writes, inside COMMIT, before it makes the transaction visible.
+Commit_Guard :: struct {
+	allow:  proc(rawptr) -> bool,
+	data:   rawptr,
+	denied: bool,
 }
 
 // Moves the entry `id` to the top, as a new copy of it would.
@@ -411,7 +453,7 @@ Blob_Reader :: struct {
 blob_reader_read :: proc(r: ^Blob_Reader, dir: string, hash: u64, allocator: Allocator = context.allocator) -> []u8 {
 	if r.db == nil || r.dir != dir {
 		blob_reader_close(r)
-		db, _ := sqlite.open(strings.concatenate([]string {dir, "/", DB_FILE}, context.temp_allocator) or_else "")
+		db, _ := sqlite.open(strings.concatenate([]string {dir, "/", DB_FILE}, context.temp_allocator) or_else "", read_only = target.OS == .Darwin)
 		if db == nil do return nil
 		r.db  = db
 		r.dir = strings.clone(dir, os.heap_allocator()) or_else ""
@@ -428,7 +470,7 @@ blob_reader_close :: proc(r: ^Blob_Reader) {
 // The bytes of a representation in the store of `dir`, through a connection of this call's own: for another thread
 // than the store's (a connection is one thread's). nil when they are gone or the store cannot be opened.
 blob_read_in :: proc(dir: string, hash: u64, allocator: Allocator = context.allocator) -> []u8 {
-	db, _ := sqlite.open(strings.concatenate([]string {dir, "/", DB_FILE}, context.temp_allocator) or_else "")
+	db, _ := sqlite.open(strings.concatenate([]string {dir, "/", DB_FILE}, context.temp_allocator) or_else "", read_only = target.OS == .Darwin)
 	if db == nil do return nil
 	defer sqlite.close(db)
 	return read_blob(db, hash, allocator)

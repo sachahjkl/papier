@@ -76,6 +76,10 @@ rail_start :: proc(t: ^testing.T, r: ^Rail_Test) -> ^session.Session {
 	}
 
 	app.ids_version = 1
+	app.list.serial = 1
+	fixed, ready   := ui.fixed_rows_prepare(collections.to_slice(&app.ids))
+	if !testing.expect(t, ready, "prepare the fixed row index") do return nil
+	_ = ui.vlist_replace_fixed(&app.vl, &fixed)
 	select_row(app, 0)
 	// (no renderer: these tests read the layout only, and the release machine has no offscreen device)
 	s := session.start(t, {size = RAIL_WIDE, user = r, build = rail_build, no_renderer = true})

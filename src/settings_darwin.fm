@@ -1,0 +1,67 @@
+#+build darwin
+#module papier
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+config :: #import "trame:config"
+i18n :: #import "trame:i18n"
+#import "trame:platform"
+
+PREF_DEFS_SYSTEM := [10]config.Def {
+	{name = "history.max_entries", title = i18n.later("Max entries"), description = i18n.later("How many entries the history keeps, pinned ones aside. 0: no limit."), kind = .Int, default = {i = 1000}, min = 0, max = 1_000_000, bounded = true, tags = {"limit", "count", "size"}},
+	{name = "history.max_age_days", title = i18n.later("Max age"), description = i18n.later("Entries older than this many days go, pinned ones aside. 0: no limit."), kind = .Int, default = {i = 0}, min = 0, max = 36500, bounded = true, value_kind = .Duration, unit = .Day, tags = {"expire", "age", "old"}},
+	{name = "capture.text", title = i18n.later("Text"), description = i18n.later("Record text."), kind = .Bool, default = {b = true}},
+	{name = "capture.html", title = i18n.later("HTML"), description = i18n.later("Record the HTML that comes with a copy from a browser or an editor."), kind = .Bool, default = {b = true}},
+	{name = "capture.image", title = i18n.later("Image"), description = i18n.later("Record images."), kind = .Bool, default = {b = true}},
+	{name = "capture.files", title = i18n.later("Files"), description = i18n.later("Record files copied in a file manager."), kind = .Bool, default = {b = true}},
+	{name = "capture.ignore_mimes", title = i18n.later("Ignore mimes"), description = i18n.later("MIME types, separated by commas: a copy that offers one of them is not recorded."), kind = .String, default = {s = ""}},
+	{name = "capture.enabled", title = i18n.later("Record new copies"), description = i18n.later("Record new copies while Papier runs. Turning this off keeps existing history."), kind = .Bool, default = {b = true}, tags = {"pause", "record", "clipboard"}},
+	{name = "capture.size_limit", title = i18n.later("Size limit"), description = i18n.later("A representation larger than this is not recorded."), kind = .Int, default = {i = DARWIN_CLIP_MAX_BYTES}, min = 1024, max = DARWIN_CLIP_MAX_BYTES, bounded = true, value_kind = .Size, unit = .Byte, tags = {"large", "limit", "bytes"}},
+	{name = "window.shortcut", title = i18n.later("Shortcut"), description = i18n.later("The keys that show the history from any app. Control is the physical Control key."), kind = .String, default = {s = "Ctrl+Shift+V"}, tags = {"global", "hotkey", "toggle"}},
+}
+
+prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator = context.allocator) {
+	s.max_entries  = int(config.int_of(p, "history.max_entries"))
+	s.max_age_days = int(config.int_of(p, "history.max_age_days"))
+	s.persist      = true
+	s.capture = {
+		paused = !config.bool_of(p, "capture.enabled"),
+		text = config.bool_of(p, "capture.text"), html = config.bool_of(p, "capture.html"),
+		image = config.bool_of(p, "capture.image"), files = config.bool_of(p, "capture.files"),
+	}
+	s.max_bytes = int(config.int_of(p, "capture.size_limit"))
+	s.shortcut  = strings.clone(config.string_of(p, "window.shortcut"), allocator) or_else ""
+	configured := config.string_of(p, "capture.ignore_mimes")
+	if len(configured) > DARWIN_CLIP_POLICY_BYTES {
+		s.capture.paused = true
+		return
+	}
+	raw_mimes, split_error := strings.split(configured, ",", context.temp_allocator)
+	if split_error != .None {
+		s.capture.paused = true
+		return
+	}
+	ignore := collections.array_make(string, 0, allocator)
+
+	for m in raw_mimes {
+		name := strings.trim_space(m)
+		if name == "" do continue
+		owned, error := strings.clone(name, allocator)
+		if error != .None {
+			s.capture.paused = true
+			break
+		}
+		if collections.append(&ignore, owned) != .None {
+			memory.free(owned, allocator)
+			s.capture.paused = true
+			break
+		}
+	}
+
+	s.capture.ignore_mimes = collections.to_slice(&ignore)
+}
+
+history_dir :: proc(_: bool, allocator: Allocator = context.temp_allocator) -> string {
+	return platform.user_dir(.Data, APP_FOLDER, allocator)
+}

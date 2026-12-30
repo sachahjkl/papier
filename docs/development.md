@@ -26,7 +26,7 @@ cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f bu
 | Command | What it does |
 |---|---|
 | `build [release]` | the toolkit's native library and SQLite (when their sources changed), then `build/papier` (debug, unoptimised; `release`: optimised, what ships) |
-| `test` | the unit tests of `src` and `src/history` |
+| `test` | the unit tests of `src` and `src/history`; `-desktop` runs the separate macOS CI test group |
 | `check` | the changelog fragments and the roadmap, the scopes, the catalogues of `i18n/`, the flake pin, `formula check` of the program for Linux, Windows and macOS and of the tool, the tests, a release build (on Windows, its launcher) |
 | `changelog new <type> <text>`, `check`, `preview` | a fragment of `changelog.d/`, their check, what the next version brings |
 | `live [--keep]` | the real program in a headless sway, driven through wl-clipboard and the DevTools protocol |
@@ -55,8 +55,8 @@ Trame links the Mach-O object against AppKit, Foundation, Metal and the other fr
 mkdir -p build
 formula build --target darwin-arm64 --emit obj --collection trame=ext/trame/src --collection vendor=ext/trame/vendor tools/papiertool -o build/papiertool.o
 clang -arch arm64 -mmacosx-version-min=13.0 build/papiertool.o -lobjc \
-  -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework CoreText \
-  -framework Foundation -framework Metal -framework QuartzCore -o build/papiertool
+  -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework Network \
+  -framework QuartzCore -o build/papiertool
 ./build/papiertool build
 ./build/papiertool bundle
 ./build/macos/Papier.app/Contents/MacOS/papier --version
@@ -67,20 +67,20 @@ image in `build/macos`. Pass `-out:<folder>` for another output folder. The comm
 bundle or disk image. Replace the whole bundle when testing a new build. The single-executable updater does not run
 on macOS, and `papiertool` does not publish macOS builds.
 
-Open `Papier.app` from Finder to browse an existing history at
-`~/Library/Application Support/FromentSoftware/Papier/history.db`. Papier reads the same SQLite format as on Linux.
-Select an entry and click **Restore to Clipboard**. The window shows whether the restore succeeded.
-The `list`, `get`, `copy` and `--version` commands remain available from the terminal.
-Papier restores UTF-8 text, HTML, PNG, JPEG, BMP and file paths. It restores file paths as copies.
-It rejects unsupported data before it writes to the pasteboard. Papier does not record new copies on macOS.
+Open `Papier.app` from Finder. Papier records new copies in
+`~/Library/Application Support/FromentSoftware/Papier/history.db`, in the same SQLite format as on Linux.
+Use the history window to search, preview, edit, pin, remove or copy entries. Press Command-V in the destination
+to paste. The `list`, `get`, `copy`, `pin`, `unpin`, `delete`, `clear` and `quit` commands also work from the terminal.
 
-Run `./build/papiertool test` to check the read-only store, window model and restore preparation with synthetic data.
-These tests never open a native window or use the system pasteboard.
-For a native check, use a disposable macOS account or VM. Open the bundle with no history and check the empty message.
-Close Papier. Put a synthetic Papier database with supported and unsupported entries at the path above.
-Open the bundle through Finder or run `open build/macos/Papier.app`. Select and restore a supported entry.
-Check the confirmation and paste into a text editor in that test session. Restore an unsupported entry and check the error.
-Run `open -n build/macos/Papier.app` to start another process. Check that the selected entry stays selected in the raised window.
+Run `./build/papiertool test` for the shared window and SQLite tests and the private helper protocol fixtures.
+This group uses synthetic data without the system pasteboard or a visible window.
+
+The [Apple Silicon workflow](../.github/workflows/darwin.yml) runs `papiertool test -desktop` on a hosted macOS 26 runner.
+It replaces the pasteboard with synthetic offers and checks AppKit privacy markers, restore provenance and Quick Look.
+Trame verifies the signed installation from `Papier.dmg`, saves `window.png` with its AppKit frame, and checks native quit.
+`papiertool verify-installed` opens a second copy from the same disk image in a disposable profile. It checks capture,
+restore, search, the instance claim and a warm LaunchServices reopen. It saves the history view as `finder.png`.
+Run the installed checks only on the hosted runner. They replace and clear the session pasteboard.
 
 ## Drive the window
 

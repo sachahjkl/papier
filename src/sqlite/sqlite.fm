@@ -58,6 +58,37 @@ lib :: #foreign {
 	free :: proc(p: rawptr) ---
 }
 
+#foreign lib {
+	@(private = "file", link_name = "sqlite3_commit_hook")
+	commit_hook :: proc "c" (db: DB, callback: proc "c" (rawptr) -> c.int, data: rawptr) -> rawptr ---
+}
+
+@(private = "file")
+Commit_Check :: struct {
+	caller: Context,
+	allow:  proc(rawptr) -> bool,
+	data:   rawptr,
+	denied: bool,
+}
+
+@(private = "file")
+check_commit :: proc "c" (data: rawptr) -> c.int {
+	check       := (^Commit_Check)(data)
+	context      = check.caller
+	check.denied = !check.allow(check.data)
+	// SQLite interprets a nonzero result as a veto and rolls the transaction back.
+	return check.denied ?1: 0
+}
+
+// Use only on a connection with no other commit hook. allow cannot call SQLite on this connection.
+commit_checked :: proc(db: DB, allow: proc(rawptr) -> bool, data: rawptr) -> (ok, denied: bool) {
+	check := Commit_Check {caller = context, .allow, .data}
+	_      = commit_hook(db, check_commit, &check)
+	defer _ = commit_hook(db, nil, nil)
+	ok, _ = exec(db, "COMMIT")
+	return ok, check.denied
+}
+
 // How long a statement waits for another connection's write to end before it fails.
 BUSY_WAIT_MS :: 5000
 

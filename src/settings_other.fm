@@ -1,8 +1,9 @@
 #+build !windows
 #+build !linux
+#+build !darwin
 #module papier
 
-// The macOS commands can read an existing history without opening preferences or starting the watcher.
+// The remaining platforms have no resident clipboard watcher.
 
 config :: #import "trame:config"
 #import "trame:platform"

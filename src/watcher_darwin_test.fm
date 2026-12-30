@@ -1,0 +1,590 @@
+#+build darwin
+#module papier
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/darwin"
+#import "std:testing"
+time :: #import "std:temporal"
+instance :: #import "trame:instance"
+cli :: #import "trame:cli"
+config :: #import "trame:config"
+#import "trame:platform"
+png :: #import "trame:png"
+#import "trame:testkit"
+#import "history"
+
+@(test)
+history_darwin_capture_privacy_precedes_format_selection :: proc(t: ^testing.T) {
+	wanted := darwin_clip_formats({text = true, html = false, image = true, files = false})
+	types  := []string {"public.utf8-plain-text", "public.html", "public.png"}
+	info   := platform.Clipboard_Inspection {.types, formats = {.Text, .Html, .Image}}
+	testing.expect_value(t, darwin_capture_formats(info, wanted, nil), platform.Clipboard_Formats {.Text, .Image})
+	testing.expect_value(t, darwin_clip_formats({paused = true, text = true}), platform.Clipboard_Formats {})
+	testing.expect(t, darwin_capture_formats(info, wanted, []string {"public.html"}) == {})
+	testing.expect(t, darwin_capture_formats(info, wanted, []string {"image/png"}) == {})
+	testing.expect(t, darwin_capture_formats(info, wanted, []string {"text/plain"}) == {})
+	testing.expect(t, darwin_capture_formats(info, wanted, []string {"TEXT/PLAIN"}) == {})
+	testing.expect(t, darwin_capture_formats(info, wanted, []string {"IMAGE/PNG"}) == {})
+
+	info.types = []string {"public.utf8-plain-text", "X-KDE-PasswordManagerHint"}
+	testing.expect(t, darwin_capture_formats(info, wanted, nil) == {})
+	info.types     = types
+	info.concealed = true
+	testing.expect(t, darwin_capture_formats(info, wanted, nil) == {})
+	info.concealed, info.transient = false, true
+	testing.expect(t, darwin_capture_formats(info, wanted, nil) == {})
+	info.transient, info.generated = false, true
+	testing.expect(t, darwin_capture_formats(info, wanted, nil) == {})
+}
+
+@(private = "file") CAPTURE_FIXTURE_TEXT :: "synthetic promised text"
+@(private = "file") CAPTURE_FIXTURE_SOURCE :: "software.froment.test.external"
+@(private = "file") CAPTURE_FIXTURE_IGNORED :: "software.froment.test.private-clipboard"
+
+// Only this test uses the fake provider. Its callbacks run synchronously on the test thread.
+@(private = "file") capture_offer: struct {
+	sequence, requested_sequence: u32,
+	requested_format: platform.Clipboard_Format,
+	excluding_source, marker, source: string,
+	replace_on_read: bool,
+	source_reads, text_reads: int,
+}
+
+@(test)
+history_darwin_capture_preflights_promised_source :: proc(t: ^testing.T) {
+	// Each case advances from a baseline to one offer. The replacement advances the count again.
+	BASELINE :: u32(100)
+	OFFER :: BASELINE + 1
+	WANTED :: platform.Clipboard_Formats {.Text}
+	Case :: struct {
+		marker, policy, source: string,
+		replace_on_read:        bool,
+		status: Darwin_Clip_Code,
+		source_reads, text_reads: int,
+	}
+	cases := Case.[
+		{CAPTURE_FIXTURE_IGNORED, CAPTURE_FIXTURE_IGNORED, CAPTURE_FIXTURE_SOURCE, false, .Refused, 0, 0},
+		{SECRET_HINT_MIME, "", CAPTURE_FIXTURE_SOURCE, false, .Refused, 0, 0},
+		{"", "", DARWIN_CLIP_SOURCE, false, .Refused, 1, 0},
+		{"", "", CAPTURE_FIXTURE_SOURCE, true, .Refused, 0, 0},
+		{"", "", CAPTURE_FIXTURE_SOURCE, false, .Changed, 1, 1},
+	]
+	read_sequence :: proc() -> (u32, bool) { return capture_offer.sequence, true }
+
+	inspect_types :: proc(allocator: Allocator) -> (platform.Clipboard_Inspection, bool) {
+		info  := platform.Clipboard_Inspection {sequence = capture_offer.sequence, formats = {.Text}}
+		names := []string {"public.utf8-plain-text", "org.nspasteboard.source", capture_offer.marker}
+		if capture_offer.marker == "" { names = names[:len(names) - 1] }
+		info.types = memory.make_slice(string, len(names), allocator) or { return {}, false }
+
+		for name, index in names {
+			info.types[index] = strings.clone(name, allocator) or {
+				platform.clipboard_inspection_destroy(&info, allocator)
+				return {}, false
+			}
+		}
+
+		return info, true
+	}
+
+	read_format :: proc(sequence: u32, format: platform.Clipboard_Format, excluding_source: string) -> platform.Clipboard_Reply {
+		capture_offer.requested_sequence = sequence
+		capture_offer.requested_format   = format
+		capture_offer.excluding_source   = excluding_source
+		if capture_offer.replace_on_read { capture_offer.sequence += 1 }
+		if sequence != capture_offer.sequence do return {}
+		capture_offer.source_reads += 1
+		if capture_offer.source == excluding_source do return {}
+		capture_offer.text_reads += 1
+		text := strings.clone(CAPTURE_FIXTURE_TEXT, os.heap_allocator()) or { return {} }
+		return {.format, .text, ok = true}
+	}
+
+	for fixture in cases {
+		parent, child, connected := darwin_clip_channels()
+		if !testing.expect(t, connected) do return
+		defer darwin_clip_channel_close(parent)
+		defer darwin_clip_channel_close(child)
+		capture_offer  = {sequence = OFFER, marker = fixture.marker, source = fixture.source, replace_on_read = fixture.replace_on_read}
+		deadline      := darwin_clip_deadline()
+		policy_length := u32(len(fixture.policy)) << DARWIN_CLIP_FORMAT_BITS
+		request       := Darwin_Clip_Header {u32(Darwin_Clip_Code.Capture), BASELINE, len(CAPTURE_FIXTURE_TEXT), policy_length | u32(transmute(u8) WANTED)}
+		if !testing.expect(t, darwin_clip_transfer(parent, transmute([]u8) fixture.policy, deadline, true)) do return
+		if !testing.expect(t, darwin_clip_capture(child, deadline, request, OFFER, read_sequence, inspect_types, read_format)) do return
+		answer: Darwin_Clip_Header
+		if !testing.expect(t, darwin_clip_header(parent, &answer, deadline, false)) do return
+		if !testing.expect_value(t, answer[0], u32(fixture.status)) do return
+		testing.expect_value(t, answer[1], OFFER)
+		testing.expect_value(t, capture_offer.source_reads, fixture.source_reads)
+		testing.expect_value(t, capture_offer.text_reads, fixture.text_reads)
+		if fixture.marker == "" {
+			testing.expect_value(t, capture_offer.requested_sequence, OFFER)
+			testing.expect_value(t, capture_offer.requested_format, platform.Clipboard_Format.Text)
+			testing.expect_value(t, capture_offer.excluding_source, DARWIN_CLIP_SOURCE)
+		} else {
+			testing.expect_value(t, capture_offer.requested_sequence, u32(0))
+		}
+		if fixture.status == .Changed {
+			reps, ok := darwin_clip_read_capture(parent, deadline, answer, len(CAPTURE_FIXTURE_TEXT), WANTED)
+			if !testing.expect(t, ok && len(reps) == 1) do return
+			testing.expect_value(t, string(reps[0].data), CAPTURE_FIXTURE_TEXT)
+		} else {
+			testing.expect_value(t, answer[2], u32(0))
+		}
+	}
+}
+
+@(test)
+history_darwin_capture_frames_discard_replaced_and_oversized_offers :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			parent, child, connected := darwin_clip_channels()
+			if !testing.expect(t, connected) do return
+			defer darwin_clip_channel_close(parent)
+			defer darwin_clip_channel_close(child)
+
+			// The whole payload fits in the pipe buffer before the fixture receiver starts.
+			synthetic := "synthetic"
+			LIMIT :: 32
+			INSPECTED_SEQUENCE :: u32(4)
+			ONE_REPRESENTATION :: u32(1)
+			answer   := Darwin_Clip_Header {u32(Darwin_Clip_Code.Changed), INSPECTED_SEQUENCE, ONE_REPRESENTATION, 0}
+			statuses := [2]Darwin_Clip_Code {.Refused, .Ready}
+
+			for status in statuses {
+				deadline := darwin_clip_deadline()
+				if !testing.expect(t, darwin_clip_send(child, deadline, .Text, transmute([]u8) synthetic)) do return
+				final := Darwin_Clip_Header {u32(status), INSPECTED_SEQUENCE, 0, 0}
+				if !testing.expect(t, darwin_clip_header(child, &final, deadline, true)) do return
+				reps, ok := darwin_clip_read_capture(parent, deadline, answer, LIMIT, {.Text})
+				if !testing.expect(t, ok) do return
+				if status == .Refused {
+					testing.expect(t, len(reps) == 0)
+				} else if testing.expect_value(t, len(reps), int(ONE_REPRESENTATION)) {
+					testing.expect_value(t, reps[0].mime, TEXT_MIME)
+					testing.expect_value(t, string(reps[0].data), synthetic)
+				}
+			}
+
+			// A declared size above the preference must be refused without waiting for a body.
+			deadline  := darwin_clip_deadline()
+			oversized := Darwin_Clip_Header {u32(Darwin_Clip_Code.Text), LIMIT + 1, 0, 0}
+			if !testing.expect(t, darwin_clip_header(child, &oversized, deadline, true)) do return
+			_, ok := darwin_clip_read_capture(parent, deadline, answer, LIMIT, {.Text})
+			testing.expect(t, !ok)
+		}, t)
+}
+
+@(test)
+history_darwin_watcher_orders_instance_commands_and_refuses_after_quit :: proc(t: ^testing.T) {
+	wt: Watcher
+	if !testing.expect(t, watcher_init_common(&wt)) do return
+	defer watcher_free(&wt)
+	// A local copy of a missing entry gets a result; an instance command never does.
+	MISSING_ENTRY :: 42
+	watcher_apply(&wt, {verb = .Copy, id = MISSING_ENTRY})
+	testing.expect_value(t, watcher_take_copy_result(&wt), Darwin_Copy_Result.Missing)
+	watcher_open_admission(&wt)
+	messages := ["hide", "show", instance.MESSAGE_QUIT]
+
+	for message in messages {
+		testing.expect(t, watcher_message(&wt, transmute([]u8) message))
+	}
+
+	testing.expect(t, !watcher_message(&wt, transmute([]u8) string("toggle")), "the accepted Quit closes admission immediately")
+
+	watcher_drain(&wt)
+	requests := watcher_take_requests(&wt)
+	expected := [3]Request {.Hide, .Show, .Quit}
+	if !testing.expect_value(t, len(requests), len(expected)) do return
+
+	for request, index in requests { testing.expect_value(t, request, expected[index]) }
+
+	testing.expect(t, wt.quitting)
+	testing.expect_value(t, watcher_take_copy_result(&wt), Darwin_Copy_Result.None)
+
+	wt.stop.store(true, .Release)
+	message := "show"
+	testing.expect(t, !watcher_message(&wt, transmute([]u8) message))
+	testing.expect(t, len(watcher_take_commands(&wt)) == 0)
+}
+
+@(test)
+history_darwin_helper_rejects_a_public_stream :: proc(t: ^testing.T) {
+	handled, code := darwin_clipboard_helper([]string {DARWIN_CLIP_HELPER, "0"})
+	testing.expect(t, handled && code == .Failed)
+}
+
+@(test)
+history_darwin_reports_committed_mutations_and_refusals :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			store, directory := reader_test_store(t, "mutation_results")
+			defer reader_test_store_free(&store, directory)
+			wt := Watcher {system = {.store}}
+			defer store = wt.store
+
+			if !testing.expect(t, watcher_record(&wt, text_reps("synthetic pin"))) do return
+			pinned := wt.store.entries.data[0].id
+			watcher_apply(&wt, {verb = .Pin, id = pinned})
+			testing.expect_value(t, watcher_take_history_result(&wt), Darwin_History_Result.Pinned)
+			testing.expect(t, wt.store.entries.data[0].pinned)
+
+			// A refused SQL write must retain the previous pin and report failure.
+			reader: history.Store
+			opened, why := history.open_reader(&reader, directory)
+			if !testing.expectf(t, opened, "the reader opens: {}", why) do return
+			defer history.close(&reader)
+			refusing := Watcher {system = {store = reader}}
+			watcher_apply(&refusing, {verb = .Unpin, id = pinned})
+			testing.expect_value(t, watcher_take_history_result(&refusing), Darwin_History_Result.Unavailable)
+			testing.expect(t, refusing.store.entries.data[0].pinned)
+
+			watcher_apply(&wt, {verb = .Clear})
+			testing.expect_value(t, watcher_take_history_result(&wt), Darwin_History_Result.Nothing_To_Clear)
+			if !testing.expect(t, watcher_record(&wt, text_reps("synthetic unpinned copy"))) do return
+			watcher_apply(&wt, {verb = .Clear})
+			testing.expect_value(t, watcher_take_history_result(&wt), Darwin_History_Result.Cleared)
+			testing.expect(t, history.find(&wt.store, pinned) >= 0)
+
+			watcher_apply(&wt, {verb = .Unpin, id = pinned}, notify = false)
+			testing.expect(t, !wt.store.entries.data[0].pinned)
+			testing.expect_value(t, watcher_take_history_result(&wt), Darwin_History_Result.None)
+			watcher_apply(&wt, {verb = .Delete, id = pinned})
+			testing.expect_value(t, watcher_take_history_result(&wt), Darwin_History_Result.Removed)
+			watcher_apply(&wt, {verb = .Delete, id = pinned})
+			watcher_apply(&wt, {verb = .Clear})
+			testing.expect_value(t, watcher_take_history_result(&wt), Darwin_History_Result.Missing)
+		}, t)
+}
+
+@(test)
+darwin_clipboard_child_fixture :: proc(_: ^testing.T) {
+	handled, code := darwin_clip_helper_run(os.args[1:], darwin_clipboard_fixture_reply)
+	if handled { cli.exit(code) }
+}
+
+@(test)
+history_darwin_cancelled_revision_drops_a_complete_capture :: proc(t: ^testing.T) {
+	parent, child, connected := darwin_clip_channels()
+	if !testing.expect(t, connected) do return
+	defer darwin_clip_channel_close(parent)
+	defer darwin_clip_channel_close(child)
+	// A settings revision that moves before commit invalidates even a complete reply.
+	FIXTURE_SEQUENCE :: u32(1)
+	ONE_REPRESENTATION :: u32(1)
+	INITIAL_REVISION :: u64(0)
+	stop: Atomic(bool)
+	revision: Atomic(u64)
+	cancel   := Darwin_Clip_Cancel {&stop, &revision, INITIAL_REVISION}
+	deadline := darwin_clip_deadline()
+	answer   := Darwin_Clip_Header {u32(Darwin_Clip_Code.Changed), FIXTURE_SEQUENCE, ONE_REPRESENTATION, 0}
+	final    := Darwin_Clip_Header {u32(Darwin_Clip_Code.Ready), FIXTURE_SEQUENCE, 0, 0}
+	text     := transmute([]u8) string("superseded fixture")
+	if !testing.expect(t, darwin_clip_send(child, deadline, .Text, text)) do return
+	if !testing.expect(t, darwin_clip_header(child, &final, deadline, true)) do return
+	revision.store(INITIAL_REVISION + 1, .Release)
+	reps, ok := darwin_clip_read_capture(parent, deadline, answer, len(text), {.Text}, &cancel)
+	testing.expect(t, !ok && len(reps) == 0)
+}
+
+// A synthetic generation sequence for an unreadable offer, a valid copy and a crash during transfer.
+FIXTURE_BASELINE :: u32(100)
+FIXTURE_UNREADABLE :: FIXTURE_BASELINE + 1
+FIXTURE_COMPLETE :: FIXTURE_UNREADABLE + 1
+FIXTURE_MALFORMED :: FIXTURE_COMPLETE + 1
+FIXTURE_TRUNCATED :: FIXTURE_MALFORMED + 1
+FIXTURE_TEXT :: "synthetic history copy"
+
+darwin_clipboard_fixture_reply :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_Instant, request: Darwin_Clip_Header) -> bool {
+	baseline := Darwin_Clip_Header {u32(Darwin_Clip_Code.Baseline), 0, 0, 0}
+	if request == baseline {
+		answer := Darwin_Clip_Header {u32(Darwin_Clip_Code.Ready), FIXTURE_BASELINE, 0, 0}
+		return darwin_clip_header(channel, &answer, deadline, true)
+	}
+	if request[0] != u32(Darwin_Clip_Code.Capture) || request[3] >> DARWIN_CLIP_FORMAT_BITS != 0 do return false
+	ONE_REPRESENTATION :: u32(1)
+	switch request[1] {
+	case FIXTURE_BASELINE:
+		answer := Darwin_Clip_Header {u32(Darwin_Clip_Code.Unavailable), FIXTURE_UNREADABLE, 0, 0}
+		return darwin_clip_header(channel, &answer, deadline, true)
+	case FIXTURE_UNREADABLE:
+		answer := Darwin_Clip_Header {u32(Darwin_Clip_Code.Changed), FIXTURE_COMPLETE, ONE_REPRESENTATION, 0}
+		final  := Darwin_Clip_Header {u32(Darwin_Clip_Code.Ready), FIXTURE_COMPLETE, 0, 0}
+		return darwin_clip_header(channel, &answer, deadline, true) &&
+		darwin_clip_send(channel, deadline, .Text, transmute([]u8) string(FIXTURE_TEXT)) &&
+		darwin_clip_header(channel, &final, deadline, true)
+	case FIXTURE_COMPLETE:
+		answer := Darwin_Clip_Header {u32(Darwin_Clip_Code.Changed), FIXTURE_MALFORMED, ONE_REPRESENTATION, 0}
+		final  := Darwin_Clip_Header {u32(Darwin_Clip_Code.Ready), FIXTURE_MALFORMED, 0, 0}
+		return darwin_clip_header(channel, &answer, deadline, true) &&
+		darwin_clip_send(channel, deadline, .Png, transmute([]u8) string("not a PNG")) &&
+		darwin_clip_header(channel, &final, deadline, true)
+	case FIXTURE_MALFORMED:
+		answer := Darwin_Clip_Header {u32(Darwin_Clip_Code.Changed), FIXTURE_TRUNCATED, ONE_REPRESENTATION, 0}
+		if !darwin_clip_header(channel, &answer, deadline, true) ||
+		!darwin_clip_send(channel, deadline, .Text, transmute([]u8) string("unconfirmed copy")) do return false
+		darwin_clip_exit(1)
+	case: return false
+	}
+	return false
+}
+
+@(test)
+history_darwin_helper_starts_and_exits_with_private_pipes :: proc(t: ^testing.T) {
+	darwin_finish(proc(data: rawptr) {
+			t := (^testing.T)(data)
+			environment := []string {fmt.temp("{}=darwin_clipboard_child_fixture", testing.TEST_FILTER_VARIABLE)}
+			helper: Darwin_Clipboard_Helper
+			if !testing.expect(t, darwin_clip_start(&helper, environment)) do return
+			defer darwin_clip_stop(&helper)
+			deadline := darwin_clip_deadline()
+			probe    := Darwin_Clip_Header {u32(Darwin_Clip_Code.Probe), 0, 0, 0}
+			if !testing.expect(t, darwin_clip_header(helper.channel, &probe, deadline, true)) do return
+			answer: Darwin_Clip_Header
+			if !testing.expect(t, darwin_clip_header(helper.channel, &answer, deadline, false)) do return
+			expected := Darwin_Clip_Header {u32(Darwin_Clip_Code.Ready), 0, 0, 0}
+			testing.expect_value(t, answer, expected)
+
+			// A closed request pipe must end an idle child without SIGKILL.
+			_ = darwin.close(helper.channel.output)
+			helper.channel.output = -1
+			state, error         := os.process_wait(&helper.child, DARWIN_CLIP_DEADLINE)
+			if !testing.expect(t, error == .None && state.success) do return
+			darwin_clip_channel_close(helper.channel)
+			helper = {}
+
+			// Shutdown must also reap a helper that has not finished by itself.
+			if !testing.expect(t, darwin_clip_start(&helper, environment)) do return
+			child := helper.child.pid
+			darwin_clip_stop(&helper, reap = true)
+			info: darwin.Signal_Info
+			result := darwin.waitid(darwin.P_PID, u32(child), &info, darwin.WEXITED | darwin.WNOHANG)
+			testing.expect(t, result == -1 && darwin.__error()^ == darwin.ECHILD, "the shutdown worker reaped its helper")
+		}, t)
+}
+
+@(test)
+history_darwin_watcher_recovers_from_refusal_and_drops_truncated_capture :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			store, directory := reader_test_store(t, "provider_failure")
+			defer reader_test_store_free(&store, directory)
+			wt := Watcher {system = {.store}}
+			defer store = wt.store
+			defer darwin_clip_stop(&wt.helper)
+			wt.settings.max_bytes = DARWIN_CLIP_MAX_BYTES
+			environment := []string {fmt.temp("{}=darwin_clipboard_child_fixture", testing.TEST_FILTER_VARIABLE)}
+			if !testing.expect(t, darwin_clip_start(&wt.helper, environment)) do return
+			original_child := wt.helper.child.pid
+			formats        := platform.Clipboard_Formats {.Text}
+
+			watcher_capture(&wt, formats)
+			testing.expect(t, wt.baseline)
+			testing.expect_value(t, wt.sequence, FIXTURE_BASELINE)
+			testing.expect_value(t, wt.store.entries.count, 0)
+
+			watcher_capture(&wt, formats)
+			testing.expect_value(t, watcher_capture_status(&wt), Darwin_Capture_Status.Unavailable)
+			testing.expect_value(t, wt.sequence, FIXTURE_UNREADABLE)
+			testing.expect_value(t, wt.helper.child.pid, original_child)
+			testing.expect_value(t, wt.store.entries.count, 0)
+
+			watcher_capture(&wt, formats)
+			testing.expect_value(t, watcher_capture_status(&wt), Darwin_Capture_Status.Recording)
+			testing.expect_value(t, wt.sequence, FIXTURE_COMPLETE)
+			if !testing.expect_value(t, wt.store.entries.count, 1) do return
+			testing.expect_value(t, wt.store.entries.data[0].preview, FIXTURE_TEXT)
+
+			watcher_capture(&wt, {.Image})
+			testing.expect_value(t, wt.sequence, FIXTURE_MALFORMED)
+			testing.expect_value(t, wt.helper.child.pid, original_child)
+			testing.expect_value(t, wt.store.entries.count, 1)
+
+			watcher_capture(&wt, formats)
+			testing.expect_value(t, watcher_capture_status(&wt), Darwin_Capture_Status.Unavailable)
+			testing.expect(t, !wt.baseline && wt.helper.child.pid == 0)
+			if testing.expect_value(t, wt.store.entries.count, 1) {
+				testing.expect_value(t, wt.store.entries.data[0].preview, FIXTURE_TEXT)
+			}
+		}, t)
+}
+
+@(test)
+history_darwin_watcher_validates_png_before_publish :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			parent, child, connected := darwin_clip_channels()
+			if !testing.expect(t, connected) do return
+			defer darwin_clip_channel_close(parent)
+			defer darwin_clip_channel_close(child)
+			ONE_REPRESENTATION :: u32(1)
+			PIXEL_SIDE :: 1 // Keep the entire fixture in one pipe buffer.
+			opaque_red := []u8 {255, 0, 0, 255}
+			valid      := png.encode(opaque_red, PIXEL_SIDE, PIXEL_SIDE, allocator = context.temp_allocator)
+			if !testing.expect(t, len(valid) > 0) do return
+			// Remove the last CRC byte to exercise the decoder beyond the PNG signature and header.
+			malformed := [][]u8 {transmute([]u8) string("not a PNG"), valid[:len(valid) - 1]}
+			reject :: proc(_: ^platform.Window, _: platform.Clipboard_Content) -> bool {
+				assert(false, "malformed PNG must not reach the pasteboard writer")
+				return false
+			}
+
+			for payload in malformed {
+				deadline := darwin_clip_deadline()
+				if !testing.expect(t, darwin_clip_send(child, deadline, .Png, payload)) do return
+				testing.expect(t, !darwin_clip_restore(parent, deadline, ONE_REPRESENTATION, reject))
+			}
+
+			deadline := darwin_clip_deadline()
+			publish :: proc(_: ^platform.Window, content: platform.Clipboard_Content) -> bool {
+				image    := content.image.? or_return
+				expected := png.encode({255, 0, 0, 255}, 1, 1, allocator = context.temp_allocator)
+				return string(image.png) == string(expected)
+			}
+			if !testing.expect(t, darwin_clip_send(child, deadline, .Png, valid)) do return
+			if !testing.expect(t, darwin_clip_restore(parent, deadline, ONE_REPRESENTATION, publish)) do return
+			reply: Darwin_Clip_Header
+			if !testing.expect(t, darwin_clip_header(child, &reply, deadline, false)) do return
+			testing.expect_value(t, reply[0], u32(Darwin_Clip_Code.Written))
+
+			// A confirmed capture of that same PNG must keep the original bytes.
+			CAPTURE_SEQUENCE :: u32(1)
+			complete := Darwin_Clip_Header {u32(Darwin_Clip_Code.Changed), CAPTURE_SEQUENCE, ONE_REPRESENTATION, 0}
+			final    := Darwin_Clip_Header {u32(Darwin_Clip_Code.Ready), CAPTURE_SEQUENCE, 0, 0}
+			if !testing.expect(t, darwin_clip_send(child, deadline, .Png, valid)) do return
+			if !testing.expect(t, darwin_clip_header(child, &final, deadline, true)) do return
+			reps, received := darwin_clip_read_capture(parent, deadline, complete, len(valid), {.Image})
+			if !testing.expect(t, received && len(reps) == 1) do return
+			testing.expect_value(t, reps[0].mime, "image/png")
+			testing.expect_value(t, string(reps[0].data), string(valid))
+		}, t)
+}
+
+@(test)
+history_darwin_capture_rejects_malformed_and_disabled_representations :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			LIMIT :: 128
+			SEQUENCE :: u32(4)
+			ONE_REPRESENTATION :: u32(1)
+			Capture_Case :: struct { code: Darwin_Clip_Code, data: string, wanted: platform.Clipboard_Formats }
+			cases := Capture_Case.[
+				{.Html, "<b>disabled</b>", {.Text}},
+				{.Text, "\xff", {.Text}},
+				{.Files, "file:///synthetic%20first\nhttps://example.invalid/synthetic\n", {.Files}},
+				{.Files, "file://example.invalid/synthetic\n", {.Files}},
+				{.Files, "file:///synthetic%00path\n", {.Files}},
+			]
+
+			for test in cases {
+				parent, child, connected := darwin_clip_channels()
+				if !testing.expect(t, connected) do return
+				defer darwin_clip_channel_close(parent)
+				defer darwin_clip_channel_close(child)
+				deadline := darwin_clip_deadline()
+				answer   := Darwin_Clip_Header {u32(Darwin_Clip_Code.Changed), SEQUENCE, ONE_REPRESENTATION, 0}
+				if !testing.expect(t, darwin_clip_send(child, deadline, test.code, transmute([]u8) test.data)) do return
+				final := Darwin_Clip_Header {u32(Darwin_Clip_Code.Ready), SEQUENCE, 0, 0}
+				if !testing.expect(t, darwin_clip_header(child, &final, deadline, true)) do return
+				reps, ok := darwin_clip_read_capture(parent, deadline, answer, LIMIT, test.wanted)
+				testing.expect(t, !ok && len(reps) == 0)
+			}
+		}, t)
+}
+
+@(test)
+history_darwin_restore_exchange_respects_shutdown :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			wt: Watcher
+			wt.cancel_capture.store(true, .Release)
+			defer darwin_clip_stop(&wt.helper)
+			result := watcher_write_clipboard(&wt, {text = "synthetic restore"})
+			testing.expect_value(t, result, Darwin_Copy_Result.Unavailable)
+			testing.expect_value(t, wt.helper.child.pid, 0)
+		}, t)
+}
+
+@(test)
+history_darwin_settings_pause_and_preserve_exclusions :: proc(t: ^testing.T) {
+	prefs := config.prefs_make()
+	defer config.prefs_destroy(&prefs)
+	config.register(&prefs, PREF_DEFS_SYSTEM)
+	testing.expect_value(t, config.set_from_string(&prefs, "capture.enabled", "false", .User), config.Set_Error.None)
+	testing.expect_value(t, config.set_from_string(&prefs, "capture.html", "false", .User), config.Set_Error.None)
+	testing.expect_value(t, config.set_from_string(&prefs, "capture.ignore_mimes", "public.html, public.png", .User), config.Set_Error.None)
+	settings: Settings
+	defer settings_free(&settings)
+	prefs_read_system(&prefs, &settings)
+	testing.expect(t, settings.capture.paused && !settings.capture.html)
+	testing.expect_value(t, darwin_clip_formats(settings.capture), platform.Clipboard_Formats {})
+	testing.expect(t, has_mime(settings.capture.ignore_mimes, "public.png"))
+
+	// Oversized exclusions must prevent reads even with recording enabled.
+	large: [DARWIN_CLIP_POLICY_BYTES + 1]u8
+
+	for &byte in large { byte = 'a' }
+
+	testing.expect_value(t, config.set_from_string(&prefs, "capture.enabled", "true", .User), config.Set_Error.None)
+	testing.expect_value(t, config.set_from_string(&prefs, "capture.ignore_mimes", string(large[:]), .User), config.Set_Error.None)
+	bounded: Settings
+	defer settings_free(&bounded)
+	prefs_read_system(&prefs, &bounded)
+	testing.expect(t, bounded.capture.paused)
+	testing.expect_value(t, darwin_clip_formats(bounded.capture), platform.Clipboard_Formats {})
+}
+
+@(test)
+history_darwin_baseline_and_restore_use_private_frames :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			parent, child, connected := darwin_clip_channels()
+			if !testing.expect(t, connected) do return
+			defer darwin_clip_channel_close(parent)
+			defer darwin_clip_channel_close(child)
+
+			// A count alone must answer both startup and an unchanged poll.
+			sequence :: proc() -> (u32, bool) { return 7, true }
+			count, _ := sequence()
+			deadline := darwin_clip_deadline()
+			baseline := Darwin_Clip_Header {u32(Darwin_Clip_Code.Baseline), 0, 0, 0}
+			if !testing.expect(t, darwin_clip_dispatch(parent, deadline, baseline, sequence)) do return
+			answer: Darwin_Clip_Header
+			if !testing.expect(t, darwin_clip_header(child, &answer, deadline, false)) do return
+			testing.expect_value(t, answer[0], u32(Darwin_Clip_Code.Ready))
+			testing.expect_value(t, answer[1], count)
+			text_format := platform.Clipboard_Formats {.Text}
+			capture     := Darwin_Clip_Header {u32(Darwin_Clip_Code.Capture), count, DARWIN_CLIP_MAX_BYTES, u32(transmute(u8) text_format)}
+			if !testing.expect(t, darwin_clip_dispatch(parent, deadline, capture, sequence)) do return
+			if !testing.expect(t, darwin_clip_header(child, &answer, deadline, false)) do return
+			testing.expect_value(t, answer[0], u32(Darwin_Clip_Code.Unchanged))
+
+			// The private decoder must publish all flavors in one AppKit write.
+			THREE_REPRESENTATIONS :: u32(3)
+			text := "synthetic restore"
+			publish :: proc(_: ^platform.Window, content: platform.Clipboard_Content) -> bool {
+				return content.text == "synthetic restore" && content.html == "<b>synthetic restore</b>" &&
+				content.source == DARWIN_CLIP_SOURCE && len(content.files) == 1 && content.files[0] == "/synthetic file"
+			}
+			if !testing.expect(t, darwin_clip_send(child, deadline, .Text, transmute([]u8) text)) do return
+			if !testing.expect(t, darwin_clip_send(child, deadline, .Html, transmute([]u8) string("<b>synthetic restore</b>"))) do return
+			files := darwin_clip_file_list({"/synthetic file"}, DARWIN_CLIP_MAX_BYTES)
+			if !testing.expect(t, darwin_clip_send(child, deadline, .Files, transmute([]u8) files)) do return
+			if !testing.expect(t, darwin_clip_restore(parent, deadline, THREE_REPRESENTATIONS, publish)) do return
+			if !testing.expect(t, darwin_clip_header(child, &answer, deadline, false)) do return
+			testing.expect_value(t, answer[0], u32(Darwin_Clip_Code.Written))
+
+			// An unknown representation cannot reach the publication function.
+			if !testing.expect(t, darwin_clip_send(child, deadline, .Ready, transmute([]u8) text)) do return
+			reject :: proc(_: ^platform.Window, _: platform.Clipboard_Content) -> bool {
+				assert(false, "an invalid frame must not reach the pasteboard writer")
+				return false
+			}
+			ONE_REPRESENTATION :: u32(1)
+			testing.expect(t, !darwin_clip_restore(parent, deadline, ONE_REPRESENTATION, reject))
+		}, t)
+}

@@ -12,6 +12,9 @@ you ask for it.
 
 A second `papier` never starts a second copy: it sends its command to the running one and ends at once.
 
+On macOS, open `Papier.app` from Finder. Use Control+Shift+V to show the history again. Close the window to hide it,
+or use Command-Q to quit. Papier starts recording with the next copy.
+
 ## The window
 
 ![The window](screenshots/main.png)
@@ -20,6 +23,8 @@ An entry you choose is pasted where you were: papier hides and presses Ctrl+V fo
 (`paste.on_select`; `paste.keys` for other keys: a terminal pastes with Ctrl+Shift+V). On Wayland the compositor must
 let a program type for another (`zwp_virtual_keyboard_v1`: sway, Hyprland, river, niri, ShojiWM and the other wlroots
 compositors; KDE and GNOME do not): without it, the entry is on the clipboard and you paste it yourself.
+
+On macOS, choosing an entry copies it to the pasteboard and hides the window. Press Command-V in the destination.
 
 The title bar holds the search and the filters. The list holds the history, newest first. The selected entry is shown in
 full beside the list.

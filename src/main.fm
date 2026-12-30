@@ -53,7 +53,7 @@ main :: proc() {
 
 run :: proc(all_args: []string) -> cli.Exit {
 	#if target.OS == .Darwin {
-		if handled, code := darwin_clipboard_helper(all_args); handled { return code }
+		if handled, code := clipboard_helper(all_args); handled { return code }
 		return run_darwin(all_args)
 	}
 	// (before anything reads the folders: the settings, the history and the licence of an older papier move once into
@@ -177,7 +177,7 @@ cmd_get :: proc(prefs: ^config.Prefs, args: []string) -> cli.Exit {
 
 cmd_prefs :: proc(prefs: ^config.Prefs) -> cli.Exit {
 	for name in config.sorted_names(prefs) {
-		#if target.OS == .Darwin { if darwin_unavailable_pref(name) do continue }
+		#if target.OS == .Darwin { if unavailable_pref(name) do continue }
 		r := config.ref_of(prefs, name)
 		e := config.entry(prefs, r)
 		outf("{} = {}{}\n    {}", name, config.value_string(prefs, r), config.is_default(prefs, r) ?"": "   (changed)", e.def.description)

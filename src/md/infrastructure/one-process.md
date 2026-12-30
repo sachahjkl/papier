@@ -87,6 +87,15 @@ AppKit opens the common host on the main thread. A second launch raises a visibl
 its search or selection. Dock reactivation opens the hidden history when no window is visible or minimized.
 AppKit restores a minimized window. Closing either window hides only that window.
 
+The history and Settings hosts receive native menu commands between complete input builds. History commands retain
+the selection and filter of the published menu. If earlier input changes either, refuse the stale command and keep
+the next command eligible. A close retires the pending commands for its own window, even though Papier keeps the
+host alive. Apply the hide after the frame. Open Settings after menu delivery, so it never frames on the renderer
+that still owns the history input batch.
+
+The hidden resident keeps its lightweight poll for hotkeys and native posts. Apply its hotkeys and menu commands in
+poll order. If a command shows the history, start its next host frame on the next loop turn.
+
 The instance name uses the data directory's device and inode. Paths with different spellings to the same directory
 must share a writer. Each launch that can become the resident claims this name before any profile writer starts.
 Public `list`, `get` and `copy` open a read-only snapshot and never claim the profile. Explicit `copy` uses the private

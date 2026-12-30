@@ -100,7 +100,7 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, descriptions: Allocator = c
 	config.register(p, PREF_DEFS_SYSTEM)
 	#if target.OS == .Darwin {
 		for name in config.sorted_names(p) {
-			if darwin_unavailable_pref(name) { config.entry(p, config.ref_of(p, name)).def.hidden = true }
+			if unavailable_pref(name) { config.entry(p, config.ref_of(p, name)).def.hidden = true }
 		}
 	}
 	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
@@ -124,7 +124,7 @@ prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -
 
 watcher_read_settings :: proc(p: ^config.Prefs) -> (s: Settings) {
 	#if target.OS == .Darwin {
-		darwin_history_settings_read(p, &s, context.allocator)
+		history_settings_read(p, &s, context.allocator)
 		return
 	} else { return prefs_read(p) }
 }

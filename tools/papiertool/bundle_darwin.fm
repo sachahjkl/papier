@@ -6,7 +6,7 @@ fmt :: #import "std:format"
 cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
-darwin_bundle :: proc(args: []string) -> cli.Exit {
+bundle_application :: proc(args: []string) -> cli.Exit {
 	p      := project()
 	tool   := os.absolute_path("build/trame", context.temp_allocator) or_else ""
 	binary := os.absolute_path(p.program, context.temp_allocator) or_else ""

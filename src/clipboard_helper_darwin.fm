@@ -12,7 +12,7 @@ time :: #import "std:temporal"
 #import "trame:platform"
 #import "history"
 
-DARWIN_CLIP_FORMAT_COUNT :: 4 // One representation for each shared clipboard format.
+CLIP_FORMAT_COUNT :: 4 // One representation for each shared clipboard format.
 
 @(private = "file")
 darwin_clip_sequence :: proc() -> (u32, bool) {
@@ -24,7 +24,7 @@ darwin_clip_sequence :: proc() -> (u32, bool) {
 	return u32(platform.darwin_unsigned(board, platform.darwin_sel("changeCount"))), true
 }
 
-darwin_capture_formats :: proc(info: platform.Clipboard_Inspection, wanted: platform.Clipboard_Formats, ignore: []string) -> platform.Clipboard_Formats {
+capture_formats :: proc(info: platform.Clipboard_Inspection, wanted: platform.Clipboard_Formats, ignore: []string) -> platform.Clipboard_Formats {
 	if info.concealed || info.transient || info.generated do return {}
 
 	for name in info.types {
@@ -55,7 +55,7 @@ darwin_capture_formats :: proc(info: platform.Clipboard_Inspection, wanted: plat
 	return info.formats & wanted
 }
 
-darwin_clip_formats :: proc(options: Capture_Options) -> (formats: platform.Clipboard_Formats) {
+clip_formats :: proc(options: Capture_Options) -> (formats: platform.Clipboard_Formats) {
 	if options.paused do return
 	if options.text { formats += { .Text } }
 	if options.html { formats += { .Html } }
@@ -65,7 +65,7 @@ darwin_clip_formats :: proc(options: Capture_Options) -> (formats: platform.Clip
 }
 
 // Encode a whole file selection or refuse it. A prefix is not a faithful restore.
-darwin_clip_file_list :: proc(paths: []string, limit: int) -> string {
+clip_file_list :: proc(paths: []string, limit: int) -> string {
 	result := strings.builder_make(0, context.temp_allocator)
 
 	for path in paths {
@@ -83,12 +83,12 @@ darwin_clip_file_list :: proc(paths: []string, limit: int) -> string {
 darwin_clip_file_paths :: proc(list: string) -> []string {
 	paths := platform.uri_list_to_paths(list, context.temp_allocator)
 	// The shared parser accepts remote hosts and skips invalid lines. A private frame cannot do either.
-	if darwin_clip_file_list(paths, len(list)) != list do return nil
+	if clip_file_list(paths, len(list)) != list do return nil
 	return paths
 }
 
 @(private)
-darwin_clip_capture :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_Instant, request: Darwin_Clip_Header, sequence: u32,
+darwin_clip_capture :: proc(channel: Clip_Channel, deadline: time.Monotonic_Instant, request: Clip_Header, sequence: u32,
 	read_sequence: proc() -> (u32, bool),
 	inspect_types: proc(Allocator) -> (platform.Clipboard_Inspection, bool) = proc(allocator: Allocator) -> (platform.Clipboard_Inspection, bool) {
 		return platform.clipboard_inspect_types(allocator)
@@ -97,49 +97,49 @@ darwin_clip_capture :: proc(channel: Darwin_Clip_Channel, deadline: time.Monoton
 		return platform.clipboard_history_read(sequence, format, source)
 	},
 ) -> bool {
-	policy, received := darwin_clip_receive(channel, deadline, request[3] >> DARWIN_CLIP_FORMAT_BITS, DARWIN_CLIP_POLICY_BYTES)
+	policy, received := clip_receive(channel, deadline, request[3] >> CLIP_FORMAT_BITS, CLIP_POLICY_BYTES)
 	limit := int(request[2])
-	if !received || limit <= 0 || limit > DARWIN_CLIP_MAX_BYTES do return false
+	if !received || limit <= 0 || limit > CLIP_MAX_BYTES do return false
 	wanted      := transmute(platform.Clipboard_Formats) u8(request[3])
 	all_formats := platform.Clipboard_Formats {.Text, .Html, .Files, .Image}
 	if wanted == {} || wanted & all_formats != wanted do return false
-	answer := Darwin_Clip_Header {u32(Darwin_Clip_Code.Unchanged), request[1], 0, 0}
-	if sequence == request[1] do return darwin_clip_header(channel, &answer, deadline, true)
-	answer[0], answer[1] = u32(Darwin_Clip_Code.Refused), sequence
+	answer := Clip_Header {u32(Clip_Code.Unchanged), request[1], 0, 0}
+	if sequence == request[1] do return clip_header(channel, &answer, deadline, true)
+	answer[0], answer[1] = u32(Clip_Code.Refused), sequence
 	info, inspected     := inspect_types(context.temp_allocator)
 	defer platform.clipboard_inspection_destroy(&info, context.temp_allocator)
 	current, counted := read_sequence()
 	if !counted || (!inspected && current == sequence) {
-		answer[0] = u32(Darwin_Clip_Code.Unavailable)
-		return darwin_clip_header(channel, &answer, deadline, true)
+		answer[0] = u32(Clip_Code.Unavailable)
+		return clip_header(channel, &answer, deadline, true)
 	}
-	if current != sequence || info.sequence != sequence do return darwin_clip_header(channel, &answer, deadline, true)
+	if current != sequence || info.sequence != sequence do return clip_header(channel, &answer, deadline, true)
 	exclusions, error := strings.split(string(policy), "\n", context.temp_allocator)
 	if error != .None do return false
 
-	formats := darwin_capture_formats(info, wanted, exclusions)
-	if formats == {} do return darwin_clip_header(channel, &answer, deadline, true)
+	formats := capture_formats(info, wanted, exclusions)
+	if formats == {} do return clip_header(channel, &answer, deadline, true)
 	replies: [platform.Clipboard_Format]platform.Clipboard_Reply
 	defer for &reply in replies { platform.clipboard_reply_free(&reply) }
-	payloads: [DARWIN_CLIP_FORMAT_COUNT][]u8
-	codes: [DARWIN_CLIP_FORMAT_COUNT]Darwin_Clip_Code
+	payloads: [CLIP_FORMAT_COUNT][]u8
+	codes: [CLIP_FORMAT_COUNT]Clip_Code
 	count := 0
 
 	for format in platform.Clipboard_Format {
 		if !(format in formats) do continue
 		reply := &replies[format]
-		reply^ = read_format(sequence, format, DARWIN_CLIP_SOURCE)
+		reply^ = read_format(sequence, format, CLIP_SOURCE)
 		if !reply.ok {
 			// Trame uses the same empty reply for excluded sources and unreadable payloads.
 			// Neither can enter history. A source excluded by policy is not a provider failure.
-			return darwin_clip_header(channel, &answer, deadline, true)
+			return clip_header(channel, &answer, deadline, true)
 		}
 		data: []u8
-		code: Darwin_Clip_Code
+		code: Clip_Code
 		switch format {
 		case .Text: code, data = .Text, transmute([]u8) reply.text
 		case .Html: code, data = .Html, transmute([]u8) reply.text
-		case .Files: code, data = .Files, transmute([]u8) darwin_clip_file_list(reply.files, limit)
+		case .Files: code, data = .Files, transmute([]u8) clip_file_list(reply.files, limit)
 		case .Image:
 			switch reply.mime {
 			case "image/png": code = .Png
@@ -155,23 +155,23 @@ darwin_clip_capture :: proc(channel: Darwin_Clip_Channel, deadline: time.Monoton
 	}
 
 	current, counted = read_sequence()
-	if !counted { answer[0] = u32(Darwin_Clip_Code.Unavailable) }
-	if !counted || current != sequence || count == 0 do return darwin_clip_header(channel, &answer, deadline, true)
-	answer[0], answer[2] = u32(Darwin_Clip_Code.Changed), u32(count)
-	if !darwin_clip_header(channel, &answer, deadline, true) do return false
+	if !counted { answer[0] = u32(Clip_Code.Unavailable) }
+	if !counted || current != sequence || count == 0 do return clip_header(channel, &answer, deadline, true)
+	answer[0], answer[2] = u32(Clip_Code.Changed), u32(count)
+	if !clip_header(channel, &answer, deadline, true) do return false
 
 	for data, index in payloads[:count] {
-		if !darwin_clip_send(channel, deadline, codes[index], data) do return false
+		if !clip_send(channel, deadline, codes[index], data) do return false
 	}
 
 	// Detect a replacement while the helper was sending the payload.
 	current, counted = read_sequence()
-	final := Darwin_Clip_Header {u32(Darwin_Clip_Code.Refused), sequence, 0, 0}
-	if counted && current == sequence { final[0] = u32(Darwin_Clip_Code.Ready) }
-	return darwin_clip_header(channel, &final, deadline, true)
+	final := Clip_Header {u32(Clip_Code.Refused), sequence, 0, 0}
+	if counted && current == sequence { final[0] = u32(Clip_Code.Ready) }
+	return clip_header(channel, &final, deadline, true)
 }
 
-darwin_clip_mime :: proc(code: Darwin_Clip_Code) -> string {
+clip_mime :: proc(code: Clip_Code) -> string {
 	switch code {
 	case .Text: return TEXT_MIME
 	case .Html: return HTML_MIME
@@ -185,7 +185,7 @@ darwin_clip_mime :: proc(code: Darwin_Clip_Code) -> string {
 
 @(private = "file")
 darwin_clip_png_valid :: proc(data: []u8) -> bool {
-	if len(data) > DARWIN_CLIP_MAX_BYTES do return false
+	if len(data) > CLIP_MAX_BYTES do return false
 	// The decoder bounds the RGBA image and filtered scanlines separately. Free its scratch and pixels now.
 	allocator := os.heap_allocator()
 	pixels    := png.decode(data, allocator) or { return false }
@@ -193,21 +193,21 @@ darwin_clip_png_valid :: proc(data: []u8) -> bool {
 	return true
 }
 
-darwin_clip_restore :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_Instant, count: u32,
+clip_restore :: proc(channel: Clip_Channel, deadline: time.Monotonic_Instant, count: u32,
 	publish: proc(^platform.Window, platform.Clipboard_Content) -> bool = platform.clipboard_set,
 ) -> bool {
-	if count == 0 || count > DARWIN_CLIP_FORMAT_COUNT do return false
-	content := platform.Clipboard_Content {source = DARWIN_CLIP_SOURCE}
-	seen: bit_set[Darwin_Clip_Code]
+	if count == 0 || count > CLIP_FORMAT_COUNT do return false
+	content := platform.Clipboard_Content {source = CLIP_SOURCE}
+	seen: bit_set[Clip_Code]
 
 	for _ in 0..<count {
-		packet: Darwin_Clip_Header
-		if !darwin_clip_header(channel, &packet, deadline, false) || packet[2] != 0 || packet[3] != 0 do return false
-		if packet[0] < u32(Darwin_Clip_Code.Text) || packet[0] > u32(Darwin_Clip_Code.Png) || packet[1] == 0 do return false
-		code := Darwin_Clip_Code(packet[0])
+		packet: Clip_Header
+		if !clip_header(channel, &packet, deadline, false) || packet[2] != 0 || packet[3] != 0 do return false
+		if packet[0] < u32(Clip_Code.Text) || packet[0] > u32(Clip_Code.Png) || packet[1] == 0 do return false
+		code := Clip_Code(packet[0])
 		if code in seen do return false
 		seen += {code}
-		data := darwin_clip_receive(channel, deadline, packet[1], DARWIN_CLIP_MAX_BYTES) or_return
+		data := clip_receive(channel, deadline, packet[1], CLIP_MAX_BYTES) or_return
 		if code != .Png && !utf8.is_valid(data) do return false
 		switch code {
 		case .Text: content.text = string(data)
@@ -223,45 +223,45 @@ darwin_clip_restore :: proc(channel: Darwin_Clip_Channel, deadline: time.Monoton
 	}
 
 	if time.monotonic_diff(time.monotonic_now(), deadline) <= 0 do return false
-	result: Darwin_Clip_Code = .Unavailable
+	result: Clip_Code = .Unavailable
 	if publish(nil, content) { result = .Written }
-	answer := Darwin_Clip_Header {u32(result), 0, 0, 0}
-	return darwin_clip_header(channel, &answer, deadline, true)
+	answer := Clip_Header {u32(result), 0, 0, 0}
+	return clip_header(channel, &answer, deadline, true)
 }
 
-darwin_clip_dispatch :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_Instant, request: Darwin_Clip_Header,
+clip_dispatch :: proc(channel: Clip_Channel, deadline: time.Monotonic_Instant, request: Clip_Header,
 	read_sequence: proc() -> (u32, bool) = darwin_clip_sequence,
 ) -> bool {
-	switch Darwin_Clip_Code(request[0]) {
+	switch Clip_Code(request[0]) {
 	case .Baseline:
 		if request[1] != 0 || request[2] != 0 || request[3] != 0 do return false
 		sequence, ok := read_sequence()
-		answer       := Darwin_Clip_Header {u32(ok ?Darwin_Clip_Code.Ready: .Unavailable), sequence, 0, 0}
-		return darwin_clip_header(channel, &answer, deadline, true)
+		answer       := Clip_Header {u32(ok ?Clip_Code.Ready: .Unavailable), sequence, 0, 0}
+		return clip_header(channel, &answer, deadline, true)
 	case .Capture:
 		sequence, ok := read_sequence()
 		if !ok do return false
 		return darwin_clip_capture(channel, deadline, request, sequence, read_sequence)
 	case .Restore:
 		if request[2] != 0 || request[3] != 0 do return false
-		return darwin_clip_restore(channel, deadline, request[1])
+		return clip_restore(channel, deadline, request[1])
 	case: return false
 	}
 }
 
-darwin_clip_read_capture :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_Instant, answer: Darwin_Clip_Header, limit: int,
+clip_read_capture :: proc(channel: Clip_Channel, deadline: time.Monotonic_Instant, answer: Clip_Header, limit: int,
 	wanted: platform.Clipboard_Formats,
-	cancel: ^Darwin_Clip_Cancel = nil,
+	cancel: ^Clip_Cancel = nil,
 ) -> ([]history.Rep_Data, bool) {
-	if answer[2] == 0 || answer[2] > DARWIN_CLIP_FORMAT_COUNT || answer[3] != 0 do return nil, false
-	reps: [DARWIN_CLIP_FORMAT_COUNT]history.Rep_Data
+	if answer[2] == 0 || answer[2] > CLIP_FORMAT_COUNT || answer[3] != 0 do return nil, false
+	reps: [CLIP_FORMAT_COUNT]history.Rep_Data
 	seen: platform.Clipboard_Formats
 
 	for &rep in reps[:answer[2]] {
-		packet: Darwin_Clip_Header
-		if !darwin_clip_header(channel, &packet, deadline, false, cancel) || packet[2] != 0 || packet[3] != 0 || packet[1] == 0 do return nil, false
-		code := Darwin_Clip_Code(packet[0])
-		mime := darwin_clip_mime(code)
+		packet: Clip_Header
+		if !clip_header(channel, &packet, deadline, false, cancel) || packet[2] != 0 || packet[3] != 0 || packet[1] == 0 do return nil, false
+		code := Clip_Code(packet[0])
+		mime := clip_mime(code)
 		if mime == "" do return nil, false
 		format: platform.Clipboard_Format
 		switch code {
@@ -272,15 +272,15 @@ darwin_clip_read_capture :: proc(channel: Darwin_Clip_Channel, deadline: time.Mo
 		}
 		if !(format in wanted) || format in seen do return nil, false
 		seen += {format}
-		data, received := darwin_clip_receive(channel, deadline, packet[1], limit, cancel)
+		data, received := clip_receive(channel, deadline, packet[1], limit, cancel)
 		if !received || (format != .Image && !utf8.is_valid(data)) do return nil, false
 		if format == .Files && len(darwin_clip_file_paths(string(data))) == 0 do return nil, false
 		rep = {mime, data}
 	}
 
-	final: Darwin_Clip_Header
-	if !darwin_clip_header(channel, &final, deadline, false, cancel) || final[1] != answer[1] || final[2] != 0 || final[3] != 0 do return nil, false
-	switch Darwin_Clip_Code(final[0]) {
+	final: Clip_Header
+	if !clip_header(channel, &final, deadline, false, cancel) || final[1] != answer[1] || final[2] != 0 || final[3] != 0 do return nil, false
+	switch Clip_Code(final[0]) {
 	case .Refused: return nil, true
 	case .Ready:
 		for rep in reps[:answer[2]] {

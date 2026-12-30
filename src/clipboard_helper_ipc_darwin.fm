@@ -11,69 +11,69 @@ time :: #import "std:temporal"
 thread :: #import "std:threads"
 #import "std:text/strconv"
 
-DARWIN_CLIP_SOURCE :: "software.froment.papier"
-DARWIN_CLIP_HELPER :: "--clipboard-helper"
+CLIP_SOURCE :: "software.froment.papier"
+CLIP_HELPER :: "--clipboard-helper"
 
 // Match the default Linux representation limit and bound both ends of the private transport.
-DARWIN_CLIP_MAX_BYTES :: 64 << 20
+CLIP_MAX_BYTES :: 64 << 20
 // The full exclusion preference must fit. Refuse capture rather than silently dropping exclusions.
-DARWIN_CLIP_POLICY_BYTES :: 16 << 10
-DARWIN_CLIP_FORMAT_BITS :: 8 // The format mask occupies one byte in the policy word.
+CLIP_POLICY_BYTES :: 16 << 10
+CLIP_FORMAT_BITS :: 8 // The format mask occupies one byte in the policy word.
 // A promised representation can stall AppKit. This is the deadline for the whole request.
-DARWIN_CLIP_DEADLINE :: 1500 * time.Millisecond
+CLIP_DEADLINE :: 1500 * time.Millisecond
 // Idle helpers check for an orphan even if AppKit is blocked on the main thread.
-DARWIN_CLIP_PARENT_CHECK :: 250 * time.Millisecond
+CLIP_PARENT_CHECK :: 250 * time.Millisecond
 // Allows the owner to keep an idle helper across normal tick and retry intervals.
-DARWIN_CLIP_IDLE_MS :: 30000
+CLIP_IDLE_MS :: 30000
 
-Darwin_Clipboard_Helper :: struct {
-	channel: Darwin_Clip_Channel,
+Clipboard_Helper :: struct {
+	channel: Clip_Channel,
 	child:   os.Process,
 }
 
-Darwin_Clip_Channel :: struct { input, output: i32 }
+Clip_Channel :: struct { input, output: i32 }
 
-Darwin_Clip_Cancel :: struct {
+Clip_Cancel :: struct {
 	stop:     ^Atomic(bool),
 	revision: ^Atomic(u64),
 	expected: u64,
 }
 
-darwin_clip_cancelled :: proc(cancel: ^Darwin_Clip_Cancel) -> bool {
+clip_cancelled :: proc(cancel: ^Clip_Cancel) -> bool {
 	return cancel != nil && (cancel.stop.load(.Acquire) ||
 		(cancel.revision != nil && cancel.revision.load(.Acquire) != cancel.expected))
 }
 
-Darwin_Clip_Header :: [4]u32
+Clip_Header :: [4]u32
 
-Darwin_Clip_Code :: enum u32 {
+Clip_Code :: enum u32 {
 	Baseline = 1, Capture, Restore,
 	Ready, Changed, Unchanged, Refused, Unavailable, Written,
 	Text, Html, Files, Png, Jpeg, Bmp,
 	Probe,
 }
 
-darwin_clip_libsystem :: #foreign "/usr/lib/libSystem.B.dylib"
-#foreign darwin_clip_libsystem {
+clipboard_system_library :: #foreign "/usr/lib/libSystem.B.dylib"
+#foreign clipboard_system_library {
 	getppid :: proc "c" () -> i32 ---
 	getpid :: proc "c" () -> i32 ---
 	proc_pidpath :: proc "c" (pid: i32, buffer: rawptr, size: u32) -> i32 ---
-	@(link_name = "_exit") darwin_clip_exit :: proc "c" (code: i32) ---
+	@(link_name = "_exit") clip_exit :: proc "c" (code: i32) ---
 }
 
-darwin_clip_channel_prepare :: proc(channel: Darwin_Clip_Channel) -> bool {
+clip_channel_prepare :: proc(channel: Clip_Channel) -> bool {
 	return darwin.fcntl(channel.input, darwin.F_SETFL, darwin.O_NONBLOCK) == 0 &&
 	darwin.fcntl(channel.output, darwin.F_SETFL, darwin.O_NONBLOCK) == 0 &&
 	darwin.fcntl(channel.output, darwin.F_SETNOSIGPIPE, i32(1)) == 0
 }
 
-darwin_clip_channel_close :: proc(channel: Darwin_Clip_Channel) {
+clip_channel_close :: proc(channel: Clip_Channel) {
 	if channel.input >= 0 { _ = darwin.close(channel.input) }
 	if channel.output >= 0 { _ = darwin.close(channel.output) }
 }
 
 // os.pipe coordinates FD_CLOEXEC with other spawns on Darwin, which has no atomic pipe2.
-darwin_clip_channels :: proc() -> (parent, child: Darwin_Clip_Channel, ok: bool) {
+clip_channels :: proc() -> (parent, child: Clip_Channel, ok: bool) {
 	child_input, parent_output := os.pipe() or { return {}, {}, false }
 	parent_input, child_output := os.pipe() or {
 		_ = os.close(child_input)
@@ -82,23 +82,23 @@ darwin_clip_channels :: proc() -> (parent, child: Darwin_Clip_Channel, ok: bool)
 	}
 	parent = {parent_input.descriptor, parent_output.descriptor}
 	child  = {child_input.descriptor, child_output.descriptor}
-	if darwin_clip_channel_prepare(parent) && darwin_clip_channel_prepare(child) do return parent, child, true
-	darwin_clip_channel_close(parent)
-	darwin_clip_channel_close(child)
+	if clip_channel_prepare(parent) && clip_channel_prepare(child) do return parent, child, true
+	clip_channel_close(parent)
+	clip_channel_close(child)
 	return {}, {}, false
 }
 
-darwin_clip_start :: proc(helper: ^Darwin_Clipboard_Helper, environment: []string = nil) -> bool {
+clip_start :: proc(helper: ^Clipboard_Helper, environment: []string = nil) -> bool {
 	if helper.child.pid > 0 do return true
 	path := os.executable_path(context.temp_allocator) or { return false }
-	parent_channel, child_channel := darwin_clip_channels() or_return
-	defer darwin_clip_channel_close(child_channel)
+	parent_channel, child_channel := clip_channels() or_return
+	defer clip_channel_close(child_channel)
 	ready := false
-	defer if !ready { darwin_clip_channel_close(parent_channel) }
+	defer if !ready { clip_channel_close(parent_channel) }
 	input  := os.File {kind = .Handle, descriptor = child_channel.input}
 	output := os.File {kind = .Handle, descriptor = child_channel.output}
 	// inherit_file restricts spawn to the named descriptors. The helper closes the extra copy of its input.
-	command := []string {path, DARWIN_CLIP_HELPER, fmt.temp("{}", input.descriptor)}
+	command := []string {path, CLIP_HELPER, fmt.temp("{}", input.descriptor)}
 	child := os.process_start({
 			.command, env = environment, inherit_file = input,
 			stdin = input, stdout = output, stderr = os.null_file,
@@ -108,9 +108,9 @@ darwin_clip_start :: proc(helper: ^Darwin_Clipboard_Helper, environment: []strin
 	return true
 }
 
-darwin_clip_stop :: proc(helper: ^Darwin_Clipboard_Helper, reap: bool = false) {
+clip_stop :: proc(helper: ^Clipboard_Helper, reap: bool = false) {
 	if helper.child.pid <= 0 do return
-	darwin_clip_channel_close(helper.channel)
+	clip_channel_close(helper.channel)
 	_ = os.process_kill(&helper.child)
 	// Recovery can detach a killed child. Final shutdown waits under the lifecycle watchdog.
 	if reap {
@@ -123,19 +123,19 @@ darwin_clip_stop :: proc(helper: ^Darwin_Clipboard_Helper, reap: bool = false) {
 	helper^ = {}
 }
 
-darwin_clip_deadline :: proc() -> time.Monotonic_Instant {
-	return time.monotonic_advance(time.monotonic_now(), DARWIN_CLIP_DEADLINE)
+clip_deadline :: proc() -> time.Monotonic_Instant {
+	return time.monotonic_advance(time.monotonic_now(), CLIP_DEADLINE)
 }
 
-darwin_clip_transfer :: proc(channel: Darwin_Clip_Channel, data: []u8, deadline: time.Monotonic_Instant, writing: bool,
-	cancel: ^Darwin_Clip_Cancel = nil,
+clip_transfer :: proc(channel: Clip_Channel, data: []u8, deadline: time.Monotonic_Instant, writing: bool,
+	cancel: ^Clip_Cancel = nil,
 ) -> io.Error {
 	descriptor := writing ?channel.output: channel.input
 	remaining  := data
 
 	for len(remaining) > 0 {
 		left := time.monotonic_diff(time.monotonic_now(), deadline)
-		if left <= 0 || darwin_clip_cancelled(cancel) do return .IO_Error
+		if left <= 0 || clip_cancelled(cancel) do return .IO_Error
 		count := darwin.write(descriptor, raw_data(remaining), len(remaining)) if writing else
 		darwin.read(descriptor, raw_data(remaining), len(remaining))
 		if count > 0 { remaining = remaining[count:]; continue }
@@ -168,26 +168,26 @@ darwin_clip_transfer :: proc(channel: Darwin_Clip_Channel, data: []u8, deadline:
 	return .None
 }
 
-darwin_clip_header :: proc(channel: Darwin_Clip_Channel, header: ^Darwin_Clip_Header, deadline: time.Monotonic_Instant, writing: bool,
-	cancel: ^Darwin_Clip_Cancel = nil,
+clip_header :: proc(channel: Clip_Channel, header: ^Clip_Header, deadline: time.Monotonic_Instant, writing: bool,
+	cancel: ^Clip_Cancel = nil,
 ) -> bool {
-	return darwin_clip_transfer(channel, ([^]u8)(header)[:size_of(Darwin_Clip_Header)], deadline, writing, cancel) == .None
+	return clip_transfer(channel, ([^]u8)(header)[:size_of(Clip_Header)], deadline, writing, cancel) == .None
 }
 
-darwin_clip_send :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_Instant, code: Darwin_Clip_Code, data: []u8,
-	cancel: ^Darwin_Clip_Cancel = nil,
+clip_send :: proc(channel: Clip_Channel, deadline: time.Monotonic_Instant, code: Clip_Code, data: []u8,
+	cancel: ^Clip_Cancel = nil,
 ) -> bool {
-	header := Darwin_Clip_Header {u32(code), u32(len(data)), 0, 0}
-	return darwin_clip_header(channel, &header, deadline, true, cancel) &&
-	darwin_clip_transfer(channel, data, deadline, true, cancel) == .None
+	header := Clip_Header {u32(code), u32(len(data)), 0, 0}
+	return clip_header(channel, &header, deadline, true, cancel) &&
+	clip_transfer(channel, data, deadline, true, cancel) == .None
 }
 
-darwin_clip_receive :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_Instant, length: u32, limit: int,
-	cancel: ^Darwin_Clip_Cancel = nil,
+clip_receive :: proc(channel: Clip_Channel, deadline: time.Monotonic_Instant, length: u32, limit: int,
+	cancel: ^Clip_Cancel = nil,
 ) -> ([]u8, bool) {
-	if int(length) > limit || darwin_clip_cancelled(cancel) do return nil, false
+	if int(length) > limit || clip_cancelled(cancel) do return nil, false
 	data := memory.make_slice_non_zeroed(u8, int(length), context.temp_allocator) or { return nil, false }
-	return data, darwin_clip_transfer(channel, data, deadline, false, cancel) == .None
+	return data, clip_transfer(channel, data, deadline, false, cancel) == .None
 }
 
 @(private = "file")
@@ -202,27 +202,27 @@ darwin_clip_same_executable :: proc(parent: i32) -> bool {
 
 @(private = "file")
 darwin_clip_watch_parent :: proc(parent: i32) {
-	for getppid() == parent { thread.sleep(DARWIN_CLIP_PARENT_CHECK) }
+	for getppid() == parent { thread.sleep(CLIP_PARENT_CHECK) }
 
-	darwin_clip_exit(1)
+	clip_exit(1)
 }
 
 // The selector requires two inherited anonymous pipes from the same executable.
-darwin_clipboard_helper :: proc(args: []string) -> (handled: bool, code: cli.Exit) {
-	return darwin_clip_helper_run(args)
+clipboard_helper :: proc(args: []string) -> (handled: bool, code: cli.Exit) {
+	return clip_helper_run(args)
 }
 
-darwin_clip_helper_run :: proc(args: []string,
-	fixture: proc(Darwin_Clip_Channel, time.Monotonic_Instant, Darwin_Clip_Header) -> bool = nil,
+clip_helper_run :: proc(args: []string,
+	fixture: proc(Clip_Channel, time.Monotonic_Instant, Clip_Header) -> bool = nil,
 ) -> (handled: bool, code: cli.Exit) {
-	if len(args) == 0 || args[0] != DARWIN_CLIP_HELPER do return false, .Done
+	if len(args) == 0 || args[0] != CLIP_HELPER do return false, .Done
 	if len(args) != 2 do return true, .Failed
 	value := strconv.parse_i64(args[1]) or { return true, .Failed }
 	if value < darwin.STANDARD_STREAM_COUNT || value > i64(max(i32)) do return true, .Failed
 	// posix_spawn maps its private request pipe to stdin and its private reply pipe to stdout.
 	STDIN :: 0
 	STDOUT :: 1
-	channel := Darwin_Clip_Channel {STDIN, STDOUT}
+	channel := Clip_Channel {STDIN, STDOUT}
 	parent  := getppid()
 	input, output, duplicate: darwin.File_Status
 	FIFO_MODE :: 0o010000 // sys/stat.h: S_IFIFO.
@@ -232,30 +232,30 @@ darwin_clip_helper_run :: proc(args: []string,
 	(transmute(u16) input.st_mode & darwin.S_IFMT) != FIFO_MODE || (transmute(u16) output.st_mode & darwin.S_IFMT) != FIFO_MODE ||
 	input.st_nlink != 0 || output.st_nlink != 0 ||
 	input.st_dev != duplicate.st_dev || input.st_ino != duplicate.st_ino ||
-	!darwin_clip_channel_prepare(channel) do return true, .Failed
+	!clip_channel_prepare(channel) do return true, .Failed
 	_ = darwin.close(i32(value))
 	// On parent death, the main thread can still be inside a promised-data provider.
 	if thread.create_and_start_with_poly_data(parent, darwin_clip_watch_parent, context, self_cleanup = true) == nil do return true, .Failed
 	wait := darwin.Poll_Descriptor {descriptor = channel.input, events = darwin.POLLIN}
 
 	for {
-		result := darwin.poll(&wait, 1, DARWIN_CLIP_IDLE_MS)
+		result := darwin.poll(&wait, 1, CLIP_IDLE_MS)
 		if result < 0 && darwin.__error()^ == darwin.EINTR do continue
 		if result == 0 do break
 		if result < 0 || wait.returned_events & (darwin.POLLIN | darwin.POLLHUP) == 0 do return true, .Failed
-		deadline := darwin_clip_deadline()
-		request: Darwin_Clip_Header
+		deadline := clip_deadline()
+		request: Clip_Header
 		// Darwin can report a closed pipe as readable. Only EOF before a new header ends the session.
-		status := darwin_clip_transfer(channel, ([^]u8)(&request)[:size_of(request)], deadline, false)
+		status := clip_transfer(channel, ([^]u8)(&request)[:size_of(request)], deadline, false)
 		if status == .EOF do break
 		if status != .None do return true, .Failed
-		probe := Darwin_Clip_Header {u32(Darwin_Clip_Code.Probe), 0, 0, 0}
+		probe := Clip_Header {u32(Clip_Code.Probe), 0, 0, 0}
 		if request == probe {
-			answer := Darwin_Clip_Header {u32(Darwin_Clip_Code.Ready), 0, 0, 0}
-			if !darwin_clip_header(channel, &answer, deadline, true) do return true, .Failed
+			answer := Clip_Header {u32(Clip_Code.Ready), 0, 0, 0}
+			if !clip_header(channel, &answer, deadline, true) do return true, .Failed
 		} else if fixture != nil {
 			if !fixture(channel, deadline, request) do return true, .Failed
-		} else if !darwin_clip_dispatch(channel, deadline, request) {
+		} else if !clip_dispatch(channel, deadline, request) {
 			return true, .Failed
 		}
 		memory.free_all(context.temp_allocator)

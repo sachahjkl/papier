@@ -45,9 +45,9 @@ history_watcher_reload_keeps_resident_overrides :: proc(t: ^testing.T) {
 			#if target.OS == .Darwin {
 				// Replay a baseline, a refusal and a valid copy if the reload incorrectly enables capture.
 				environment := []string {fmt.temp("{}=darwin_clipboard_child_fixture", testing.TEST_FILTER_VARIABLE)}
-				if !testing.expect(t, darwin_clip_start(&wt.helper, environment)) do return
-				defer darwin_clip_stop(&wt.helper)
-				formats := darwin_clip_formats(wt.settings.capture)
+				if !testing.expect(t, clip_start(&wt.helper, environment)) do return
+				defer clip_stop(&wt.helper)
+				formats := clip_formats(wt.settings.capture)
 				if formats != {} {
 					watcher_capture(&wt, formats)
 					watcher_capture(&wt, formats)
@@ -92,7 +92,7 @@ history_watcher_pause_at_commit_rolls_back :: proc(t: ^testing.T) {
 			}
 			allow_commit :: proc(gate: ^Gate) -> bool {
 				#if target.OS == .Darwin {
-					cancel := Darwin_Clip_Cancel {&gate.watcher.cancel_capture, &gate.watcher.settings_revision, gate.expected}
+					cancel := Clip_Cancel {&gate.watcher.cancel_capture, &gate.watcher.settings_revision, gate.expected}
 					return watcher_capture_commit_allowed(&cancel)
 				} else {
 					return watcher_capture_revision_current(&gate.watcher.settings_revision, gate.expected)

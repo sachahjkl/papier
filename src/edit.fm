@@ -57,7 +57,7 @@ edit_copy :: proc(app: ^App) {
 	text := ui.text_edit_string(&app.edit.area)
 	if strings.trim_space(text) == "" { say(app, i18n.tr("Nothing to copy")); return }
 	#if target.OS == .Darwin {
-		if darwin_queue_copy(app, { verb = .Add_Text, .text }, app.settings.close_on_copy) { edit_end(app) }
+		if queue_copy(app, { verb = .Add_Text, .text }, app.settings.close_on_copy) { edit_end(app) }
 		return
 	}
 	paste := app_paste_on_select(app)

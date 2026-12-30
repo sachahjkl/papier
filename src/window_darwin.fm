@@ -18,8 +18,8 @@ tasks :: #import "trame:tasks"
 // Leave enough room for both the preference categories and their controls.
 PREFERENCES_SIZE :: [840, 620]
 
-@(private = "file")
-DARWIN_SHOW_HISTORY :: "show_history"
+@(private)
+SHOW_HISTORY_MENU_TOKEN :: "show_history"
 
 @(private = "file")
 History_Menu_Item :: struct { group: platform.Menu_Group, action: Action }
@@ -34,13 +34,13 @@ HISTORY_MENU := History_Menu_Item.[
 	{.Help, .Shortcuts},
 ]
 
-darwin_resident_start :: proc(app: ^App) {
-	_ = platform.set_clipboard_source(app.main.win, DARWIN_CLIP_SOURCE)
+resident_start :: proc(app: ^App) {
+	_ = platform.set_clipboard_source(app.main.win, CLIP_SOURCE)
 	if !platform.set_resident_window(app.main.win) { log.error("papier: cannot register the resident window") }
 	darwin_menu_update(app)
 }
 
-darwin_resident_poll :: proc(app: ^App) {
+resident_poll :: proc(app: ^App) {
 	if platform.take_resident_quit(app.main.win) { app.quit = true; return }
 	if platform.take_resident_reopen(app.main.win) { app_show(app) }
 	if app.history_failed do return
@@ -95,7 +95,7 @@ darwin_resident_poll :: proc(app: ^App) {
 	host.host_settle(&app.main)
 }
 
-darwin_queue_copy :: proc(app: ^App, command: Command, hide: bool) -> bool {
+queue_copy :: proc(app: ^App, command: Command, hide: bool) -> bool {
 	if app.copy_pending {
 		say(app, i18n.tr("Wait for the current copy to finish"))
 		return false
@@ -105,22 +105,20 @@ darwin_queue_copy :: proc(app: ^App, command: Command, hide: bool) -> bool {
 	return true
 }
 
-darwin_prepare_fonts :: proc(app: ^App) {
+prepare_fonts :: proc(app: ^App) {
 	path := config.string_of(&app.prefs, prefs_page.EMOJI_FONT_PREF)
 	if path == "" do return
 	app.emoji_data, _ = fsx.read_all(path, os.heap_allocator())
 }
 
-darwin_theme :: proc(app: ^App) {
+apply_window_theme :: proc(app: ^App) {
 	background  := ui.theme_lookup(&app.shared.theme, {}, "background")
 	background.a = 1
 	app.main.background, app.preferences.background = background, background
 	if app.preferences.win != nil { platform.set_dark_title(app.preferences.win, !app.theme_shown.light) }
 }
 
-darwin_window_step :: proc(app: ^App) {
-	if app.quit do return
-	darwin_menu_drain(app, app.main.win)
+window_step :: proc(app: ^App) {
 	if app.quit do return
 	preferences := &app.preferences
 	if app.preferences_due {
@@ -131,7 +129,6 @@ darwin_window_step :: proc(app: ^App) {
 		ui.style_follow(&preferences.state, &app.main.state)
 		host.host_set_title(preferences, i18n.tr("Settings"))
 		host.host_frame(preferences)
-		darwin_menu_drain(app, preferences.win)
 		if app.preferences_hide {
 			app.preferences_hide = false
 			host.host_hide(preferences)
@@ -151,11 +148,12 @@ darwin_preferences_show :: proc(app: ^App) {
 			return
 		}
 		ui.set_views(&preferences.state, &app.views)
-		_ = platform.set_clipboard_source(preferences.win, DARWIN_CLIP_SOURCE)
+		_ = platform.set_clipboard_source(preferences.win, CLIP_SOURCE)
 		app.licence.state, app.licence.options.owner = &preferences.state, preferences.win
-		preferences.params      = app_params
-		preferences.close_asked = proc(h: ^host.Host) { (^App)(h.user).preferences_hide = true }
-		darwin_theme(app)
+		preferences.params       = app_params
+		preferences.close_asked  = proc(h: ^host.Host) { (^App)(h.user).preferences_hide = true }
+		preferences.menu_command = window_menu_command
+		apply_window_theme(app)
 		darwin_menu_update(app, force = true)
 	}
 	if preferences.hidden { host.host_show(preferences) }
@@ -183,7 +181,7 @@ darwin_menu_scope :: proc(app: ^App) -> bool {
 	!app.menu.open_with.choosing && app.save_id == 0 && !platform.is_minimized(app.main.win)
 }
 
-darwin_menu_id :: proc(action: Action, generation: u64) -> string {
+menu_id :: proc(action: Action, generation: u64) -> string {
 	if ACTIONS[action].scope == .Window do return ACTIONS[action].id
 	return fmt.temp("{}:{}", ACTIONS[action].id, generation)
 }
@@ -206,7 +204,7 @@ darwin_menu_update :: proc(app: ^App, force: bool = false) {
 		command := ACTIONS[item.action]
 		global  := command.scope == .Window
 		items[index] = {
-			menu = item.group, title = i18n.tr(command.label), command = darwin_menu_id(item.action, generation),
+			menu = item.group, title = i18n.tr(command.label), command = menu_id(item.action, generation),
 			disabled = !global && (!scope || !action_enabled(app, item.action)),
 			checked  = item.action == FILTER_ACTIONS[app.filter],
 		}
@@ -217,7 +215,7 @@ darwin_menu_update :: proc(app: ^App, force: bool = false) {
 		items[index].key, items[index].mods = ui.command_menu_key(command, &app.keymap)
 	}
 
-	items[len(HISTORY_MENU)] = {menu = .Window, title = i18n.tr("Show the history"), command = DARWIN_SHOW_HISTORY}
+	items[len(HISTORY_MENU)] = {menu = .Window, title = i18n.tr("Show the history"), command = SHOW_HISTORY_MENU_TOKEN}
 	if !platform.set_menu_commands(app.main.win, items) do return
 	if app.preferences.win != nil {
 		_ = platform.set_menu_commands(app.preferences.win, {items[0], items[len(HISTORY_MENU)]})
@@ -226,29 +224,60 @@ darwin_menu_update :: proc(app: ^App, force: bool = false) {
 	app.menu_filter, app.menu_key_version = app.filter, app.keymap.version
 }
 
-// Dispatch only after AppKit's outer event pump. A late menu item must never act on the replacement selection.
-@(private = "file")
-darwin_menu_drain :: proc(app: ^App, win: ^platform.Window) {
-	for !app.quit {
-		command := platform.take_menu_command(win, context.temp_allocator)
-		if command == "" do break
-		if command == DARWIN_SHOW_HISTORY { app_show(app); continue }
-		if action, ok := darwin_menu_action(app, command, win == app.main.win).?; ok {
-			if action == .Shortcuts { app_show(app) }
-			action_run(app, action)
-			host.host_settle(&app.main)
-		} else if app.visible && !app.hide_due {
-			say(app, i18n.tr("That menu command is no longer available"))
+// The hidden resident has no frame to build. Keep its hotkeys in the same order as its menu commands.
+@(private)
+darwin_hidden_step :: proc(app: ^App) {
+	window := app.main.win
+	events := platform.poll_events(window, false)
+	if platform.is_closed(window) {
+		platform.discard_menu_commands(window)
+		platform.cancel_close(window)
+	}
+	_ = platform.take_paint_request(window)
+	_ = ui.drain_posts(&app.main.state)
+	resident_poll(app)
+
+	for index in 0..=len(events) {
+		for !app.quit && platform.next_menu_index(window) == index {
+			token := platform.take_menu_command(window, context.temp_allocator)
+			if token == "" || !window_menu_command(&app.main, token) {
+				platform.discard_menu_commands(window)
+				break
+			}
 		}
+
+		if app.quit do return
+		if index < len(events) && events[index].kind == .Hotkey { app_toggle(app) }
 	}
 }
 
-darwin_menu_action :: proc(app: ^App, command: string, from_history: bool) -> Maybe(Action) {
+@(private)
+window_menu_command :: proc(h: ^host.Host, token: string) -> bool {
+	app := (^App)(h.user)
+	from_history := h == &app.main
+	if app.quit || platform.is_closed(h.win) || (from_history ?app.hide_due: app.preferences_hide) do return false
+	if !from_history && h != &app.preferences do return true
+
+	if token == SHOW_HISTORY_MENU_TOKEN {
+		app_show(app)
+	} else if action, ok := menu_action(app, token, from_history).?; ok {
+		if action == .Shortcuts { app_show(app) }
+		action_run(app, action)
+		host.host_settle(&app.main)
+	} else if app.visible && !app.hide_due {
+		say(app, i18n.tr("That menu command is no longer available"))
+	}
+
+	return !app.quit && !(from_history ?app.hide_due: app.preferences_hide)
+}
+
+menu_action :: proc(app: ^App, command: string, from_history: bool) -> Maybe(Action) {
 	for item in HISTORY_MENU {
 		action := item.action
-		if command != darwin_menu_id(action, app.menu_generation) do continue
+		if command != menu_id(action, app.menu_generation) do continue
+		if !from_history && action != .Settings do return nil
 		if ACTIONS[action].scope == .Window do return action
-		if !from_history || !app.menu_scope || !darwin_menu_scope(app) || app.menu_entry != selected_id(app) ||
+		if !app.menu_scope || !darwin_menu_scope(app) || app.menu_entry != selected_id(app) || app.menu_filter != app.filter ||
 		app.menu_actions != can_act_key(app) || !action_enabled(app, action) do return nil
 		return action
 	}
@@ -256,31 +285,31 @@ darwin_menu_action :: proc(app: ^App, command: string, from_history: bool) -> Ma
 	return nil
 }
 
-darwin_release_views :: proc(app: ^App) {
+release_views :: proc(app: ^App) {
 	close: ui.Storage_Close
 
 	for h := app.shared.hosts; h != nil; h = h.next { ui.file_pickers_destroy_begin(&h.state, &close) }
 
 	ui.palette_destroy_begin(&app.palette, &close)
 	ui.views_destroy_begin(&app.views, &close)
-	darwin_finish(proc(data: rawptr) { ui.storage_close_finish((^ui.Storage_Close)(data)) }, &close)
+	resident_finish(proc(data: rawptr) { ui.storage_close_finish((^ui.Storage_Close)(data)) }, &close)
 }
 
-darwin_connect :: proc(app: ^App, work: tasks.Work, data: rawptr) {
+resident_connect :: proc(app: ^App, work: tasks.Work, data: rawptr) {
 	window := app.main.win
 	frame  := window.on_frame
 	window.on_frame = nil
 	defer window.on_frame = frame
-	darwin_finish(work, data)
+	resident_finish(work, data)
 }
 
 // Profile startup and final writes need longer than a command exchange.
-DARWIN_LIFECYCLE_LIMIT :: time.Minute
+LIFECYCLE_LIMIT :: time.Minute
 
-darwin_startup :: proc(work: tasks.Work, data: rawptr) -> bool {
+resident_startup :: proc(work: tasks.Work, data: rawptr) -> bool {
 	// A terminal command must not create an AppKit application. A marked main thread must keep pumping.
 	if !toolkit.on_interface_thread() do return tasks.run_startup(work, data)
-	return platform.run_shutdown(work, data, DARWIN_LIFECYCLE_LIMIT)
+	return platform.run_shutdown(work, data, LIFECYCLE_LIMIT)
 }
 
 @(private = "file")
@@ -291,7 +320,7 @@ Darwin_Shutdown :: struct {
 }
 
 // Hide the desktop surfaces and retire their admission on the main thread. The hosts still own the States.
-darwin_shutdown :: proc(app: ^App, work: tasks.Work, data: rawptr) {
+resident_shutdown :: proc(app: ^App, work: tasks.Work, data: rawptr) {
 	for h := app.shared.hosts; h != nil; h = h.next {
 		h.win.on_frame = nil
 		ui.post_close(&h.state)
@@ -307,7 +336,7 @@ darwin_shutdown :: proc(app: ^App, work: tasks.Work, data: rawptr) {
 	}
 
 	shutdown := Darwin_Shutdown {.app, .work, .data}
-	darwin_finish(proc(data: rawptr) {
+	resident_finish(proc(data: rawptr) {
 			shutdown := (^Darwin_Shutdown)(data)
 			shutdown.work(shutdown.data)
 
@@ -321,8 +350,8 @@ darwin_shutdown :: proc(app: ^App, work: tasks.Work, data: rawptr) {
 }
 
 // A refusal means the callback did not run. Do not detach resources that its producers still borrow.
-darwin_finish :: proc(work: tasks.Work, data: rawptr) {
-	if !platform.run_shutdown(work, data, DARWIN_LIFECYCLE_LIMIT) {
+resident_finish :: proc(work: tasks.Work, data: rawptr) {
+	if !platform.run_shutdown(work, data, LIFECYCLE_LIMIT) {
 		errln("papier: cannot start the lifecycle worker")
 		os.exit(1)
 	}

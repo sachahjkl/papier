@@ -30,9 +30,9 @@ history_darwin_launch_claims_and_recovers_the_profile :: proc(t: ^testing.T) {
 			defer memory.free(launch.directory, os.heap_allocator())
 			if !testing.expect(t, launch.start && launch.hidden) do return
 			defer instance.owner_stop(&launch.owner)
-			options, ready := darwin_instance_options(directory)
+			options, ready := instance_options(directory)
 			if !testing.expect(t, ready) do return
-			alias, found := darwin_instance_options(fmt.temp("{}/.", directory))
+			alias, found := instance_options(fmt.temp("{}/.", directory))
 			if !testing.expect(t, found) do return
 			testing.expect_value(t, alias.name, options.name)
 
@@ -82,7 +82,7 @@ history_darwin_checked_server_refuses_saturation_and_stop :: proc(t: ^testing.T)
 			directory, error := os.make_directory_temp(fsx.temp_dir(), "papier-admission-", context.temp_allocator)
 			if !testing.expect_value(t, error, os.Error.None) do return
 			defer fsx.remove_tree(directory)
-			options, ready := darwin_instance_options(directory)
+			options, ready := instance_options(directory)
 			if !testing.expect(t, ready) do return
 			outcome, owner := instance.acquire(options, nil)
 			if !testing.expect_value(t, outcome, instance.Outcome.First) do return
@@ -98,7 +98,7 @@ history_darwin_checked_server_refuses_saturation_and_stop :: proc(t: ^testing.T)
 
 			toggle := transmute([]u8) string("toggle")
 
-			for _ in 0..<DARWIN_PENDING_COMMAND_LIMIT {
+			for _ in 0..<PENDING_COMMAND_LIMIT {
 				if !testing.expect_value(t, instance.send(options, toggle), instance.Outcome.Forwarded) do return
 			}
 
@@ -107,7 +107,7 @@ history_darwin_checked_server_refuses_saturation_and_stop :: proc(t: ^testing.T)
 			instance.owner_stop(&contender)
 			testing.expect(t, instance.running(options), "a ping does not consume queue space")
 			queued := watcher_take_commands(&watcher)
-			testing.expect_value(t, len(queued), DARWIN_PENDING_COMMAND_LIMIT)
+			testing.expect_value(t, len(queued), PENDING_COMMAND_LIMIT)
 			testing.expect_value(t, instance.send(options, transmute([]u8) string("delete")), instance.Outcome.Unresponsive)
 			testing.expect_value(t, instance.send(options, toggle), instance.Outcome.Forwarded)
 			watcher.stop.store(true, .Release)
@@ -124,7 +124,7 @@ history_darwin_shutdown_flushes_the_writer_before_releasing_the_profile :: proc(
 			directory, error := os.make_directory_temp(fsx.temp_dir(), "papier-flush-", context.temp_allocator)
 			if !testing.expect_value(t, error, os.Error.None) do return
 			defer fsx.remove_tree(directory)
-			options, ready := darwin_instance_options(directory)
+			options, ready := instance_options(directory)
 			if !testing.expect(t, ready) do return
 			outcome, owner := instance.acquire(options, nil)
 			if !testing.expect_value(t, outcome, instance.Outcome.First) do return

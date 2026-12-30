@@ -17,16 +17,16 @@ PREF_DEFS_SYSTEM := [10]config.Def {
 	{name = "capture.files", title = i18n.later("Files"), description = i18n.later("Record files copied in a file manager."), kind = .Bool, default = {b = true}},
 	{name = "capture.ignore_mimes", title = i18n.later("Ignore mimes"), description = i18n.later("MIME types, separated by commas: a copy that offers one of them is not recorded."), kind = .String, default = {s = ""}},
 	{name = "capture.enabled", title = i18n.later("Record new copies"), description = i18n.later("Record new copies while Papier runs. Turning this off keeps existing history."), kind = .Bool, default = {b = true}, tags = {"pause", "record", "clipboard"}},
-	{name = "capture.size_limit", title = i18n.later("Size limit"), description = i18n.later("A representation larger than this is not recorded."), kind = .Int, default = {i = DARWIN_CLIP_MAX_BYTES}, min = 1024, max = DARWIN_CLIP_MAX_BYTES, bounded = true, value_kind = .Size, unit = .Byte, tags = {"large", "limit", "bytes"}},
+	{name = "capture.size_limit", title = i18n.later("Size limit"), description = i18n.later("A representation larger than this is not recorded."), kind = .Int, default = {i = CLIP_MAX_BYTES}, min = 1024, max = CLIP_MAX_BYTES, bounded = true, value_kind = .Size, unit = .Byte, tags = {"large", "limit", "bytes"}},
 	{name = "window.shortcut", title = i18n.later("Shortcut"), description = i18n.later("The keys that show the history from any app. Control is the physical Control key."), kind = .String, default = {s = "Ctrl+Shift+V"}, tags = {"global", "hotkey", "toggle"}},
 }
 
 prefs_read_system :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator = context.allocator) {
 	s.shortcut = strings.clone(config.string_of(p, "window.shortcut"), allocator) or_else ""
-	darwin_history_settings_read(p, s, allocator)
+	history_settings_read(p, s, allocator)
 }
 
-darwin_history_settings_read :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator) {
+history_settings_read :: proc(p: ^config.Prefs, s: ^Settings, allocator: Allocator) {
 	s.max_entries  = int(config.int_of(p, "history.max_entries"))
 	s.max_age_days = int(config.int_of(p, "history.max_age_days"))
 	s.persist      = true
@@ -37,7 +37,7 @@ darwin_history_settings_read :: proc(p: ^config.Prefs, s: ^Settings, allocator: 
 	}
 	s.max_bytes = int(config.int_of(p, "capture.size_limit"))
 	configured := config.string_of(p, "capture.ignore_mimes")
-	if len(configured) > DARWIN_CLIP_POLICY_BYTES {
+	if len(configured) > CLIP_POLICY_BYTES {
 		s.capture.paused = true
 		return
 	}

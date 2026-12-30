@@ -6,7 +6,10 @@
 time :: #import "std:temporal"
 #import "std:testing"
 #import "std:threads"
+config :: #import "trame:config"
+#import "trame:host"
 #import "trame:platform"
+prefs_page :: #import "trame:prefs_page"
 #import "trame:ui"
 #import "history"
 
@@ -25,15 +28,145 @@ history_window_native_menu_expires_with_the_selection :: proc(t: ^testing.T) {
 	app.vl.sel       = 0
 	app.menu_entry   = first
 	app.menu_actions = can_act_key(&app)
-	command         := darwin_menu_id(.Edit, app.menu_generation)
-	testing.expect_value(t, darwin_menu_action(&app, command, true), Maybe(Action)(Action.Edit))
+	command         := menu_id(.Edit, app.menu_generation)
+	testing.expect_value(t, menu_action(&app, command, true), Maybe(Action)(Action.Edit))
 	select_row(&app, 1)
-	testing.expect_value(t, darwin_menu_action(&app, command, true), nil)
-	testing.expect_value(t, darwin_menu_action(&app, command, false), nil)
+	testing.expect_value(t, menu_action(&app, command, true), nil)
+	testing.expect_value(t, menu_action(&app, command, false), nil)
 	app.visible = false
-	testing.expect_value(t, darwin_menu_action(&app, ACTIONS[.Settings].id, false), Maybe(Action)(Action.Settings))
+	testing.expect_value(t, menu_action(&app, ACTIONS[.Settings].id, false), Maybe(Action)(Action.Settings))
 	settings_open(&app)
 	testing.expect(t, app.preferences_due && !app.settings_open, "Settings requests its own window without replacing the history")
+}
+
+#if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
+	// Enough room for the history controls. These hosts never open a desktop surface.
+	@(private = "file") MENU_TEST_SIZE :: [840, 620]
+
+	@(test)
+	papier_darwin_desktop_history_menu_follows_the_input_prefix :: proc(t: ^testing.T) {
+		app: App
+		defer app_free(&app)
+		app.settings.size = MENU_TEST_SIZE
+		if !testing.expect(t, app_open_window(&app, headless = true)) do return
+		defer host.host_close(&app.main)
+		defer view_clear(&app)
+		defer thumbs_destroy(&app)
+		ui.set_views(&app.main.state, &app.views)
+		defer ui.views_destroy(&app.views)
+
+		// Two distinct rows let the suffix restore the same selection that the published menu saw.
+		FIRST\  _ENTRY :: u64(1)
+		SECOND\ _ENTRY :: u64(2)
+		_ = collections.append_slice(&app.list.entries, {
+				{id = FIRST_ENTRY, kind = .Text}, {id = SECOND_ENTRY, kind = .Text},
+			})
+		_ = collections.append_slice(&app.shown, {0, 1})
+		_ = collections.append_slice(&app.ids, {FIRST_ENTRY, SECOND_ENTRY})
+		app.visible         = true
+		app.menu_scope      = true
+		app.menu_generation = 1 // The first published menu.
+		select_row(&app, 0)
+		window := app.main.win
+		host.host_frame(&app.main)
+		app.menu_entry, app.menu_actions = selected_id(&app), can_act_key(&app)
+		remove_token := menu_id(.Remove, app.menu_generation)
+		if !testing.expect_value(t, menu_action(&app, remove_token, true), Maybe(Action)(Action.Remove)) do return
+
+		platform.inject_event(window, {kind = .Key_Press, key = .Down})
+		platform.inject_event(window, {kind = .Key_Press, key = .Up})
+		AFTER_DOWN :: 1 // Dispatch before Up restores the first entry.
+		if !testing.expect(t, platform.inject_menu_command(window, remove_token, AFTER_DOWN) &&
+			platform.inject_menu_command(window, "unknown", AFTER_DOWN) &&
+			platform.inject_menu_command(window, ACTIONS[.Settings].id, AFTER_DOWN)) do return
+		host.host_frame(&app.main)
+
+		testing.expect_value(t, selected_id(&app), FIRST_ENTRY)
+		testing.expect(t, app.confirm_action == nil, "the menu cannot remove the selection after Down")
+		testing.expect(t, app.preferences_due, "a refusal and an unknown command must leave Settings eligible")
+
+		app.preferences_due = false
+		platform.inject_event(window, {kind = .Key_Press, key = .Escape})
+		AFTER_ESCAPE :: 1 // The history requests its hide before the next menu command.
+		if !testing.expect(t, platform.inject_menu_command(window, ACTIONS[.Settings].id, AFTER_ESCAPE)) do return
+		host.host_frame(&app.main)
+		testing.expect(t, app.hide_due && !app.quit && !app.preferences_due, "closing the history must retire its Settings command without quitting")
+	}
+
+	@(test)
+	papier_darwin_desktop_preferences_close_retires_its_menu :: proc(t: ^testing.T) {
+		app: App
+		defer app_free(&app)
+		app.prefs = config.prefs_make()
+		prefs_page.standard_register(&app.prefs, prefs_page.STANDARD_ALL, prefs_page.STANDARD_DEFAULTS)
+		config.register(&app.prefs, PREF_DEFS)
+		config.register(&app.prefs, PREF_DEFS_SYSTEM)
+		app.settings      = prefs_read(&app.prefs)
+		app.settings.size = MENU_TEST_SIZE
+		app.hotkey_held   = true // The fixture uses no system hotkey.
+		if !testing.expect(t, app_open_window(&app, headless = true)) do return
+		defer host.host_close(&app.main)
+		defer ui.views_destroy(&app.views)
+		host.host_hide(&app.main)
+
+		settings_open(&app)
+		window_step(&app)
+		window := app.preferences.win
+		if !testing.expect(t, window != nil) do return
+		defer host.host_close(&app.preferences)
+		if !testing.expect(t, !app.preferences.hidden && !app.settings_open) do return
+
+		// Verify delivery from the Settings host before testing the same command after Escape.
+		if !testing.expect(t, platform.inject_menu_command(window, SHOW_HISTORY_MENU_TOKEN, 0)) do return
+		window_step(&app)
+		if !testing.expect(t, app.visible, "the Settings menu can show the history") do return
+		host.host_hide(&app.main)
+		app.visible = false
+
+		platform.inject_event(window, {kind = .Key_Press, key = .Escape})
+		AFTER_ESCAPE :: 1 // Escape requests the Settings hide before this command runs.
+		if !testing.expect(t, platform.inject_menu_command(window, SHOW_HISTORY_MENU_TOKEN, AFTER_ESCAPE) &&
+			platform.inject_menu_command(app.main.win, ACTIONS[.Settings].id, 0)) do return
+		window_step(&app)
+		testing.expect(t, app.preferences.hidden && !app.visible, "closing Settings must retire its Show History command")
+		testing.expect(t, app.preferences.win == window && !platform.is_closed(window), "Settings keeps its host")
+		darwin_hidden_step(&app)
+		testing.expect(t, app.preferences_due, "closing Settings must preserve commands for the history")
+		window_step(&app)
+		testing.expect(t, !app.preferences.hidden && !app.visible, "reopening Settings must not replay its old command")
+
+		// A native close marks the window closed before its host accepts the hide.
+		if !testing.expect(t, platform.inject_menu_command(window, SHOW_HISTORY_MENU_TOKEN, 0)) do return
+		platform.inject_event(window, {kind = .Close})
+		window_step(&app)
+		testing.expect(t, app.preferences.hidden && !app.visible && !app.quit, "native close hides only Settings")
+	}
+
+	@(test)
+	papier_darwin_desktop_hidden_menu_follows_hotkeys :: proc(t: ^testing.T) {
+		app: App
+		defer app_free(&app)
+		app.settings.size = MENU_TEST_SIZE
+		if !testing.expect(t, app_open_window(&app, headless = true)) do return
+		defer host.host_close(&app.main)
+		host.host_hide(&app.main)
+		AFTER_HOTKEY :: 1 // The hotkey is the only input event in each poll.
+		platform.inject_event(app.main.win, {kind = .Hotkey})
+		if !testing.expect(t, platform.inject_menu_command(app.main.win, ACTIONS[.Settings].id, AFTER_HOTKEY)) do return
+		darwin_hidden_step(&app)
+		if !testing.expect(t, app.visible && app.preferences_due, "a command at the end of the poll must still run") do return
+
+		host.host_hide(&app.main)
+		app.visible, app.preferences_due = false, false
+		// Keep the focus flag set so the hotkey hides a history shown by the first command.
+		platform.set_offscreen_active(app.main.win, true)
+		platform.inject_event(app.main.win, {kind = .Hotkey})
+		if !testing.expect(t, platform.inject_menu_command(app.main.win, SHOW_HISTORY_MENU_TOKEN, 0) &&
+			platform.inject_menu_command(app.main.win, ACTIONS[.Settings].id, AFTER_HOTKEY)) do return
+		darwin_hidden_step(&app)
+		testing.expect(t, app.visible && app.hide_due, "Show History must run before the hotkey toggles it")
+		testing.expect(t, !app.preferences_due && !app.quit, "the pending hide must retire the trailing Settings command")
+	}
 }
 
 @(test)
@@ -112,7 +245,7 @@ history_darwin_shutdown_quiesces_both_hosts :: proc(t: ^testing.T) {
 		thread:    int,
 	}
 	check := Check {producers = producers[:]}
-	darwin_shutdown(&app, proc(data: rawptr) {
+	resident_shutdown(&app, proc(data: rawptr) {
 			check       := (^Check)(data)
 			check.thread = sync.current_thread_id()
 

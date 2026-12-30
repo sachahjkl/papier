@@ -98,7 +98,7 @@ commands :: proc() -> []toolbox.Command {
 		@(static) bundle_flags := ["out:"]
 		_ = collections.append(&list, toolbox.Command {
 				name = "bundle", usage = "[-out:dir]: package the development build as a macOS app and disk image",
-				checked = true, flags = bundle_flags[:], run = darwin_bundle,
+				checked = true, flags = bundle_flags[:], run = bundle_application,
 			})
 		_ = collections.append(&list, toolbox.Command {
 				name = "verify-installed", usage = "<disk-image> <screenshot>: check the installed history on macOS CI",

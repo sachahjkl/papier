@@ -13,8 +13,8 @@ platform :: #import "trame:platform"
 toolbox :: #import "trame:toolbox"
 
 // Bound LaunchServices startup, each CLI command, and a delayed capture independently.
-DARWIN_VERIFY_LIMIT :: 20 * time.Second
-DARWIN_VERIFY_POLL :: 50 * time.Millisecond
+VERIFY_LIMIT :: 20 * time.Second
+VERIFY_POLL :: 50 * time.Millisecond
 PAPIER_BUNDLE_ID :: "software.froment.papier"
 
 @(private = "file") verify_graphics :: #foreign "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
@@ -29,7 +29,7 @@ verify_window_visible :: proc(pid: uint, expected: bool) -> bool {
 	ONSCREEN_ONLY :: u32(1) // kCGWindowListOptionOnScreenOnly.
 	start := time.monotonic_now()
 
-	for time.monotonic_since(start) < DARWIN_VERIFY_LIMIT {
+	for time.monotonic_since(start) < VERIFY_LIMIT {
 		windows := CGWindowListCopyWindowInfo(ONSCREEN_ONLY, 0)
 		if windows == nil do return false
 		defer platform.darwin_release(windows)
@@ -49,7 +49,7 @@ verify_window_visible :: proc(pid: uint, expected: bool) -> bool {
 		}
 
 		if visible == expected do return true
-		threads.sleep(DARWIN_VERIFY_POLL)
+		threads.sleep(VERIFY_POLL)
 	}
 
 	return false
@@ -80,7 +80,7 @@ verify_disk_image :: proc(image_path, screenshot_path: string) -> (why: string) 
 			removed := os.remove(mount)
 			attached = removed != .None && removed != .Not_Found
 		}
-		if attached && !toolbox.run({ "/usr/bin/hdiutil", "detach", "-force", mount }, { limit = DARWIN_VERIFY_LIMIT }) {
+		if attached && !toolbox.run({ "/usr/bin/hdiutil", "detach", "-force", mount }, { limit = VERIFY_LIMIT }) {
 			why = fmt.temp("{}; the disk image could not be detached from {}", why, mount)
 		} else {
 			_ = os.remove_all(root)
@@ -95,10 +95,10 @@ verify_disk_image :: proc(image_path, screenshot_path: string) -> (why: string) 
 		{limit = ATTACH_LIMIT}) do return "cannot mount the test disk image"
 	attached = true
 	bundle  := fmt.temp("{}/Papier.app", applications)
-	if !toolbox.run({ "/usr/bin/ditto", fmt.temp("{}/Papier.app", mount), bundle }, { limit = DARWIN_VERIFY_LIMIT }) {
+	if !toolbox.run({ "/usr/bin/ditto", fmt.temp("{}/Papier.app", mount), bundle }, { limit = VERIFY_LIMIT }) {
 		return "cannot install Papier from the disk image"
 	}
-	if !toolbox.run({ "/usr/bin/hdiutil", "detach", mount }, { limit = DARWIN_VERIFY_LIMIT }) do return "cannot unmount the test disk image"
+	if !toolbox.run({ "/usr/bin/hdiutil", "detach", mount }, { limit = VERIFY_LIMIT }) do return "cannot unmount the test disk image"
 	attached = false
 	return verify_history_bundle(bundle, screenshot_path)
 }
@@ -117,7 +117,7 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 	defer _ = os.remove_all(root)
 	home        := fmt.temp("HOME={}", root)
 	temp        := fmt.temp("TMPDIR={}", root)
-	run_options := toolbox.Run_Options {env = toolbox.env_with({"TRAME_DEVTOOLS"}, home, temp), limit = DARWIN_VERIFY_LIMIT}
+	run_options := toolbox.Run_Options {env = toolbox.env_with({"TRAME_DEVTOOLS"}, home, temp), limit = VERIFY_LIMIT}
 	if run_options.env == nil do return "cannot isolate the installed profile"
 	pool := platform.darwin_pool_push()
 	defer platform.darwin_pool_pop(pool)
@@ -142,7 +142,7 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 	stopped := false
 	defer if !stopped {
 		_         = toolbox.run({executable, "quit"}, run_options)
-		_, error := os.process_wait(&launcher, DARWIN_VERIFY_LIMIT)
+		_, error := os.process_wait(&launcher, VERIFY_LIMIT)
 		if error != .None {
 			// Only the app in the installed bundle belongs to this run.
 			remaining := platform.darwin_with_object(applications, by_identifier, identifier)
@@ -157,15 +157,15 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 				}
 			}
 
-			_, _ = os.process_wait(&launcher, DARWIN_VERIFY_LIMIT)
+			_, _ = os.process_wait(&launcher, VERIFY_LIMIT)
 		}
 		if output, read := os.read_entire_file(log, a); read == .None { fmt.eprintln("Papier startup log:\n{}", string(output)) }
 	}
 
-	client, connected, _ := cdp.connect_wait(port, DARWIN_VERIFY_LIMIT)
+	client, connected, _ := cdp.connect_wait(port, VERIFY_LIMIT)
 	if !connected do return "the cold launch did not open a DevTools endpoint"
 	defer cdp.close(&client)
-	cdp.set_read_limit(&client, DARWIN_VERIFY_LIMIT)
+	cdp.set_read_limit(&client, VERIFY_LIMIT)
 	frame, ok := cdp.call(&client, "Page.getFrameTree")
 	if !ok do return "the installed app did not return a frame tree"
 
@@ -184,7 +184,7 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 	resident := platform.darwin_at_index(running, platform.darwin_sel("objectAtIndex:"), 0)
 	pid      := uint(platform.darwin_unsigned(resident, platform.darwin_sel("processIdentifier")))
 	if pid == 0 || !verify_window_visible(pid, true) do return "the cold window is not visible"
-	if !cdp.wait_for(&client, "Nothing copied yet", DARWIN_VERIFY_LIMIT) || cdp.has(&client, BASELINE) {
+	if !cdp.wait_for(&client, "Nothing copied yet", VERIFY_LIMIT) || cdp.has(&client, BASELINE) {
 		return "cold launch did not show an empty recording history"
 	}
 	fmt.println("Cold LaunchServices open: empty history after the pasteboard baseline")
@@ -192,7 +192,7 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 	TEXT :: "Papier CI rich copy"
 	HTML :: "<b>Papier CI rich copy</b>"
 	if !platform.clipboard_set(nil, { text = TEXT, html = HTML }) do return "cannot publish the rich clipboard fixture"
-	if !cdp.wait_for(&client, TEXT, DARWIN_VERIFY_LIMIT) do return "the resident did not record the rich copy"
+	if !cdp.wait_for(&client, TEXT, VERIFY_LIMIT) do return "the resident did not record the rich copy"
 	if !toolbox.run({ executable, "--hidden" }, run_options) do return "a second executable did not forward to the resident"
 
 	// Enter restores the selected entry through the resident helper and hides the window.
@@ -202,8 +202,8 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 	if !send_history_enter(&client) do return "cannot send Enter to the installed history window"
 	if !verify_restored_offer(offer.sequence, TEXT, HTML) do return "the resident did not restore both representations with its source marker"
 	if !verify_window_visible(pid, false) do return "the window did not hide after restoring the selected entry"
-	if !toolbox.run({ "/usr/bin/open", "-a", bundle }, { limit = DARWIN_VERIFY_LIMIT }) do return "LaunchServices could not reopen the resident"
-	if !verify_window_visible(pid, true) || !cdp.wait_for(&client, TEXT, DARWIN_VERIFY_LIMIT) ||
+	if !toolbox.run({ "/usr/bin/open", "-a", bundle }, { limit = VERIFY_LIMIT }) do return "LaunchServices could not reopen the resident"
+	if !verify_window_visible(pid, true) || !cdp.wait_for(&client, TEXT, VERIFY_LIMIT) ||
 	!cdp.shot(&client, screenshot) do return "the warm launch did not render the saved history in the same window"
 	fmt.println("Warm LaunchServices reopen: history retained after a native restore")
 
@@ -213,15 +213,15 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 	if os.write_entire_file(file_path, png) != .None || !platform.clipboard_set(nil, { files = { file_path } }) {
 		return "cannot publish the file copy fixture"
 	}
-	if !cdp.wait_for(&client, FILE_NAME, DARWIN_VERIFY_LIMIT) do return "the history did not record the file copy"
-	if !cdp.type_text(&client, TEXT) || !cdp.wait_for(&client, FILE_NAME, DARWIN_VERIFY_LIMIT, gone = true) ||
-	!cdp.wait_for(&client, TEXT, DARWIN_VERIFY_LIMIT) do return "the installed search did not filter the file copy"
-	if !cdp.key(&client, "Escape") || !cdp.wait_for(&client, FILE_NAME, DARWIN_VERIFY_LIMIT) {
+	if !cdp.wait_for(&client, FILE_NAME, VERIFY_LIMIT) do return "the history did not record the file copy"
+	if !cdp.type_text(&client, TEXT) || !cdp.wait_for(&client, FILE_NAME, VERIFY_LIMIT, gone = true) ||
+	!cdp.wait_for(&client, TEXT, VERIFY_LIMIT) do return "the installed search did not filter the file copy"
+	if !cdp.key(&client, "Escape") || !cdp.wait_for(&client, FILE_NAME, VERIFY_LIMIT) {
 		return "the installed search did not restore the full list"
 	}
 
 	if !toolbox.run({ executable, "quit" }, run_options) do return "the resident refused Quit"
-	state, error := os.process_wait(&launcher, DARWIN_VERIFY_LIMIT)
+	state, error := os.process_wait(&launcher, VERIFY_LIMIT)
 	if error != .None || !toolbox.succeeded(state) do return "LaunchServices did not finish after Quit"
 	stopped         = true
 	run_options.log = fmt.temp("{}/history.log", root)
@@ -240,7 +240,7 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 verify_restored_offer :: proc(previous: u32, text, html: string) -> bool {
 	start := time.monotonic_now()
 
-	for time.monotonic_since(start) < DARWIN_VERIFY_LIMIT {
+	for time.monotonic_since(start) < VERIFY_LIMIT {
 		pool := platform.darwin_pool_push()
 		defer platform.darwin_pool_pop(pool)
 		info, inspected := platform.clipboard_inspect()
@@ -253,7 +253,7 @@ verify_restored_offer :: proc(previous: u32, text, html: string) -> bool {
 			defer platform.clipboard_reply_free(&rich)
 			return plain.ok && rich.ok && plain.text == text && rich.text == html
 		}
-		threads.sleep(DARWIN_VERIFY_POLL)
+		threads.sleep(VERIFY_POLL)
 	}
 
 	return false

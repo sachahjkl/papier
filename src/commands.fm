@@ -72,7 +72,7 @@ command_received :: proc(message: []u8) -> (c: Command, ok: bool) {
 // Sends `c` to the running papier. False when none runs.
 command_send :: proc(c: Command) -> bool {
 	options: instance.Instance_Options
-	#if target.OS == .Darwin { options = darwin_instance_options(history_dir(true)) or_return }
+	#if target.OS == .Darwin { options = instance_options(history_dir(true)) or_return }
 	else { options = { name = DAEMON_NAME } }
 	return instance.send(options, transmute([]u8) command_format(c)) == .Forwarded
 }

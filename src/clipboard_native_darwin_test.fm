@@ -22,7 +22,7 @@ toolbox :: #import "trame:toolbox"
 	// This child uses the production dispatcher. The parent owns the synthetic offer.
 	@(test)
 	darwin_desktop_clipboard_child_fixture :: proc(_: ^testing.T) {
-		handled, code := darwin_clipboard_helper(os.args[1:])
+		handled, code := clipboard_helper(os.args[1:])
 		if handled { cli.exit(code) }
 	}
 
@@ -41,20 +41,20 @@ toolbox :: #import "trame:toolbox"
 		// Replace the pasteboard before asking the helper to inspect anything.
 		_ = platform.darwin_unsigned(board, platform.darwin_sel("clearContents"))
 		defer _ = platform.darwin_unsigned(board, platform.darwin_sel("clearContents"))
-		helper: Darwin_Clipboard_Helper
+		helper: Clipboard_Helper
 		env := []string {fmt.temp("{}=darwin_desktop_clipboard_child_fixture", testing.TEST_FILTER_VARIABLE)}
-		if !testing.expect(t, darwin_clip_start(&helper, env)) do return
-		defer darwin_clip_stop(&helper)
+		if !testing.expect(t, clip_start(&helper, env)) do return
+		defer clip_stop(&helper)
 
-		deadline := darwin_clip_deadline()
-		baseline := Darwin_Clip_Header {u32(Darwin_Clip_Code.Baseline), 0, 0, 0}
-		if !testing.expect(t, darwin_clip_header(helper.channel, &baseline, deadline, true)) do return
-		answer: Darwin_Clip_Header
-		if !testing.expect(t, darwin_clip_header(helper.channel, &answer, deadline, false)) do return
-		if !testing.expect_value(t, answer[0], u32(Darwin_Clip_Code.Ready)) do return
+		deadline := clip_deadline()
+		baseline := Clip_Header {u32(Clip_Code.Baseline), 0, 0, 0}
+		if !testing.expect(t, clip_header(helper.channel, &baseline, deadline, true)) do return
+		answer: Clip_Header
+		if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
+		if !testing.expect_value(t, answer[0], u32(Clip_Code.Ready)) do return
 		sequence := answer[1]
 
-		Fixture :: struct { marker: string, reason: Darwin_Clip_Code }
+		Fixture :: struct { marker: string, reason: Clip_Code }
 		// AppKit requires UTIs. The protocol fixture covers the external KDE MIME name.
 		fixtures := Fixture.[
 			{"org.nspasteboard.ConcealedType", .Refused},
@@ -79,14 +79,14 @@ toolbox :: #import "trame:toolbox"
 			items := platform.darwin_with_object(platform.darwin_class("NSArray"), platform.darwin_sel("arrayWithObject:"), item)
 			_      = platform.darwin_unsigned(board, platform.darwin_sel("clearContents"))
 			if !testing.expect(t, platform.darwin_bool_object(board, platform.darwin_sel("writeObjects:"), items)) do return
-			deadline = darwin_clip_deadline()
-			request := Darwin_Clip_Header {u32(Darwin_Clip_Code.Capture), sequence, DARWIN_CLIP_MAX_BYTES, u32(transmute(u8) WANTED)}
-			if !testing.expect(t, darwin_clip_header(helper.channel, &request, deadline, true)) do return
-			if !testing.expect(t, darwin_clip_header(helper.channel, &answer, deadline, false)) do return
+			deadline = clip_deadline()
+			request := Clip_Header {u32(Clip_Code.Capture), sequence, CLIP_MAX_BYTES, u32(transmute(u8) WANTED)}
+			if !testing.expect(t, clip_header(helper.channel, &request, deadline, true)) do return
+			if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
 			if !testing.expect_value(t, answer[0], u32(fixture.reason)) do return
 			sequence = answer[1]
 			if fixture.reason == .Changed {
-				reps, ok := darwin_clip_read_capture(helper.channel, deadline, answer, DARWIN_CLIP_MAX_BYTES, WANTED)
+				reps, ok := clip_read_capture(helper.channel, deadline, answer, CLIP_MAX_BYTES, WANTED)
 				if !testing.expect(t, ok && len(reps) == 1) do return
 				testing.expect_value(t, string(reps[0].data), OFFER)
 			} else {
@@ -94,27 +94,27 @@ toolbox :: #import "trame:toolbox"
 			}
 		}
 
-		deadline = darwin_clip_deadline()
-		same    := Darwin_Clip_Header {u32(Darwin_Clip_Code.Capture), sequence, DARWIN_CLIP_MAX_BYTES, u32(transmute(u8) WANTED)}
-		if !testing.expect(t, darwin_clip_header(helper.channel, &same, deadline, true)) do return
-		if !testing.expect(t, darwin_clip_header(helper.channel, &answer, deadline, false)) do return
-		testing.expect_value(t, answer, Darwin_Clip_Header {u32(Darwin_Clip_Code.Unchanged), sequence, 0, 0})
+		deadline = clip_deadline()
+		same    := Clip_Header {u32(Clip_Code.Capture), sequence, CLIP_MAX_BYTES, u32(transmute(u8) WANTED)}
+		if !testing.expect(t, clip_header(helper.channel, &same, deadline, true)) do return
+		if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
+		testing.expect_value(t, answer, Clip_Header {u32(Clip_Code.Unchanged), sequence, 0, 0})
 
-		deadline = darwin_clip_deadline()
+		deadline = clip_deadline()
 		ONE_REPRESENTATION :: u32(1)
-		restore := Darwin_Clip_Header {u32(Darwin_Clip_Code.Restore), ONE_REPRESENTATION, 0, 0}
-		if !testing.expect(t, darwin_clip_header(helper.channel, &restore, deadline, true)) do return
-		if !testing.expect(t, darwin_clip_send(helper.channel, deadline, .Text, transmute([]u8) string(OFFER))) do return
-		if !testing.expect(t, darwin_clip_header(helper.channel, &answer, deadline, false)) do return
-		if !testing.expect_value(t, answer[0], u32(Darwin_Clip_Code.Written)) do return
+		restore := Clip_Header {u32(Clip_Code.Restore), ONE_REPRESENTATION, 0, 0}
+		if !testing.expect(t, clip_header(helper.channel, &restore, deadline, true)) do return
+		if !testing.expect(t, clip_send(helper.channel, deadline, .Text, transmute([]u8) string(OFFER))) do return
+		if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
+		if !testing.expect_value(t, answer[0], u32(Clip_Code.Written)) do return
 		info, inspected := platform.clipboard_inspect()
 		defer platform.clipboard_inspection_destroy(&info)
 		if !testing.expect(t, inspected && info.sequence != sequence) do return
-		testing.expect_value(t, info.source, DARWIN_CLIP_SOURCE)
-		deadline = darwin_clip_deadline()
-		if !testing.expect(t, darwin_clip_header(helper.channel, &same, deadline, true)) do return
-		if !testing.expect(t, darwin_clip_header(helper.channel, &answer, deadline, false)) do return
-		testing.expect_value(t, answer, Darwin_Clip_Header {u32(Darwin_Clip_Code.Refused), info.sequence, 0, 0})
+		testing.expect_value(t, info.source, CLIP_SOURCE)
+		deadline = clip_deadline()
+		if !testing.expect(t, clip_header(helper.channel, &same, deadline, true)) do return
+		if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
+		testing.expect_value(t, answer, Clip_Header {u32(Clip_Code.Refused), info.sequence, 0, 0})
 	}
 
 	@(test)

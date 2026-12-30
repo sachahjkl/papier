@@ -183,7 +183,7 @@ app_prepare :: proc(data: rawptr) {
 	app.start^ = host.program_start({name = APP_NAME, folder = APP_FOLDER, version = APP_VERSION})
 	app.prefs, startup.prefs^ = startup.prefs^, {}
 	app.settings = prefs_read(&app.prefs)
-	#if target.OS == .Darwin { darwin_prepare_fonts(app) }
+	#if target.OS == .Darwin { prepare_fonts(app) }
 	#if target.OS != .Darwin { prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer) }
 	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
 	app.prefs_path = prefs_file(os.heap_allocator())
@@ -231,7 +231,7 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	defer {
 		#if target.OS == .Darwin {
 			if claim.state != .None {
-				darwin_finish(proc(data: rawptr) { instance.owner_stop((^instance.Owner)(data)) }, &claim)
+				resident_finish(proc(data: rawptr) { instance.owner_stop((^instance.Owner)(data)) }, &claim)
 			}
 		}
 	}
@@ -244,12 +244,12 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 		#if target.OS == .Darwin {
 			// The callback data and profile claim outlive the hosts, the final writes and the crash session.
 			if app.watcher.server != nil {
-				darwin_finish(proc(data: rawptr) { instance.serve_stop((^instance.Server)(data)) }, app.watcher.server)
+				resident_finish(proc(data: rawptr) { instance.serve_stop((^instance.Server)(data)) }, app.watcher.server)
 			}
 		} else { memory.free(startup.directory, os.heap_allocator()) }
 	}
 	worker_ran: bool
-	#if target.OS == .Darwin { worker_ran = darwin_startup(app_prepare, &startup) }
+	#if target.OS == .Darwin { worker_ran = resident_startup(app_prepare, &startup) }
 	else { worker_ran = tasks.run_startup(app_prepare_devtools, &startup) }
 	if !worker_ran || !startup.chores_ready {
 		if !worker_ran { errln("papier: cannot start the lifecycle worker") }
@@ -270,7 +270,7 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	context    = ctx
 	defer {
 		#if target.OS == .Darwin {
-			darwin_finish(proc(data: rawptr) { host.program_end((^host.Program_Start)(data)) }, &program)
+			resident_finish(proc(data: rawptr) { host.program_end((^host.Program_Start)(data)) }, &program)
 		} else { host.program_end(&program) }
 	}
 	app.diagrams = markdown.Diagrams {layout = mermaid.layout}
@@ -283,8 +283,8 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 		#if target.OS == .Darwin { watcher_refuse_admission(&app.watcher) }
 		app_shutdown(&startup)
 		#if target.OS == .Darwin {
-			darwin_release_views(app)
-			darwin_finish(proc(data: rawptr) { app_free((^App)(data)) }, app)
+			release_views(app)
+			resident_finish(proc(data: rawptr) { app_free((^App)(data)) }, app)
 		} else {
 			ui.views_destroy(&app.views)
 			app_free(app)
@@ -322,8 +322,8 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	if !app.overlay { prefs_page.placement_restore(&app.placement, &app.prefs, win) }
 
 	#if target.OS == .Darwin {
-		darwin_resident_start(app)
-		darwin_connect(app, app_connect, &startup)
+		resident_start(app)
+		resident_connect(app, app_connect, &startup)
 		app.quit = platform.take_resident_quit(win)
 	} else { app_connect(&startup) }
 	if !startup.ready {
@@ -375,16 +375,17 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 			platform.wait_event(win, app.paste_due || !sent ?PASTE_LOOK_MS: 0)
 
 		}
-		if !app.visible {
-			for e in platform.poll_events(win, false) { if e.kind == .Hotkey { app_toggle(app) } }
+		history_was_hidden := !app.visible
+		#if target.OS == .Darwin {
+			if history_was_hidden { darwin_hidden_step(app) }
+			else { resident_poll(app) }
+		} else {
+			if history_was_hidden {
+				for e in platform.poll_events(win, false) { if e.kind == .Hotkey { app_toggle(app) } }
 
-			_ = platform.take_paint_request(win)
-			#if target.OS == .Darwin {
-				if platform.is_closed(win) { platform.cancel_close(win) }
-				_ = ui.drain_posts(&h.state)
+				_ = platform.take_paint_request(win)
 			}
 		}
-		#if target.OS == .Darwin { darwin_resident_poll(app) }
 		if app.quit do break
 		app_requests(app, &retry_requests)
 		if app.quit do break
@@ -404,13 +405,13 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 		// (a window the compositor asked to close still has its frame: host_frame takes the close back and calls
 		// close_asked, which hides it. Skipped, the close stayed, every wait ended at once, and the loop spun without
 		// a frame to free its temporary memory)
-		if app.visible && !app.hide_due && !app.quit {
+		if app.visible && !app.hide_due && !app.quit && (target.OS != .Darwin || !history_was_hidden) {
 			monotonic_ms := i64(time.monotonic_now()) / i64(time.Millisecond)
 			app.age_clock = timefmt.utc_at_monotonic_ms(monotonic_ms)
 			host.host_frame(h)
 		}
 		#if target.OS == .Darwin {
-			darwin_window_step(app)
+			window_step(app)
 			if !app.quit && app_follow_reader(app) { host.host_settle(h) }
 		}
 		if app.settings_due {
@@ -436,14 +437,14 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	prefs_page.changelog_destroy(&app.changelog)
 	crash_bar.destroy(&app.crash_bar)
 	// (after the last build, while the window's State is there: which views were open is written, their windows close)
-	#if target.OS == .Darwin { darwin_release_views(app) }
+	#if target.OS == .Darwin { release_views(app) }
 	else { ui.views_destroy(&app.views) }
 	if app.preferences.win != nil { host.host_close(&app.preferences) }
 	host.host_close(h)
 	// Linux and Windows hand over to the installed copy after the watcher releases the instance.
 	#if target.OS != .Darwin { prefs_page.install_launch(&app.install) }
 	#if target.OS == .Darwin {
-		darwin_finish(proc(data: rawptr) { app_free((^App)(data)) }, app)
+		resident_finish(proc(data: rawptr) { app_free((^App)(data)) }, app)
 	}
 	else { app_free(app) }
 	return app.exit
@@ -455,7 +456,7 @@ app_shutdown :: proc(startup: ^App_Startup) {
 	state := app.main.win != nil ? & app.main.state: nil
 	devtools.stop_begin(app.devtools, state)
 	#if target.OS == .Darwin {
-		darwin_shutdown(app, app_shutdown_work, startup)
+		resident_shutdown(app, app_shutdown_work, startup)
 	} else {
 		for window := app.shared.hosts; window != nil; window = window.next { ui.post_close(&window.state) }
 
@@ -514,8 +515,8 @@ app_stop_workers :: proc(data: rawptr) {
 // The window: an overlay when window.overlay asks it and the compositor has the layer shell, else the ordinary window.
 // An overlay shows at once (host_open): it is hidden again before its first frame, and shows as the ordinary one does,
 // at app_show. Its keyboard is its own from its showing (Exclusive), as a launcher's: the search takes what is typed.
-@(private = "file")
-app_open_window :: proc(app: ^App) -> bool {
+@(private)
+app_open_window :: proc(app: ^App, headless: bool = false) -> bool {
 	if app.settings.overlay {
 		o := host.Open_Options {title = APP_TITLE, overlay = true, overlay_keyboard = .Exclusive}
 		if host.host_open(&app.main, &app.shared, o, view_build, app) {
@@ -526,7 +527,9 @@ app_open_window :: proc(app: ^App) -> bool {
 		log.warn("papier: no overlay window (the compositor has no layer shell): the ordinary window")
 		app.main = {}
 	}
-	return host.host_open(&app.main, &app.shared, {title = APP_TITLE, size = app.settings.size, integrated_title = !app.settings.system_title}, view_build, app)
+	if !host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = app.settings.size, integrated_title = !app.settings.system_title, .headless }, view_build, app) do return false
+	#if target.OS == .Darwin { app.main.menu_command = window_menu_command }
+	return true
 }
 
 app_free :: proc(app: ^App) {
@@ -605,8 +608,8 @@ app_params :: proc(h: ^host.Host, bp: ^ui.Build_Params) {
 	ui.set_app_look(&app.shared.theme, HISTORY_LOOK)
 	if ui.theme_show(&app.shared.theme, collections.to_slice(&app.themes_file.all), choice, &app.theme_shown, render.blend_space(&app.shared.r)) {
 		platform.set_dark_title(h.win, !app.theme_shown.light)
-		#if target.OS == .Darwin { darwin_theme(app) }
-		#if target.OS == .Darwin { darwin_theme(app) }
+		#if target.OS == .Darwin { apply_window_theme(app) }
+		#if target.OS == .Darwin { apply_window_theme(app) }
 		app.view.runs_for = {} // (the code's colours are the theme's)
 	}
 	bp.base = ui.Style {pref = {.X = ui.text_size(), .Y = ui.px(28)}, font = app.shared.font, font_size = app.settings.look.font_size, text_pad = 6, cursor = .Arrow}

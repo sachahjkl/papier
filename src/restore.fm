@@ -15,7 +15,7 @@ LEGACY_TEXT_MIME :: "text/plain"
 // Prepare all flavors before the writer can clear the existing clipboard.
 restore_content :: proc(store: ^history.Store, entry: history.Entry, plain: bool = false) -> (content: platform.Clipboard_Content, problem: string) {
 	if len(entry.reps) == 0 do return {}, i18n.tr("the entry has no clipboard data")
-	#if target.OS == .Darwin { content.source = DARWIN_CLIP_SOURCE }
+	#if target.OS == .Darwin { content.source = CLIP_SOURCE }
 	explicit_text := history.rep_find(entry, TEXT_MIME) >= 0
 
 	for rep in entry.reps {
@@ -23,7 +23,7 @@ restore_content :: proc(store: ^history.Store, entry: history.Entry, plain: bool
 		// The explicitly tagged UTF-8 flavor is authoritative when both are present.
 		if rep.mime == LEGACY_TEXT_MIME && explicit_text do continue
 		#if target.OS == .Darwin {
-			if rep.size > DARWIN_CLIP_MAX_BYTES do return {}, i18n.tr("the entry is too large to put on the clipboard")
+			if rep.size > CLIP_MAX_BYTES do return {}, i18n.tr("the entry is too large to put on the clipboard")
 		}
 		data := history.blob_read(store, rep.hash, context.temp_allocator)
 		if len(data) == 0 || len(data) != rep.size do return {}, fmt.temp(i18n.tr("missing {} data"), rep.mime)

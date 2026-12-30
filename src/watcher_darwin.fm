@@ -14,14 +14,14 @@ instance :: #import "trame:instance"
 #import "history"
 
 // Match AppKit's Trame clipboard poll cadence without waking the interface.
-DARWIN_CAPTURE_INTERVAL :: 250 * time.Millisecond
+CAPTURE_INTERVAL :: 250 * time.Millisecond
 // Avoid a spawn loop while AppKit or the pasteboard provider is unavailable.
-DARWIN_CAPTURE_RETRY :: 5 * time.Second
+CAPTURE_RETRY :: 5 * time.Second
 
-Darwin_Capture_Status :: enum u8 { Starting, Paused, Recording, Unavailable }
-Darwin_Copy\  _Result :: enum u8 { None, Copied, Missing, Unsupported, Unavailable }
-Darwin_Edit\  _Result :: enum u8 { None, Saved, Missing, Unavailable }
-Darwin_History_Result :: enum u8 { None, Pinned, Unpinned, Removed, Cleared, Nothing_To_Clear, Missing, Unavailable }
+Capture_Status :: enum u8 { Starting, Paused, Recording, Unavailable }
+History_Copy_Result :: enum u8 { None, Copied, Missing, Unsupported, Unavailable }
+History_Edit_Result :: enum u8 { None, Saved, Missing, Unavailable }
+History\    _Result :: enum u8 { None, Pinned, Unpinned, Removed, Cleared, Nothing_To_Clear, Missing, Unavailable }
 
 Watcher_System :: struct {
 	store:       history.Store,
@@ -32,11 +32,11 @@ Watcher_System :: struct {
 	directory:   string, // borrowed from the launch until the writer joins
 	admitting:   Atomic(bool),
 	cancel_capture: Atomic(bool),
-	helper:         Darwin_Clipboard_Helper,
-	capture_status: Atomic(Darwin_Capture_Status),
-	copy\  _result: Atomic(Darwin_Copy_Result),
-	edit\  _result: Atomic(Darwin_Edit_Result),
-	history_result: Atomic(Darwin_History_Result),
+	helper:         Clipboard_Helper,
+	capture_status: Atomic(Capture_Status),
+	copy\  _result: Atomic(History_Copy_Result),
+	edit\  _result: Atomic(History_Edit_Result),
+	history_result: Atomic(History_Result),
 	baseline:       bool,
 	sequence:       u32,
 	next_capture:   time.Monotonic_Instant,
@@ -44,19 +44,19 @@ Watcher_System :: struct {
 	quitting:       bool, // writer only; entered after an IPC Quit reaches the queue head
 }
 
-watcher_capture_status :: proc(wt: ^Watcher) -> Darwin_Capture_Status {
+watcher_capture_status :: proc(wt: ^Watcher) -> Capture_Status {
 	return wt.capture_status.load(.Acquire)
 }
 
-watcher_take_copy_result :: proc(wt: ^Watcher) -> Darwin_Copy_Result {
+watcher_take_copy_result :: proc(wt: ^Watcher) -> History_Copy_Result {
 	return wt.copy_result.exchange(.None, .Acq_Rel)
 }
 
-watcher_take_edit_result :: proc(wt: ^Watcher) -> Darwin_Edit_Result {
+watcher_take_edit_result :: proc(wt: ^Watcher) -> History_Edit_Result {
 	return wt.edit_result.exchange(.None, .Acq_Rel)
 }
 
-watcher_take_history_result :: proc(wt: ^Watcher) -> Darwin_History_Result {
+watcher_take_history_result :: proc(wt: ^Watcher) -> History_Result {
 	return wt.history_result.exchange(.None, .Acq_Rel)
 }
 
@@ -70,7 +70,7 @@ watcher_start :: proc(wt: ^Watcher, window: ^platform.Window, prefs: ^config.Pre
 	wt.settings = watcher_read_settings(prefs)
 	wt.thread   = thread.create_and_start_with_poly_data(wt, watcher_main, context)
 	if wt.thread != nil {
-		if !sync.sema_wait_with_timeout(&wt.started, DARWIN_LIFECYCLE_LIMIT) {
+		if !sync.sema_wait_with_timeout(&wt.started, LIFECYCLE_LIMIT) {
 			errln("papier: the history writer did not start")
 			os.exit(1) // The writer still owns its state.
 		}
@@ -101,22 +101,22 @@ watcher_poke :: proc(wt: ^Watcher) {
 }
 
 @(private = "file")
-watcher_capture_report :: proc(wt: ^Watcher, status: Darwin_Capture_Status) {
+watcher_capture_report :: proc(wt: ^Watcher, status: Capture_Status) {
 	if wt.capture_status.exchange(status, .Acq_Rel) != status { platform.wake(wt.window) }
 }
 
-watcher_copy_report :: proc(wt: ^Watcher, result: Darwin_Copy_Result) {
+watcher_copy_report :: proc(wt: ^Watcher, result: History_Copy_Result) {
 	wt.copy_result.store(result, .Release)
 	platform.wake(wt.window)
 }
 
-watcher_edit_report :: proc(wt: ^Watcher, result: Darwin_Edit_Result) {
+watcher_edit_report :: proc(wt: ^Watcher, result: History_Edit_Result) {
 	wt.edit_result.store(result, .Release)
 	platform.wake(wt.window)
 }
 
 watcher_history_applied :: proc(wt: ^Watcher, command: Command, changed: bool) {
-	result: Darwin_History_Result
+	result: History_Result
 	#partial switch command.verb {
 	case .Pin, .Unpin, .Delete:
 		if !changed {
@@ -149,13 +149,13 @@ watcher_history_applied :: proc(wt: ^Watcher, command: Command, changed: bool) {
 }
 
 // Bound admitted work when the writer or the window cannot consume it.
-DARWIN_PENDING_COMMAND_LIMIT :: 64
+PENDING_COMMAND_LIMIT :: 64
 // The longest command name with an argument, a space, and the 20 decimal digits of a u64.
-DARWIN_COMMAND_BYTES :: len("copy-plain ") + 20
+COMMAND_BYTES :: len("copy-plain ") + 20
 
 watcher_message :: proc(user: rawptr, message: []u8) -> bool {
 	wt := (^Watcher)(user)
-	if len(message) > DARWIN_COMMAND_BYTES do return false
+	if len(message) > COMMAND_BYTES do return false
 	command := command_received(message) or_return
 	// A socket command must not keep borrowed bytes. AppKit has no Wayland launch token.
 	if command.token != "" do return false
@@ -163,7 +163,7 @@ watcher_message :: proc(user: rawptr, message: []u8) -> bool {
 	defer sync.unlock(&wt.mutex)
 	if !wt.admitting.load(.Acquire) || wt.stop.load(.Acquire) do return false
 	if command.verb == .Ping do return true
-	if wt.queue.count + wt.asked.count >= DARWIN_PENDING_COMMAND_LIMIT do return false
+	if wt.queue.count + wt.asked.count >= PENDING_COMMAND_LIMIT do return false
 	if collections.array_reserve(&wt.queue, wt.queue.count + 1) != .None do return false
 	queued := Watcher_Queued {.command, external = true}
 	if command.verb == .Reload { queued.reload_revision = wt.settings_revision.add(1, .Acq_Rel) + 1 }
@@ -199,7 +199,7 @@ watcher_begin_quit :: proc(wt: ^Watcher) {
 
 @(private = "file")
 watcher_main :: proc(wt: ^Watcher) {
-	defer darwin_clip_stop(&wt.helper, reap = true)
+	defer clip_stop(&wt.helper, reap = true)
 
 	if ok, why := history.open(&wt.store, wt.directory); !ok {
 		errf("papier: the history cannot be opened: {}", why)
@@ -220,9 +220,9 @@ watcher_main :: proc(wt: ^Watcher) {
 		watcher_drain(wt)
 		if wt.stop.load(.Acquire) || wt.quitting do continue
 
-		formats := darwin_clip_formats(wt.settings.capture)
+		formats := clip_formats(wt.settings.capture)
 		if formats == {} {
-			darwin_clip_stop(&wt.helper, reap = wt.cancel_capture.load(.Acquire))
+			clip_stop(&wt.helper, reap = wt.cancel_capture.load(.Acquire))
 			wt.baseline    = false
 			wt.retry_after = {}
 			watcher_capture_report(wt, .Paused)
@@ -230,7 +230,7 @@ watcher_main :: proc(wt: ^Watcher) {
 			start := time.monotonic_now()
 			if time.monotonic_diff(wt.next_capture, start) >= 0 && time.monotonic_diff(wt.retry_after, start) >= 0 {
 				watcher_capture(wt, formats)
-				wt.next_capture = time.monotonic_advance(time.monotonic_now(), DARWIN_CAPTURE_INTERVAL)
+				wt.next_capture = time.monotonic_advance(time.monotonic_now(), CAPTURE_INTERVAL)
 			}
 		}
 
@@ -238,7 +238,7 @@ watcher_main :: proc(wt: ^Watcher) {
 		if formats == {} {
 			sync.futex_wait(&wt.doorbell, bell)
 		} else {
-			_ = sync.futex_wait_with_timeout(&wt.doorbell, bell, DARWIN_CAPTURE_INTERVAL)
+			_ = sync.futex_wait_with_timeout(&wt.doorbell, bell, CAPTURE_INTERVAL)
 		}
 	}
 
@@ -249,41 +249,41 @@ watcher_main :: proc(wt: ^Watcher) {
 // A failed provider never holds the store or instance hostage.
 @(private = "file")
 watcher_capture_failed :: proc(wt: ^Watcher) {
-	darwin_clip_stop(&wt.helper, reap = wt.cancel_capture.load(.Acquire))
+	clip_stop(&wt.helper, reap = wt.cancel_capture.load(.Acquire))
 	wt.baseline    = false
-	wt.retry_after = time.monotonic_advance(time.monotonic_now(), DARWIN_CAPTURE_RETRY)
+	wt.retry_after = time.monotonic_advance(time.monotonic_now(), CAPTURE_RETRY)
 	watcher_capture_report(wt, .Unavailable)
 }
 
 @(private = "file")
-watcher_capture_interrupted :: proc(wt: ^Watcher, cancel: ^Darwin_Clip_Cancel) {
-	if !darwin_clip_cancelled(cancel) {
+watcher_capture_interrupted :: proc(wt: ^Watcher, cancel: ^Clip_Cancel) {
+	if !clip_cancelled(cancel) {
 		watcher_capture_failed(wt)
 		return
 	}
-	darwin_clip_stop(&wt.helper, reap = wt.cancel_capture.load(.Acquire))
+	clip_stop(&wt.helper, reap = wt.cancel_capture.load(.Acquire))
 	wt.baseline = false
 }
 
 watcher_capture_commit_allowed :: proc(data: rawptr) -> bool {
-	cancel := (^Darwin_Clip_Cancel)(data)
+	cancel := (^Clip_Cancel)(data)
 	if cancel.stop.load(.Acquire) do return false
 	return watcher_capture_revision_current(cancel.revision, cancel.expected)
 }
 
 watcher_capture :: proc(wt: ^Watcher, formats: platform.Clipboard_Formats) {
-	cancel := Darwin_Clip_Cancel {stop = &wt.cancel_capture, revision = &wt.settings_revision, expected = wt.applied_settings_revision}
-	if darwin_clip_cancelled(&cancel) do return
-	if !darwin_clip_start(&wt.helper) { watcher_capture_failed(wt); return }
-	deadline   := darwin_clip_deadline()
+	cancel := Clip_Cancel {stop = &wt.cancel_capture, revision = &wt.settings_revision, expected = wt.applied_settings_revision}
+	if clip_cancelled(&cancel) do return
+	if !clip_start(&wt.helper) { watcher_capture_failed(wt); return }
+	deadline   := clip_deadline()
 	descriptor := wt.helper.channel
-	answer: Darwin_Clip_Header
+	answer: Clip_Header
 
 	if !wt.baseline {
-		header := Darwin_Clip_Header {u32(Darwin_Clip_Code.Baseline), 0, 0, 0}
-		if !darwin_clip_header(descriptor, &header, deadline, true, &cancel) ||
-		!darwin_clip_header(descriptor, &answer, deadline, false, &cancel) ||
-		answer[0] != u32(Darwin_Clip_Code.Ready) || answer[2] != 0 || answer[3] != 0 {
+		header := Clip_Header {u32(Clip_Code.Baseline), 0, 0, 0}
+		if !clip_header(descriptor, &header, deadline, true, &cancel) ||
+		!clip_header(descriptor, &answer, deadline, false, &cancel) ||
+		answer[0] != u32(Clip_Code.Ready) || answer[2] != 0 || answer[3] != 0 {
 			watcher_capture_interrupted(wt, &cancel)
 			return
 		}
@@ -292,11 +292,11 @@ watcher_capture :: proc(wt: ^Watcher, formats: platform.Clipboard_Formats) {
 		return
 	}
 
-	limit         := min(wt.settings.max_bytes, DARWIN_CLIP_MAX_BYTES)
+	limit         := min(wt.settings.max_bytes, CLIP_MAX_BYTES)
 	policy_length := 0
 
 	for name in wt.settings.capture.ignore_mimes {
-		if len(name) + 1 > DARWIN_CLIP_POLICY_BYTES - policy_length ||
+		if len(name) + 1 > CLIP_POLICY_BYTES - policy_length ||
 		strings.index_byte(name, '\n') >= 0 || strings.index_byte(name, 0) >= 0 {
 			watcher_capture_failed(wt)
 			return
@@ -308,28 +308,28 @@ watcher_capture :: proc(wt: ^Watcher, formats: platform.Clipboard_Formats) {
 		watcher_capture_failed(wt)
 		return
 	}
-	policy_word := u32(len(policy)) << DARWIN_CLIP_FORMAT_BITS | u32(transmute(u8) formats)
-	header      := Darwin_Clip_Header {u32(Darwin_Clip_Code.Capture), wt.sequence, u32(limit), policy_word}
-	if !darwin_clip_header(descriptor, &header, deadline, true, &cancel) ||
-	darwin_clip_transfer(descriptor, transmute([]u8) policy, deadline, true, &cancel) != .None ||
-	!darwin_clip_header(descriptor, &answer, deadline, false, &cancel) || answer[3] != 0 {
+	policy_word := u32(len(policy)) << CLIP_FORMAT_BITS | u32(transmute(u8) formats)
+	header      := Clip_Header {u32(Clip_Code.Capture), wt.sequence, u32(limit), policy_word}
+	if !clip_header(descriptor, &header, deadline, true, &cancel) ||
+	clip_transfer(descriptor, transmute([]u8) policy, deadline, true, &cancel) != .None ||
+	!clip_header(descriptor, &answer, deadline, false, &cancel) || answer[3] != 0 {
 		watcher_capture_interrupted(wt, &cancel)
 		return
 	}
-	switch Darwin_Clip_Code(answer[0]) {
+	switch Clip_Code(answer[0]) {
 	case .Unchanged:
 		if answer[1] != wt.sequence || answer[2] != 0 { watcher_capture_failed(wt) }
 	case .Refused, .Unavailable:
 		if answer[1] == wt.sequence || answer[2] != 0 { watcher_capture_failed(wt); return }
 		// An unreadable offer does not mean the pipe died. Sample the next change without taking a new baseline.
 		wt.sequence = answer[1]
-		if answer[0] == u32(Darwin_Clip_Code.Unavailable) { watcher_capture_report(wt, .Unavailable) }
+		if answer[0] == u32(Clip_Code.Unavailable) { watcher_capture_report(wt, .Unavailable) }
 	case .Changed:
 		if answer[1] == wt.sequence { watcher_capture_failed(wt); return }
-		reps, received := darwin_clip_read_capture(descriptor, deadline, answer, limit, formats, &cancel)
+		reps, received := clip_read_capture(descriptor, deadline, answer, limit, formats, &cancel)
 		if !received { watcher_capture_interrupted(wt, &cancel); return }
 		wt.sequence = answer[1]
-		if len(reps) == 0 || darwin_clip_cancelled(&cancel) do return
+		if len(reps) == 0 || clip_cancelled(&cancel) do return
 		guard := history.Commit_Guard {allow = watcher_capture_commit_allowed, data = &cancel}
 		if watcher_record(wt, reps, &guard) { watcher_capture_report(wt, .Recording) }
 	case:
@@ -351,54 +351,54 @@ watcher_serve :: proc(wt: ^Watcher, id: u64, to_top: bool, plain: bool = false, 
 	return true, to_top && history.touch(&wt.store, id, now_ms())
 }
 
-watcher_write_clipboard :: proc(wt: ^Watcher, content: platform.Clipboard_Content) -> Darwin_Copy_Result {
-	cancel := Darwin_Clip_Cancel {stop = &wt.cancel_capture}
+watcher_write_clipboard :: proc(wt: ^Watcher, content: platform.Clipboard_Content) -> History_Copy_Result {
+	cancel := Clip_Cancel {stop = &wt.cancel_capture}
 	result, healthy := darwin_write_clipboard(&wt.helper, content, &cancel)
 	if !healthy { watcher_capture_interrupted(wt, &cancel) }
 	return result
 }
 
-darwin_clip_restore_explicit :: proc(content: platform.Clipboard_Content) -> bool {
-	helper: Darwin_Clipboard_Helper
-	defer darwin_clip_stop(&helper)
+clip_restore_explicit :: proc(content: platform.Clipboard_Content) -> bool {
+	helper: Clipboard_Helper
+	defer clip_stop(&helper)
 	result, _ := darwin_write_clipboard(&helper, content)
 	return result == .Copied
 }
 
 @(private = "file")
-darwin_write_clipboard :: proc(helper: ^Darwin_Clipboard_Helper, content: platform.Clipboard_Content,
-	cancel: ^Darwin_Clip_Cancel = nil,
-) -> (result: Darwin_Copy_Result, healthy: bool) {
-	if darwin_clip_cancelled(cancel) do return .Unavailable, false
-	files := darwin_clip_file_list(content.files, DARWIN_CLIP_MAX_BYTES)
+darwin_write_clipboard :: proc(helper: ^Clipboard_Helper, content: platform.Clipboard_Content,
+	cancel: ^Clip_Cancel = nil,
+) -> (result: History_Copy_Result, healthy: bool) {
+	if clip_cancelled(cancel) do return .Unavailable, false
+	files := clip_file_list(content.files, CLIP_MAX_BYTES)
 	if len(content.files) > 0 && files == "" do return .Unsupported, true
 	image, has_image := content.image.?
 	png: []u8
 	if has_image { png = image.png }
-	payloads := [DARWIN_CLIP_FORMAT_COUNT][]u8 {transmute([]u8) content.text, transmute([]u8) content.html, transmute([]u8) files, png}
-	codes    := [DARWIN_CLIP_FORMAT_COUNT]Darwin_Clip_Code {.Text, .Html, .Files, .Png}
+	payloads := [CLIP_FORMAT_COUNT][]u8 {transmute([]u8) content.text, transmute([]u8) content.html, transmute([]u8) files, png}
+	codes    := [CLIP_FORMAT_COUNT]Clip_Code {.Text, .Html, .Files, .Png}
 	count: u32
 
 	for data in payloads {
-		if len(data) > DARWIN_CLIP_MAX_BYTES do return .Unsupported, true
+		if len(data) > CLIP_MAX_BYTES do return .Unsupported, true
 		if len(data) > 0 { count += 1 }
 	}
 
 	if count == 0 do return .Unsupported, true
-	if darwin_clip_cancelled(cancel) || !darwin_clip_start(helper) do return .Unavailable, false
+	if clip_cancelled(cancel) || !clip_start(helper) do return .Unavailable, false
 	descriptor := helper.channel
-	deadline   := darwin_clip_deadline()
-	header     := Darwin_Clip_Header {u32(Darwin_Clip_Code.Restore), count, 0, 0}
-	ok         := darwin_clip_header(descriptor, &header, deadline, true, cancel)
+	deadline   := clip_deadline()
+	header     := Clip_Header {u32(Clip_Code.Restore), count, 0, 0}
+	ok         := clip_header(descriptor, &header, deadline, true, cancel)
 
 	for data, index in payloads {
-		if ok && len(data) > 0 { ok = darwin_clip_send(descriptor, deadline, codes[index], data, cancel) }
+		if ok && len(data) > 0 { ok = clip_send(descriptor, deadline, codes[index], data, cancel) }
 	}
 
-	answer: Darwin_Clip_Header
-	written     := Darwin_Clip_Header {u32(Darwin_Clip_Code.Written), 0, 0, 0}
-	unavailable := Darwin_Clip_Header {u32(Darwin_Clip_Code.Unavailable), 0, 0, 0}
-	if !ok || !darwin_clip_header(descriptor, &answer, deadline, false, cancel) || (answer != written && answer != unavailable) {
+	answer: Clip_Header
+	written     := Clip_Header {u32(Clip_Code.Written), 0, 0, 0}
+	unavailable := Clip_Header {u32(Clip_Code.Unavailable), 0, 0, 0}
+	if !ok || !clip_header(descriptor, &answer, deadline, false, cancel) || (answer != written && answer != unavailable) {
 		return .Unavailable, false
 	}
 	return answer == written ? .Copied: .Unavailable, true

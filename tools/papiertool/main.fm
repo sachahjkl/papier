@@ -95,9 +95,10 @@ commands :: proc() -> []toolbox.Command {
 	l := toolbox.licence_commands(LICENCE_TOOL)
 	_  = collections.append_slice(&list, []toolbox.Command {l[0], l[1]})
 	#if target.OS == .Darwin {
+		@(static) bundle_flags := ["out:"]
 		_ = collections.append(&list, toolbox.Command {
 				name = "bundle", usage = "[-out:dir]: package the development build as a macOS app and disk image",
-				checked = true, flags = {"out:"}, run = darwin_bundle,
+				checked = true, flags = bundle_flags[:], run = darwin_bundle,
 			})
 		_ = collections.append(&list, toolbox.Command {
 				name = "verify-installed", usage = "<disk-image> <screenshot>: check the installed history on macOS CI",

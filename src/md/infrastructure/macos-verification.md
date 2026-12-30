@@ -5,6 +5,9 @@ Protocol fixtures control ordering and failure. This gives a repeatable test for
 The installed app must also start its own helper and publish to the real pasteboard. Run that check only on the hosted
 macOS 26 runner. Replace the pasteboard with a known fixture before launching Papier. Use an empty profile.
 
+The tool checks arguments after each command builder returns. The flag lists for `test -desktop` and `bundle -out:`
+must outlive those calls. Recognizing `-desktop` still requires an isolated macOS runner before the tests can start.
+
 LaunchServices tests reopening the resident application. Papier does not register to open documents, so use an application
 reopen event. The separate Trame window check proves that the signed copy from the disk image presents a decorated
 window and exits cleanly on a native quit. Use the same disk image for the history check and for the CI artifact.

@@ -60,6 +60,7 @@ papier_prepare :: proc(p: toolbox.Project, release: bool = false) -> bool {
 }
 
 papier_build_commands :: proc() -> [3]toolbox.Command {
+	@(static) test_flags := ["desktop"]
 	return {
 		{
 			name  = "build",
@@ -69,7 +70,7 @@ papier_build_commands :: proc() -> [3]toolbox.Command {
 		{
 			name  = "test",
 			usage = "[-desktop]: the unit tests of src and src/history, or the macOS CI pasteboard test",
-			run = test_cmd, checked = true, flags = {"desktop"},
+			run = test_cmd, checked = true, flags = test_flags[:],
 		},
 		{
 			name  = "check",

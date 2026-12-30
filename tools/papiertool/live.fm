@@ -287,10 +287,7 @@ live_window :: proc(l: ^Live) {
 	check(l, cdp.type_text(&c, "edited"), "search the edited entry")
 	check(l, cdp.wait_for(&c, "hello from papier live", SESSION_WAIT, gone = true), "it alone is listed")
 	check(l, cdp.wait_for(&c, EDITED, SESSION_WAIT), "it is listed")
-	// Enter hides the window. Its next frame cannot acknowledge key-up until the next show.
-	pressed := cdp.send(&c, "Input.dispatchKeyEvent", `{"type":"keyDown","key":"Enter","text":"","modifiers":0}`) &&
-	cdp.send(&c, "Input.dispatchKeyEvent", `{"type":"keyUp","key":"Enter","modifiers":0}`)
-	check(l, pressed, "send Enter to the edited entry")
+	check(l, send_history_enter(&c), "send Enter to the edited entry")
 	pasted := false
 	got    := ""
 

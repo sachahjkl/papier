@@ -1,0 +1,12 @@
+#+build darwin, linux
+#module papiertool
+
+#import "trame:cdp"
+
+// Enter hides the window before another frame can acknowledge key-up.
+// Each verifier checks the resulting clipboard contents and window visibility.
+@(private)
+send_history_enter :: proc(client: ^cdp.Client) -> bool {
+	return cdp.send(client, "Input.dispatchKeyEvent", `{"type":"keyDown","key":"Enter","text":"","modifiers":0}`) &&
+	cdp.send(client, "Input.dispatchKeyEvent", `{"type":"keyUp","key":"Enter","modifiers":0}`)
+}

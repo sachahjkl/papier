@@ -198,7 +198,8 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 	// Enter restores the selected entry through the resident helper and hides the window.
 	offer, inspected := platform.clipboard_inspect()
 	defer platform.clipboard_inspection_destroy(&offer)
-	if !inspected || !cdp.key(&client, "Enter") do return "cannot restore the selected rich entry"
+	if !inspected do return "cannot read the pasteboard generation before restoring the selected entry"
+	if !send_history_enter(&client) do return "cannot send Enter to the installed history window"
 	if !verify_restored_offer(offer.sequence, TEXT, HTML) do return "the resident did not restore both representations with its source marker"
 	if !verify_window_visible(pid, false) do return "the window did not hide after restoring the selected entry"
 	if !toolbox.run({ "/usr/bin/open", "-a", bundle }, { limit = DARWIN_VERIFY_LIMIT }) do return "LaunchServices could not reopen the resident"

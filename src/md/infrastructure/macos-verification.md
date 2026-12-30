@@ -9,6 +9,10 @@ Each menu publication formats its selection tokens in temporary storage. The hos
 at the end of the frame. Format a fresh token for each simulated publication. The platform owns a copy
 of each injected command until delivery.
 
+The shortcuts sheet holds history keys from its first build, even while Trame measures its layout.
+Trame consumes Escape at the end of the dialog build and closes the sheet on the next build.
+Check both builds before sending the second Escape. It requests a history hide before the trailing Settings command.
+
 Enter restores the selection and hides the window. A hidden window cannot acknowledge the last key event until it reopens.
 Send both events without waiting for a frame, as in the Sway test. Require a new pasteboard generation, both rich
 representations, Papier’s source marker and a hidden window before asking LaunchServices to reopen it.

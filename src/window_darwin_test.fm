@@ -139,6 +139,9 @@ history_window_native_menu_expires_with_the_selection :: proc(t: ^testing.T) {
 			"the delivered sheet opens before the next input and blocks the later history command") do return
 		platform.inject_event(window, {kind = .Key_Press, key = .Escape})
 		host.host_frame(&app.main)
+		if !testing.expect(t, app.visible && !app.hide_due, "the sheet takes Escape before the history") do return
+		// Trame consumes Escape at the end of one build and applies the close in the next.
+		host.host_frame(&app.main)
 		if !testing.expect(t, !ui.shortcuts_sheet_is_open(&app.sheet, &app.views) && !app.hide_due, "Escape closes only the sheet") do return
 
 		app.preferences_due = false

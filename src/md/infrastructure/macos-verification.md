@@ -23,4 +23,5 @@ must outlive those calls. Recognizing `-desktop` still requires an isolated macO
 LaunchServices tests reopening the resident application. Papier does not register to open documents, so use an application
 reopen event. The separate Trame window check proves that the signed copy from the disk image presents a decorated
 window and exits cleanly on a native quit. Use the same disk image for the history check and for the CI artifact.
+Trame draws history rows directly with Metal. Keep the reopen check because the resident window can retain its previous frame while hidden.
 Upload the screenshots only after checking that the run produced PNG files.

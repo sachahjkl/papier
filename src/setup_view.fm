@@ -24,9 +24,9 @@ setup_options :: proc() -> setup.Setup_Options {
 		identity = papier_identity(), version = APP_VERSION, icons = ICON_PNGS[:],
 		vendor_url = "https://froment.software",
 		choices    = SETUP_CHOICES[:],
-		running    = proc() -> bool { return instance.running({ name = DAEMON_NAME }) },
+		running    = proc(_: rawptr) -> bool { return instance.running({ name = DAEMON_NAME }) },
 		// (an installer's --quit: the running papier ends as its Quit does)
-		quit = proc() -> bool { return instance.quit({ name = DAEMON_NAME }) },
+		quit = proc(_: rawptr) -> bool { return instance.quit({ name = DAEMON_NAME }) },
 		prepare = proc(o: ^desktop.Integration_Options, choices: []bool, user: rawptr) {
 			papier_parts(o)
 			if len(choices) == len(SETUP_CHOICES) { o.add_to_path = choices[0] }

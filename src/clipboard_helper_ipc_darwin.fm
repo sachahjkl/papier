@@ -3,6 +3,7 @@
 
 cli :: #import "trame:cli"
 fmt :: #import "std:format"
+#import "std:io"
 #import "std:memory"
 #import "std:os"
 #import "std:sys/darwin"
@@ -67,8 +68,8 @@ darwin_clip_channel_prepare :: proc(channel: Darwin_Clip_Channel) -> bool {
 }
 
 darwin_clip_channel_close :: proc(channel: Darwin_Clip_Channel) {
-	_ = darwin.close(channel.input)
-	_ = darwin.close(channel.output)
+	if channel.input >= 0 { _ = darwin.close(channel.input) }
+	if channel.output >= 0 { _ = darwin.close(channel.output) }
 }
 
 // os.pipe coordinates FD_CLOEXEC with other spawns on Darwin, which has no atomic pipe2.
@@ -128,17 +129,21 @@ darwin_clip_deadline :: proc() -> time.Monotonic_Instant {
 
 darwin_clip_transfer :: proc(channel: Darwin_Clip_Channel, data: []u8, deadline: time.Monotonic_Instant, writing: bool,
 	cancel: ^Darwin_Clip_Cancel = nil,
-) -> bool {
+) -> io.Error {
 	descriptor := writing ?channel.output: channel.input
 	remaining  := data
 
 	for len(remaining) > 0 {
 		left := time.monotonic_diff(time.monotonic_now(), deadline)
-		if left <= 0 || darwin_clip_cancelled(cancel) do return false
+		if left <= 0 || darwin_clip_cancelled(cancel) do return .IO_Error
 		count := darwin.write(descriptor, raw_data(remaining), len(remaining)) if writing else
 		darwin.read(descriptor, raw_data(remaining), len(remaining))
 		if count > 0 { remaining = remaining[count:]; continue }
-		if count == 0 do return false
+		if count == 0 {
+			if writing do return .Short_Write
+			if len(remaining) == len(data) do return .EOF
+			return .Unexpected_EOF
+		}
 		switch darwin.__error()^ {
 		case darwin.EINTR: continue
 		case darwin.EAGAIN:
@@ -149,21 +154,24 @@ darwin_clip_transfer :: proc(channel: Darwin_Clip_Channel, data: []u8, deadline:
 			CANCEL_CHECK_MS :: 25
 			if cancel != nil { milliseconds = min(milliseconds, CANCEL_CHECK_MS) }
 			result := darwin.poll(&wait, 1, milliseconds)
-			if result > 0 && wait.returned_events & wait.events != 0 do continue
+			if result > 0 {
+				if wait.returned_events & wait.events != 0 do continue
+				if !writing && wait.returned_events & darwin.POLLHUP != 0 do continue
+			}
 			if result == 0 && cancel != nil do continue
 			if result < 0 && darwin.__error()^ == darwin.EINTR do continue
-			return false
-		case: return false
+			return .IO_Error
+		case: return .IO_Error
 		}
 	}
 
-	return true
+	return .None
 }
 
 darwin_clip_header :: proc(channel: Darwin_Clip_Channel, header: ^Darwin_Clip_Header, deadline: time.Monotonic_Instant, writing: bool,
 	cancel: ^Darwin_Clip_Cancel = nil,
 ) -> bool {
-	return darwin_clip_transfer(channel, ([^]u8)(header)[:size_of(Darwin_Clip_Header)], deadline, writing, cancel)
+	return darwin_clip_transfer(channel, ([^]u8)(header)[:size_of(Darwin_Clip_Header)], deadline, writing, cancel) == .None
 }
 
 darwin_clip_send :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_Instant, code: Darwin_Clip_Code, data: []u8,
@@ -171,7 +179,7 @@ darwin_clip_send :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_
 ) -> bool {
 	header := Darwin_Clip_Header {u32(code), u32(len(data)), 0, 0}
 	return darwin_clip_header(channel, &header, deadline, true, cancel) &&
-	darwin_clip_transfer(channel, data, deadline, true, cancel)
+	darwin_clip_transfer(channel, data, deadline, true, cancel) == .None
 }
 
 darwin_clip_receive :: proc(channel: Darwin_Clip_Channel, deadline: time.Monotonic_Instant, length: u32, limit: int,
@@ -179,7 +187,7 @@ darwin_clip_receive :: proc(channel: Darwin_Clip_Channel, deadline: time.Monoton
 ) -> ([]u8, bool) {
 	if int(length) > limit || darwin_clip_cancelled(cancel) do return nil, false
 	data := memory.make_slice_non_zeroed(u8, int(length), context.temp_allocator) or { return nil, false }
-	return data, darwin_clip_transfer(channel, data, deadline, false, cancel)
+	return data, darwin_clip_transfer(channel, data, deadline, false, cancel) == .None
 }
 
 @(private = "file")
@@ -233,10 +241,14 @@ darwin_clip_helper_run :: proc(args: []string,
 	for {
 		result := darwin.poll(&wait, 1, DARWIN_CLIP_IDLE_MS)
 		if result < 0 && darwin.__error()^ == darwin.EINTR do continue
-		if result <= 0 || wait.returned_events & darwin.POLLIN == 0 do break
+		if result == 0 do break
+		if result < 0 || wait.returned_events & (darwin.POLLIN | darwin.POLLHUP) == 0 do return true, .Failed
 		deadline := darwin_clip_deadline()
 		request: Darwin_Clip_Header
-		if !darwin_clip_header(channel, &request, deadline, false) do return true, .Failed
+		// Darwin can report a closed pipe as readable. Only EOF before a new header ends the session.
+		status := darwin_clip_transfer(channel, ([^]u8)(&request)[:size_of(request)], deadline, false)
+		if status == .EOF do break
+		if status != .None do return true, .Failed
 		probe := Darwin_Clip_Header {u32(Darwin_Clip_Code.Probe), 0, 0, 0}
 		if request == probe {
 			answer := Darwin_Clip_Header {u32(Darwin_Clip_Code.Ready), 0, 0, 0}

@@ -112,7 +112,7 @@ history_darwin_capture_preflights_promised_source :: proc(t: ^testing.T) {
 		deadline      := darwin_clip_deadline()
 		policy_length := u32(len(fixture.policy)) << DARWIN_CLIP_FORMAT_BITS
 		request       := Darwin_Clip_Header {u32(Darwin_Clip_Code.Capture), BASELINE, len(CAPTURE_FIXTURE_TEXT), policy_length | u32(transmute(u8) WANTED)}
-		if !testing.expect(t, darwin_clip_transfer(parent, transmute([]u8) fixture.policy, deadline, true)) do return
+		if !testing.expect(t, darwin_clip_transfer(parent, transmute([]u8) fixture.policy, deadline, true) == .None) do return
 		if !testing.expect(t, darwin_clip_capture(child, deadline, request, OFFER, read_sequence, inspect_types, read_format)) do return
 		answer: Darwin_Clip_Header
 		if !testing.expect(t, darwin_clip_header(parent, &answer, deadline, false)) do return
@@ -350,10 +350,25 @@ history_darwin_helper_starts_and_exits_with_private_pipes :: proc(t: ^testing.T)
 			testing.expect_value(t, answer, expected)
 
 			// A closed request pipe must end an idle child without SIGKILL.
-			_ = darwin.close(helper.channel.output)
+			if !testing.expect(t, darwin.close(helper.channel.output) == 0) do return
 			helper.channel.output = -1
 			state, error         := os.process_wait(&helper.child, DARWIN_CLIP_DEADLINE)
-			if !testing.expect(t, error == .None && state.success) do return
+			if !testing.expect(t, error == .None && state.success,
+				fmt.temp("idle clipboard helper: wait {}, exit {}", error, state.exit_code)) do return
+			_ = os.process_close(&helper.child)
+			darwin_clip_channel_close(helper.channel)
+			helper = {}
+
+			// A partial header still in the pipe must survive the hangup and fail the request.
+			if !testing.expect(t, darwin_clip_start(&helper, environment)) do return
+			opcode := ([^]u8)(&probe)[:size_of(probe[0])]
+			if !testing.expect(t, darwin_clip_transfer(helper.channel, opcode, darwin_clip_deadline(), true) == .None) do return
+			if !testing.expect(t, darwin.close(helper.channel.output) == 0) do return
+			helper.channel.output = -1
+			state, error = os.process_wait(&helper.child, DARWIN_CLIP_DEADLINE)
+			if !testing.expect(t, error == .None && state.exit_code == int(cli.Exit.Failed),
+				fmt.temp("truncated clipboard request: wait {}, exit {}", error, state.exit_code)) do return
+			_ = os.process_close(&helper.child)
 			darwin_clip_channel_close(helper.channel)
 			helper = {}
 

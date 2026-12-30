@@ -37,6 +37,9 @@ The writer supervises two private pipes. A request has one deadline, including t
 terminated and retried. The writer keeps serving history commands while capture is unavailable.
 If one offer cannot be read, the writer keeps the provider and samples the next change.
 Shutdown cancels an active exchange before the writer joins. The helper owns no history lock, window or preview work.
+On macOS a closed pipe can still poll as readable. Only a read distinguishes data from end of file.
+If the parent closes the pipe between requests, the helper exits successfully.
+If it closes the pipe partway through a request, reject that request and exit with an error.
 Quick Look runs on the separate thumbnail worker and cannot delay a clipboard request.
 
 The helper checks the declared types, configured exclusions and enabled formats before it reads any representation.

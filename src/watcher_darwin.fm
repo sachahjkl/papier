@@ -311,7 +311,7 @@ watcher_capture :: proc(wt: ^Watcher, formats: platform.Clipboard_Formats) {
 	policy_word := u32(len(policy)) << DARWIN_CLIP_FORMAT_BITS | u32(transmute(u8) formats)
 	header      := Darwin_Clip_Header {u32(Darwin_Clip_Code.Capture), wt.sequence, u32(limit), policy_word}
 	if !darwin_clip_header(descriptor, &header, deadline, true, &cancel) ||
-	!darwin_clip_transfer(descriptor, transmute([]u8) policy, deadline, true, &cancel) ||
+	darwin_clip_transfer(descriptor, transmute([]u8) policy, deadline, true, &cancel) != .None ||
 	!darwin_clip_header(descriptor, &answer, deadline, false, &cancel) || answer[3] != 0 {
 		watcher_capture_interrupted(wt, &cancel)
 		return

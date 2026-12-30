@@ -5,6 +5,10 @@ Protocol fixtures control ordering and failure. This gives a repeatable test for
 The installed app must also start its own helper and publish to the real pasteboard. Run that check only on the hosted
 macOS 26 runner. Replace the pasteboard with a known fixture before launching Papier. Use an empty profile.
 
+Each menu publication formats its selection tokens in temporary storage. The host clears that storage
+at the end of the frame. Format a fresh token for each simulated publication. The platform owns a copy
+of each injected command until delivery.
+
 Enter restores the selection and hides the window. A hidden window cannot acknowledge the last key event until it reopens.
 Send both events without waiting for a frame, as in the Sway test. Require a new pasteboard generation, both rich
 representations, Papier’s source marker and a hidden window before asking LaunchServices to reopen it.

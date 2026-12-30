@@ -127,7 +127,9 @@ history_window_native_menu_expires_with_the_selection :: proc(t: ^testing.T) {
 		testing.expect(t, app.confirm_action == nil, "the menu cannot remove the selection after Down")
 		testing.expect(t, app.preferences_due, "a refusal and an unknown command must leave Settings eligible")
 
+		// The host released the previous token with its frame's temporary storage.
 		app.menu_actions = can_act_key(&app)
+		remove_token     = menu_id(.Remove, app.menu_generation)
 		if !testing.expect_value(t, menu_action(&app, remove_token, true), Maybe(Action)(Action.Remove)) do return
 		BEFORE_INPUT :: 0 // Both commands precede input. The first takes the history out of the second command's scope.
 		if !testing.expect(t, platform.inject_menu_command(window, ACTIONS[.Shortcuts].id, BEFORE_INPUT) &&

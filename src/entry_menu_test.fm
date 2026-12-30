@@ -3,29 +3,42 @@
 #import "base:target"
 #import "std:strings"
 #import "std:testing"
+#import "trame:testkit"
 
 // The program that opens an entry receives this folder, papier's runtime folder's "open": on Windows a "/" in it (the
 // temporary folder joined with "/") is a path the person sees mixed; on Linux every separator is "/".
 @(test)
 the_open_folder_has_the_systems_separator :: proc(t: ^testing.T) {
-	dir := open_dir()
-	#if target.OS == .Windows {
-		testing.expectf(t, !strings.contains_rune(dir, '/'), "a \"/\" in {:q}", dir)
-		testing.expectf(t, strings.has_suffix(dir, `\papier\open`), "{:q}", dir)
-	} else {
-		testing.expectf(t, strings.has_suffix(dir, "/papier/open"), "{:q}", dir)
-	}
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t   := (^testing.T)(data)
+			dir := open_dir()
+			#if target.OS == .Windows {
+				testing.expectf(t, !strings.contains_rune(dir, '/'), "a \"/\" in {:q}", dir)
+				testing.expectf(t, strings.has_suffix(dir, `\papier\open`), "{:q}", dir)
+			} else {
+				testing.expectf(t, strings.has_suffix(dir, "/papier/open"), "{:q}", dir)
+			}
+		}, t)
 }
 
 // Linux can keep history in the session runtime folder. macOS always uses Application Support.
+// Windows manages clipboard history itself, so Papier has no history folder for either persistence value.
 @(test)
 the_history_folder_follows_the_platform_storage_policy :: proc(t: ^testing.T) {
-	#if target.OS == .Darwin {
-		testing.expectf(t, strings.has_suffix(history_dir(true), "/Library/Application Support/FromentSoftware/Papier"),
-			"{:q}", history_dir(true))
-		testing.expect_value(t, history_dir(false), history_dir(true))
-	} else #if target.OS == .Linux {
-		testing.expectf(t, strings.has_suffix(history_dir(false), "/papier"), "{:q}", history_dir(false))
-		testing.expect(t, history_dir(false) != history_dir(true), "off the disk is not the data folder")
-	}
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			persistence_disabled := history_dir(false)
+			persistence_enabled  := history_dir(true)
+			#if target.OS == .Darwin {
+				testing.expectf(t, strings.has_suffix(persistence_enabled, "/Library/Application Support/FromentSoftware/Papier"),
+					"{:q}", persistence_enabled)
+				testing.expect_value(t, persistence_disabled, persistence_enabled)
+			} else #if target.OS == .Linux {
+				testing.expectf(t, strings.has_suffix(persistence_disabled, "/papier"), "{:q}", persistence_disabled)
+				testing.expect(t, persistence_disabled != persistence_enabled, "off the disk is not the data folder")
+			} else #if target.OS == .Windows {
+				testing.expect_value(t, persistence_disabled, "")
+				testing.expect_value(t, persistence_enabled, "")
+			}
+		}, t)
 }

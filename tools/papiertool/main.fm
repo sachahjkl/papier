@@ -5,8 +5,8 @@
 //   ./build/papiertool <command>
 //   (build.sh and build.bat are its shortcuts for `build`)
 //
-// What it needs is on the path: git, formula, cc, ar (SQLite), cargo (the toolkit's native library), tar; gh for what
-// is published. TRAME=<folder>: another checkout of trame (its root, not its src).
+// What it needs is on the path: git, formula, cc, ar (SQLite), tar; gh for what is published. Cargo is needed for
+// notices or a local build of Trame's native library. TRAME=<folder>: another checkout of trame (its root, not its src).
 #module papiertool
 
 #import "base:target"
@@ -20,6 +20,9 @@ papier_licence :: #import "../../src/licence"
 papier_update :: #import "../../src/update"
 
 REPOSITORY :: "https://github.com/sachahjkl/papier"
+@(rodata) WORKS := [1]toolbox.Project_Work {
+	{name = "SQLite 3.54.1", licence = "Public domain", file = "ext/sqlite/NOTICE"},
+}
 #if target.OS == .Windows {
 	PROGRAM :: "build/papier.exe"
 } else {
@@ -44,6 +47,7 @@ project :: proc() -> toolbox.Project {
 		// (live and shots drive the release build over CDP: Devtools; only the icons papier names: Lucide_Subset; a
 		// ```mermaid block of a Markdown entry drawn: Mermaid)
 		features = {.Mermaid, .Devtools, .Lucide_Subset, .Webp},
+		works    = WORKS[:],
 	}
 }
 
@@ -61,25 +65,26 @@ I18N_DIRS := ["src"]
 I18N      := toolbox.I18n_Catalogues {dirs = I18N_DIRS[:], folder = "i18n"}
 
 commands :: proc() -> []toolbox.Command {
-	p := project()
-	// Keep the licences with the same toolkit and runtime that built the executable.
-	files := collections.array_make([2]string, 6, context.temp_allocator)
-	_ = collections.append_slice(&files, [][2]string {
-			{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
-			{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
-		})
-	#if target.OS == .Windows {
-		_ = collections.append(&files, [2]string {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
-	}
-	r := release.commands({
-			project = p, dist = "build/dist", files = collections.to_slice(&files),
-			check  = proc() -> cli.Exit { return toolbox.ended(papier_check()) },
-			update = papier_update.PRODUCT,
-		})
+	p    := project()
 	b    := papier_build_commands()
 	list := collections.array_make(toolbox.Command, 16, context.temp_allocator)
 	_     = collections.append_slice(&list, []toolbox.Command {b[0], b[1], b[2], toolbox.logo_command(logo())})
 	#if target.OS != .Darwin {
+		// Keep the licences with the same toolkit and runtime that built the executable.
+		files := collections.array_make([2]string, 6, context.temp_allocator)
+		_ = collections.append_slice(&files, [][2]string {
+				{"README.md", "README.md"}, {"LICENSE", "LICENSE"}, {"CHANGELOG.md", "CHANGELOG.md"},
+				{toolbox.NOTICES_FILE, toolbox.NOTICES_FILE},
+				{fmt.temp("{}/src/lucide/LICENSE.txt", toolbox.toolkit_dir(p)), "LUCIDE-LICENSE.txt"},
+			})
+		#if target.OS == .Windows {
+			_ = collections.append(&files, [2]string {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
+		}
+		r := release.commands({
+				project = p, dist = "build/dist", files = collections.to_slice(&files),
+				check  = proc() -> cli.Exit { return toolbox.ended(papier_check()) },
+				update = papier_update.PRODUCT,
+			})
 		_ = collections.append_slice(&list, r)
 	}
 	_ = collections.append_slice(&list, []toolbox.Command {
@@ -90,6 +95,7 @@ commands :: proc() -> []toolbox.Command {
 			},
 			changelog.command(p),
 			toolbox.i18n_command(I18N),
+			toolbox.notices_command(p),
 			site_command(),
 		})
 	l := toolbox.licence_commands(LICENCE_TOOL)

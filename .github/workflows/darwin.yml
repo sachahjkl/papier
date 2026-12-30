@@ -95,6 +95,19 @@ jobs:
           ./build/papiertool test -desktop | tee "$TMPDIR/desktop.log"
           grep -E '^PASS [0-9]+ FAIL [0-9]+ TOTAL [0-9]+$' "$TMPDIR/desktop.log" |
             diff -u <(printf '%s\n' 'PASS 5 FAIL 0 TOTAL 5') -
+      - name: Stage licence resources
+        id: resources
+        run: |
+          set -euo pipefail
+          resources="$(mktemp -d "$RUNNER_TEMP/papier-resources.XXXXXX")"
+          for file in LICENSE THIRD-PARTY-NOTICES; do
+            if [[ ! -f "$file" || ! -s "$file" ]]; then
+              printf '%s must be a non-empty file\n' "$file" >&2
+              exit 1
+            fi
+            cp -- "$file" "$resources/$file"
+          done
+          printf 'directory=%s\n' "$resources" >> "$GITHUB_OUTPUT"
       - uses: ./ext/trame/.github/actions/package-darwin
         timeout-minutes: 20
         env:
@@ -107,9 +120,16 @@ jobs:
           id: software.froment.papier
           version: ${{ steps.app.outputs.version }}
           icon: assets/logo.png
+          resources: ${{ steps.resources.outputs.directory }}
           launch-test: --version
           window-test: "true"
           window-screenshot: "true"
+      - name: Check packaged licence resources
+        run: |
+          set -euo pipefail
+          for file in LICENSE THIRD-PARTY-NOTICES; do
+            cmp -- "$file" "build/macos/Papier.app/Contents/Resources/$file"
+          done
       - name: Check cold and warm opens of the installed history
         timeout-minutes: 8
         env:

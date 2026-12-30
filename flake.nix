@@ -12,7 +12,7 @@
     # (trame docs/toolbox.md, "The flake's toolkit"). Keeping it as a flake lets us reuse its
     # prebuilt `formula` and `native` (libtrame_native.a) derivations directly from https://cache.froment.software.
     trame = {
-      url = "github:sachahjkl/trame/0ca661e4410ba5e115ee0f387b49f2a9b59a190d";
+      url = "github:sachahjkl/trame/37db353d275e2cbb26bcf1e975e593b5d7b0f596";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.git-hooks.follows = "git-hooks";
     };
@@ -78,6 +78,7 @@
           ./ext/sqlite
           ./docs/configuration.md
           ./LICENSE
+          ./THIRD-PARTY-NOTICES
           ./README.md
           ./CHANGELOG.md
           ./flake.nix
@@ -127,7 +128,7 @@
         for size in 16 32 64 128 256; do
           install -Dm644 assets/logo_$size.png "$out/share/icons/hicolor/''${size}x''${size}/apps/papier.png"
         done
-        install -Dm644 -t $out/share/doc/papier LICENSE README.md CHANGELOG.md
+        install -Dm644 -t $out/share/doc/papier LICENSE THIRD-PARTY-NOTICES README.md CHANGELOG.md
         install -Dm644 $TRAME/src/lucide/LICENSE.txt $out/share/doc/papier/LUCIDE-LICENSE.txt
         runHook postInstall
       '';
@@ -170,7 +171,7 @@
       # (sway and wl-clipboard: papiertool live)
       # (dbus: sway starts its session bus with dbus-run-session; the one of the system would load the shell's libdbus)
       # (tesseract: papiertool live reads the text of an image, through the library in LD_LIBRARY_PATH and its data)
-      packages = [formula] ++ (with pkgs; [clang lld sway wl-clipboard dbus libwebp]) ++ [tesseract] ++ preCommitCheck.enabledPackages;
+      packages = [formula] ++ (with pkgs; [clang lld cargo rustc sway wl-clipboard dbus libwebp]) ++ [tesseract] ++ preCommitCheck.enabledPackages;
       buildInputs = [pkgs.fontconfig];
       shellHook =
         preCommitCheck.shellHook

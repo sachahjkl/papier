@@ -16,8 +16,27 @@ bundle_application :: proc(args: []string) -> cli.Exit {
 		fmt.eprintln("bundle: build Papier on macOS first (papiertool build)")
 		return .Failed
 	}
+	build := os.absolute_path("build", context.temp_allocator) or { return toolbox.done("bundle: cannot resolve build directory") }
+	resources := os.make_directory_temp(build, "papier-resources-*", context.temp_allocator) or {
+		return toolbox.done("bundle: cannot stage licence files")
+	}
+	defer _ = os.remove_all(resources)
+
+	for filename in ["LICENSE", toolbox.NOTICES_FILE] {
+		info := os.stat(filename, context.temp_allocator) or {
+			return toolbox.done(fmt.temp("bundle: cannot inspect {}", filename))
+		}
+		if info.type != .Regular || info.size <= 0 {
+			return toolbox.done(fmt.temp("bundle: {} must be a non-empty file", filename))
+		}
+		if os.copy_file(filename, fmt.temp("{}/{}", resources, filename)) != .None {
+			return toolbox.done(fmt.temp("bundle: cannot copy {}", filename))
+		}
+	}
+
 	command := [tool, "macos", binary, "-name:Papier", "-id:software.froment.papier",
-		fmt.temp("-version:{}", toolbox.project_version(p)), fmt.temp("-icon:{}", icon), fmt.temp("-out:{}", out)]
+		fmt.temp("-version:{}", toolbox.project_version(p)), fmt.temp("-icon:{}", icon), fmt.temp("-out:{}", out),
+		fmt.temp("-resources:{}", resources)]
 	if !toolbox.run(command, { dir = toolbox.toolkit_dir(p), echo = true }) do return .Failed
 	executable := fmt.temp("{}/Papier.app/Contents/MacOS/papier", out)
 	return toolbox.ended(toolbox.run({executable, "--version"}, {echo = true}))

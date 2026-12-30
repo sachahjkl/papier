@@ -9,7 +9,7 @@ nix develop        # the pinned Formula compiler, prebuilt trame_native, sway an
 ```
 
 Without Nix: Formula (`flake.nix`), clang and lld, fontconfig (`trame build_native` fetches the toolkit's
-prebuilt native library; cargo is needed only to rebuild it locally with `TRAME_NATIVE_BUILD_LOCAL=1`); sway and wl-clipboard
+prebuilt native library; set `TRAME_NATIVE_BUILD_LOCAL=1` to rebuild it with Cargo); sway and wl-clipboard
 for `papiertool live`.
 
 ## papiertool
@@ -29,6 +29,7 @@ cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f bu
 | `test` | the unit tests of `src` and `src/history`; `-desktop` runs the separate macOS CI test group |
 | `check` | the changelog fragments and the roadmap, the scopes, the catalogues of `i18n/`, the flake pin, `formula check` of the program for Linux, Windows and macOS and of the tool, the tests, a release build (on Windows, its launcher) |
 | `changelog new <type> <text>`, `check`, `preview` | a fragment of `changelog.d/`, their check, what the next version brings |
+| `notices [--check]` | generate or check `THIRD-PARTY-NOTICES` |
 | `live [--keep]` | the real program in a headless sway, driven through wl-clipboard and the DevTools protocol |
 | `shots [--out folder]` | the pictures of the README and the site, the program's own frames |
 | `logo` | `assets/logo*.png`, drawn by the toolkit's paint package |
@@ -43,6 +44,10 @@ cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f bu
 toolkit's program session (`toolbox.Program_Session`, `tools/papiertool/session.fm`).
 
 `TRAME=<folder>` builds against another checkout of trame.
+
+Run `papiertool notices` after changing a bundled dependency. The command needs Cargo, the pinned crate sources
+and Formula's licence. Set `FORMULA_ROOT` if Formula's licence is not installed with the compiler.
+The Nix development shell supplies Cargo, Rust and Formula's licence for `papiertool notices --check`.
 
 ## macOS development build
 
@@ -63,7 +68,8 @@ clang -arch arm64 -mmacosx-version-min=13.0 build/papiertool.o -lobjc \
 ```
 
 `bundle` calls Trame's `macos` command with `assets/logo.png`. It produces an ad hoc signed development app and disk
-image in `build/macos`. Pass `-out:<folder>` for another output folder. The command refuses to overwrite an existing
+image in `build/macos`. Find `LICENSE` and `THIRD-PARTY-NOTICES` in the app's `Contents/Resources`.
+Pass `-out:<folder>` for another output folder. The command refuses to overwrite an existing
 bundle or disk image. Replace the whole bundle when testing a new build. The single-executable updater does not run
 on macOS, and `papiertool` does not publish macOS builds.
 

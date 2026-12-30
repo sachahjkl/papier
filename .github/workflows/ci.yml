@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   # Linux: the flake's development shell (nix develop), as on a developer's machine: Formula, prebuilt trame_native
-  # (TRAME_NATIVE_PREBUILT from cache.froment.software), sway, wl-clipboard, Mesa's lavapipe. No Cargo build.
+  # (TRAME_NATIVE_PREBUILT from cache.froment.software), sway, wl-clipboard, Mesa's lavapipe. Cargo checks notices only.
   linux:
     name: Linux x64
     runs-on: ubuntu-24.04
@@ -78,6 +78,9 @@ jobs:
             rm -f build/papiertool.o
             ./build/papiertool check
           '
+
+      - name: Check distribution notices
+        run: nix develop --command ./build/papiertool notices --check
 
       - name: Save SQLite cache
         if: always() && steps.cache-sqlite.outputs.cache-hit != 'true'

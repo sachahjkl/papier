@@ -51,6 +51,8 @@ The Linux package also runs tests in Debian, where the shipped binary links agai
 
 ## File Index
 
+- [infrastructure/distribution-notices.md](infrastructure/distribution-notices.md): which notices ship and why their
+  source check runs separately from packaging
 - [infrastructure/one-process.md](infrastructure/one-process.md): why one resident process that hides its window, the
   second start, what the shortcut does (hide, show or bring to the front), the order of show and hide, the switch to an
   update

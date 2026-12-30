@@ -48,12 +48,12 @@ ACTIONS := [Action]ui.Command {
 	.Save_As = {id = "save_as", label = i18n.later("Save as…"), group = i18n.later("Entry"), keys = {{.S, {.Ctrl}}}, icon = lucide.SAVE, tags = {"export", "file", "write"}},
 	.Pin = {id = "pin", label = i18n.later("Pin or unpin"), group = i18n.later("Entry"), keys = {{.P, {.Ctrl}}}, icon = lucide.PIN, tags = {"favourite", "keep", "star"}},
 	.Remove = {id = "remove", label = i18n.later("Remove"), group = i18n.later("Entry"), keys = {{.Delete, {.Shift}}}, icon = lucide.TRASH_2, tags = {"delete", "erase", "forget"}},
-	.Show_QR = {id = "show_qr", label = i18n.later("Show as a QR code"), group = i18n.later("Entry"), keys = {{.Q, {.Ctrl, .Shift}}}, icon = lucide.QR_CODE, tags = {"phone", "scan", "share"}},
-	.Copy_Qr_Content = {id = "copy_qr_content", label = i18n.later("Copy the QR code's content"), group = i18n.later("Entry"), icon = lucide.QR_CODE, tags = {"scan", "read", "link"}},
-	.Toggle_Markdown_Source = {id = "toggle_markdown_source", label = i18n.later("Show the Markdown source or rendered"), group = i18n.later("Entry"), keys = {{.M, {.Ctrl, .Shift}}}, icon = lucide.FILE_CODE, tags = {"markdown", "source", "raw", "render"}},
-	.Copy_Image_Text = {id = "copy_image_text", label = i18n.later("Copy the text of the image"), group = i18n.later("Entry"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.FILE_TEXT, tags = {"ocr", "recognize", "read", "screenshot", "scan"}},
-	.Select_All = {id = "select_all", label = i18n.later("Select every entry shown"), group = i18n.later("Selection"), keys = {{.A, {.Ctrl, .Shift}}}, icon = lucide.LIST_CHECKS, tags = {"select all", "selection", "mark"}},
-	.Select_One = {id = "select_one", label = i18n.later("Keep the cursor's entry alone selected"), group = i18n.later("Selection"), icon = lucide.X, tags = {"clear", "selection", "unmark"}},
+	.Show_QR = {id = "show_qr", label = i18n.later("Show as QR code"), group = i18n.later("Entry"), keys = {{.Q, {.Ctrl, .Shift}}}, icon = lucide.QR_CODE, tags = {"phone", "scan", "share"}},
+	.Copy_Qr_Content = {id = "copy_qr_content", label = i18n.later("Copy QR code content"), group = i18n.later("Entry"), icon = lucide.QR_CODE, tags = {"scan", "read", "link"}},
+	.Toggle_Markdown_Source = {id = "toggle_markdown_source", label = i18n.later("Toggle Markdown source"), group = i18n.later("Entry"), keys = {{.M, {.Ctrl, .Shift}}}, icon = lucide.FILE_CODE, tags = {"markdown", "source", "raw", "render"}},
+	.Copy_Image_Text = {id = "copy_image_text", label = i18n.later("Copy image text"), group = i18n.later("Entry"), keys = {{.T, {.Ctrl, .Shift}}}, icon = lucide.FILE_TEXT, tags = {"ocr", "recognize", "read", "screenshot", "scan"}},
+	.Select_All = {id = "select_all", label = i18n.later("Select all results"), group = i18n.later("Selection"), keys = {{.A, {.Ctrl, .Shift}}}, icon = lucide.LIST_CHECKS, tags = {"select all", "selection", "mark"}},
+	.Select_One = {id = "select_one", label = i18n.later("Select only the current entry"), group = i18n.later("Selection"), icon = lucide.X, tags = {"clear", "selection", "unmark"}},
 	.Filter_All = {id = "filter_all", label = i18n.later("Show every entry"), group = i18n.later("Filter"), icon = lucide.LIST},
 	.Filter_Text = {id = "filter_text", label = i18n.later("Show text"), group = i18n.later("Filter"), icon = lucide.ALIGN_LEFT},
 	.Filter_Images = {id = "filter_images", label = i18n.later("Show images"), group = i18n.later("Filter"), icon = lucide.IMAGE},
@@ -61,7 +61,7 @@ ACTIONS := [Action]ui.Command {
 	.Filter_Pinned = {id = "filter_pinned", label = i18n.later("Show pinned entries"), group = i18n.later("Filter"), icon = lucide.PIN},
 	.Filter_Next = {id = "filter_next", label = i18n.later("Next filter"), group = i18n.later("Filter"), keys = {{.Tab, {}}}, icon = lucide.FILTER},
 	.Filter_Previous = {id = "filter_previous", label = i18n.later("Previous filter"), group = i18n.later("Filter"), keys = {{.Tab, {.Shift}}}, icon = lucide.FILTER},
-	.Clear_History = {id = "clear_history", label = i18n.later("Clear the history (pinned entries stay)"), group = i18n.later("Papier"), icon = lucide.TRASH_2, tags = {"wipe", "erase", "empty"}},
+	.Clear_History = {id = "clear_history", label = i18n.later("Clear history"), group = i18n.later("Papier"), icon = lucide.TRASH_2, tags = {"wipe", "erase", "empty", "unpinned"}},
 	.Settings = {id = "settings", label = i18n.later("Settings"), group = i18n.later("Papier"), keys = {{.Comma, {.Ctrl}}}, icon = lucide.SETTINGS, tags = {"preferences", "options", "configure"}, scope = .Window},
 	.Check_Updates = {id = "check_updates", label = i18n.later("Check for updates"), group = i18n.later("Papier"), icon = lucide.REFRESH_CW, tags = {"upgrade", "version", "new"}},
 	.Shortcuts = {id = "shortcuts", label = i18n.later("Keyboard shortcuts"), group = i18n.later("Papier"), keys = {{.F1, {}}}, icon = lucide.KEYBOARD, tags = {"help", "keys", "hotkeys"}, scope = .Window},
@@ -179,7 +179,7 @@ confirmation_build :: proc(app: ^App) {
 	// Discard the result of a dialog closed when the history window hid.
 	_ = ui.confirm_answer(HISTORY_CONFIRMATION)
 	options := ui.Confirm_Options {
-		title = i18n.tr("Clear the history?"), note = i18n.tr("Pinned entries will stay."), act = i18n.tr("Clear history"),
+		title = i18n.tr("Clear history?"), note = i18n.tr("Only unpinned entries will be removed."), act = i18n.tr("Clear history"),
 	}
 	if action == .Remove {
 		count := len(app.confirm_ids)
@@ -223,7 +223,7 @@ action_run :: proc(app: ^App, a: Action) {
 	case .Remove: confirmation_ask(app, .Remove, acted_on(app))
 	case .Show_QR: qr_open(app, cur)
 	case .Toggle_Markdown_Source: app.markdown_source = !app.markdown_source
-	case .Copy_Qr_Content: copy_new_text(app, image_qr(app, cur), i18n.tr("Copied the QR code's content"), chosen = false)
+	case .Copy_Qr_Content: copy_new_text(app, image_qr(app, cur), i18n.tr("QR code content copied"), chosen = false)
 	case .Copy_Image_Text:
 		e  := cur
 		at := image_rep(e)
@@ -247,7 +247,7 @@ action_run :: proc(app: ^App, a: Action) {
 			return
 		}
 		// The sheet adds the toolkit's palette command.
-		ui.shortcuts_sheet_open(&app.sheet, slice.enumerated_array(&ACTIONS), i18n.tr("Papier's keys"))
+		ui.shortcuts_sheet_open(&app.sheet, slice.enumerated_array(&ACTIONS), i18n.tr("Keyboard shortcuts"))
 	case .About: app.about_open = true
 	case .Hide: app_hide(app)
 	case .Restart: app_restart(app, hidden = false)

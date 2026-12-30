@@ -396,7 +396,7 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 		// (the window's place kept as it moves, while it is shown: hidden, it is where it was left)
 		if app.visible && !app.overlay { prefs_page.placement_track(&app.placement, &app.prefs, win, ui.now_ms()) }
 		config.user_writer_save(&app.prefs_writer, &app.prefs)
-		if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("The preferences cannot be written")) }
+		if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("Can't save settings")) }
 		#if target.OS != .Darwin {
 			if app_follow_reader(app) { host.host_settle(h) }
 		}
@@ -751,22 +751,22 @@ app_shortcut :: proc(app: ^App) {
 		switch {
 		case !ok:
 			#if target.OS == .Darwin {
-				app.shortcut_problem = fmt.to_string(i18n.tr("{:q} is not a shortcut. Enter the modifiers and a key, such as Ctrl+Shift+V."), app.settings.shortcut)
+				app.shortcut_problem = fmt.to_string(i18n.tr("Invalid shortcut {:q}. Use modifiers and a key, such as Ctrl+Shift+V."), app.settings.shortcut)
 			} else {
-				app.shortcut_problem = fmt.to_string(i18n.tr("{:q} is not a shortcut: click the field and press the keys."), app.settings.shortcut)
+				app.shortcut_problem = fmt.to_string(i18n.tr("Invalid shortcut {:q}. Click the field and press the keys."), app.settings.shortcut)
 			}
 		case !platform.hotkey_register(win, HOTKEY_ID, hk):
 			#if target.OS == .Darwin {
 				app.shortcut_problem = fmt.to_string(i18n.tr("{} is unavailable. Choose a different shortcut."), app.settings.shortcut)
 			} else {
-				app.shortcut_problem = fmt.to_string(i18n.tr("{} cannot be used: Windows or another program holds it, or this keyboard has no such key. Choose other keys."), platform.key_text(hk))
+				app.shortcut_problem = fmt.to_string(i18n.tr("Choose another shortcut. {} is in use, reserved, or missing from this keyboard."), platform.key_text(hk))
 			}
 		case:
 			app.hotkey_held = true
 		}
 		if app.shortcut_problem != "" {
 			log.errorf("papier: window.shortcut: {}", app.shortcut_problem)
-			say(app, i18n.tr("The shortcut does not work: {}"), app.shortcut_problem)
+			say(app, "{}", app.shortcut_problem)
 		}
 	}
 }

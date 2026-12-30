@@ -37,9 +37,9 @@ standard_defaults :: proc() -> prefs_page.Standard_Defaults {
 // are registered in English, before the language is known: the settings page translates them where it shows them
 // (i18n.later marks them for the catalogue). The titles are the ones the names make, written out to be translated.
 PREF_DEFS := [5]config.Def {
-	{name = "paste.on_select", title = i18n.later("On select"), description = i18n.later("An entry chosen (Enter, a double click, Alt+1…9) is pasted into the program Papier was called from: the window hides and Papier presses the paste keys there."), kind = .Bool, default = {b = true}, tags = {"auto paste", "insert", "type"}},
-	{name = "paste.keys", title = i18n.later("Keys"), description = i18n.later("The keys Papier presses to paste: Ctrl+V in most programs, Ctrl+Shift+V in a terminal, Shift+Insert in both on many systems."), kind = .String, default = {s = "Ctrl+V"}, tags = {"ctrl+v", "terminal", "shortcut"}},
-	{name = "window.close_on_copy", title = i18n.later("Close on copy"), description = i18n.later("Close the window when an entry is copied."), kind = .Bool, default = {b = true}, tags = {"hide", "dismiss"}},
+	{name = "paste.on_select", title = i18n.later("Paste on select"), description = i18n.later("Enter, double-click, or Alt+1…9 hides Papier and sends the paste keys to the previous app."), kind = .Bool, default = {b = true}, tags = {"auto paste", "insert", "type"}},
+	{name = "paste.keys", title = i18n.later("Paste keys"), description = i18n.later("Use Ctrl+V in most apps or Ctrl+Shift+V in terminals. Shift+Insert works in both on many systems."), kind = .String, default = {s = "Ctrl+V"}, tags = {"ctrl+v", "terminal", "shortcut"}},
+	{name = "window.close_on_copy", title = i18n.later("Hide after copying"), kind = .Bool, default = {b = true}, tags = {"hide", "dismiss"}},
 	{name = "window.width", title = i18n.later("Width"), description = i18n.later("The window's width at its first start, in logical pixels."), kind = .Int, default = {i = 900}, min = 320, max = 4000, bounded = true, value_kind = .Length, unit = .Pixel, tags = {"size", "window"}},
 	{name = "window.height", title = i18n.later("Height"), description = i18n.later("The window's height at its first start, in logical pixels."), kind = .Int, default = {i = 560}, min = 240, max = 4000, bounded = true, value_kind = .Length, unit = .Pixel, tags = {"size", "window"}},
 }

@@ -431,7 +431,7 @@ build_title :: proc(app: ^App, em: f32) {
 			// the page has its own search: the title says where one is, its empty part moves the window
 			ui.next({width = ui.fill(), height = ui.pct(1)})
 			ui.look_label(.Heading, fmt.temp("{}###apptitle", i18n.tr("Settings")))
-			if icon_action(app, "back", lucide.ARROW_LEFT, ui.key_tip(i18n.tr("Back to the history"), { .Escape, {} }), em) { app.settings_open = false }
+			if icon_action(app, "back", lucide.ARROW_LEFT, ui.key_tip(i18n.tr("Back to history"), { .Escape, {} }), em) { app.settings_open = false }
 			ui.space(ui.TOOL_GAP)
 			// (the system's title bar has its own close button)
 			if target.OS != .Darwin && !app.settings.system_title && icon_action(app, "close", lucide.X, ui.key_tip(i18n.tr("Hide"), { .Escape, {} }), em, .Hide) { app_hide(app) }
@@ -445,7 +445,7 @@ build_title :: proc(app: ^App, em: f32) {
 			if ui.tags("weak") { glyph(app, lucide.SEARCH, em * 1.9) }
 			ui.next({width = ui.fill(), height = ui.pct(1)})
 			if ui.tags("bare") {
-				res := ui.line_edit("###search", &app.search, {placeholder = i18n.tr("Search the history")})
+				res := ui.line_edit("###search", &app.search, {placeholder = i18n.tr("Search history")})
 				app.search_key = res.box.key
 			}
 		}
@@ -593,12 +593,12 @@ build_list :: proc(app: ^App, em: f32, folded: bool) {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 5)})
 			if ui.style({ text_align = .Center }) {
-				message := i18n.tr("No entry matches.")
+				message := i18n.tr("No matching entries")
 				switch {
-				case app.history_failed: message = i18n.tr("The history cannot be read. See the Papier log for details.")
+				case app.history_failed: message = i18n.tr("Can't read history. Check the Papier log.")
 				case app.list.serial == 0: message = i18n.tr("Loading history…")
 				case app.list.entries.count == 0:
-					message = app.capture_status != "" ?i18n.tr("No saved entries"): i18n.tr("Nothing copied yet: copy something, it shows here.")
+					message = app.capture_status != "" ?i18n.tr("History is empty"): i18n.tr("Copy something to add it here.")
 				}
 				ui.label(fmt.temp("{}###empty", message))
 			}
@@ -631,7 +631,7 @@ build_status :: proc(app: ^App, em: f32) {
 				ui.next({width = ui.fill(), flags = {.Selectable}})
 				msg := app.status
 				if (msg == "" || ui.now_ms() > app.status_until) && app.ocr_reading != 0 {
-					msg = i18n.tr("Reading the text of the image…")
+					msg = i18n.tr("Reading image text…")
 				} else if msg == "" || ui.now_ms() > app.status_until {
 					// (the English says "1 of 1 entries", "1 pinned" either way: its two forms are one)
 					total := app.list.entries.count
@@ -818,7 +818,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 		if qr_text(app, e) != "" && icon_action(app, "qr", lucide.QR_CODE, action_tip(.Show_QR), em, .Show_QR) { qr_open(app, e) }
 		// (Markdown: rendered or its source, the choice kept for the session)
 		if loaded_for(app, e) && app.loaded.form == .Markdown {
-			tip := app.markdown_source ?i18n.tr("Show it rendered"): i18n.tr("Show the source")
+			tip := app.markdown_source ?i18n.tr("Show formatted Markdown"): i18n.tr("Show Markdown source")
 			if icon_action(app, "mdsource", app.markdown_source ?lucide.EYE: lucide.FILE_CODE, fmt.temp("{} ({})", tip, ui.command_shortcut(ACTIONS[.Toggle_Markdown_Source])), em, .Toggle_Markdown_Source) {
 				action_run(app, .Toggle_Markdown_Source)
 			}
@@ -839,7 +839,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 			ui.space(ui.SPACE_3)
 			if ui.tags("weak") {
 				ui.next({width = ui.text_size(), height = ui.pct(1)})
-				ui.label(fmt.temp("{}###ocr_label", i18n.tr("Reading the text of the image…")))
+				ui.label(fmt.temp("{}###ocr_label", i18n.tr("Reading image text…")))
 			}
 			ui.space(ui.SPACE_3)
 			ui.next({width = ui.fill(), height = ui.px(max(f32(3), f32(int(em * 0.3))))})
@@ -894,7 +894,7 @@ build_view_body :: proc(app: ^App, em: f32) {
 	if app.view.loading {
 		if ui.tags("weak") {
 			ui.next({width = ui.fill(), height = ui.px(em * 5)})
-			if ui.style({ text_align = .Center }) { ui.label(fmt.temp("{}###loading", i18n.tr("Loading the image…"))) }
+			if ui.style({ text_align = .Center }) { ui.label(fmt.temp("{}###loading", i18n.tr("Loading image…"))) }
 		}
 		return
 	}

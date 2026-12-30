@@ -68,9 +68,9 @@ edit_copy :: proc(app: ^App) {
 
 edit_save :: proc(app: ^App) {
 	text := ui.text_edit_string(&app.edit.area)
-	if strings.trim_space(text) == "" { say(app, i18n.tr("An empty entry is not saved: remove it instead")); return }
+	if strings.trim_space(text) == "" { say(app, i18n.tr("Can't save an empty entry. Remove it instead.")); return }
 	#if target.OS == .Darwin {
-		if app.edit.saving { say(app, i18n.tr("Wait for the current edit to finish saving")); return }
+		if app.edit.saving { say(app, i18n.tr("Wait for the current save to finish.")); return }
 		app.edit.saved_text = strings.clone(text, context.allocator) or { return }
 		app.edit.saving, app.edit.saved_generation = true, app.edit.generation
 	}
@@ -102,17 +102,16 @@ edit_build :: proc(app: ^App, e: ^history.Entry, em: f32) {
 			if ui.style({ font_size = em * 0.88 }) {
 				text         := ui.text_edit_string(&app.edit.area)
 				chars, lines := utf8.rune_count_in_string(text), ui.text_edit_line_count(&app.edit.area)
-				// (the English says "1 characters", "1 lines": its two forms are one; a language with its own forms has them)
-				c_str := fmt.temp(i18n.tr(chars, "{} characters", "{} characters"), chars)
-				l_str := fmt.temp(i18n.tr(lines, "{} lines", "{} lines"), lines)
+				c_str        := fmt.temp(i18n.tr(chars, "{} character", "{} characters"), chars)
+				l_str        := fmt.temp(i18n.tr(lines, "{} line", "{} lines"), lines)
 				ui.label(fmt.temp("{} · {}{}###editmeta",
 						c_str,
 						l_str,
-						e.kind == .Html ?i18n.tr(" · saved as text"): ""))
+						e.kind == .Html ?i18n.tr(" · saves as plain text"): ""))
 			}
 		}
 		if icon_action(app, "editcopy", lucide.COPY, ui.key_tip(i18n.tr("Copy"), { .Return, { .Ctrl } }), em) { edit_copy(app); return }
-		if icon_action(app, "editsave", lucide.SAVE, ui.key_tip(i18n.tr("Save in place"), { .S, { .Ctrl } }), em) { edit_save(app); return }
+		if icon_action(app, "editsave", lucide.SAVE, ui.key_tip(i18n.tr("Save changes"), { .S, { .Ctrl } }), em) { edit_save(app); return }
 		if icon_action(app, "editcancel", lucide.X, ui.key_tip(i18n.tr("Cancel"), { .Escape, {} }), em) { edit_end(app); return }
 		ui.space(ui.SPACE_2)
 	}

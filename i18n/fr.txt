@@ -25,26 +25,26 @@ fr Épingler ou désépingler
 en Remove
 fr Supprimer
 
-en Show as a QR code
+en Show as QR code
 fr Afficher en code QR
 
-en Copy the QR code's content
+en Copy QR code content
 fr Copier le contenu du code QR
 
-en Show the Markdown source or rendered
-fr Afficher le Markdown en source ou en rendu
+en Toggle Markdown source
+fr Basculer entre le rendu et la source Markdown
 
-en Copy the text of the image
-fr Copier le texte de l'image
+en Copy image text
+fr Copier le texte de l’image
 
-en Select every entry shown
-fr Sélectionner tous les éléments affichés
+en Select all results
+fr Sélectionner tous les résultats
 
 en Selection
 fr Sélection
 
-en Keep the cursor's entry alone selected
-fr Ne garder sélectionné que l'élément du curseur
+en Select only the current entry
+fr Sélectionner uniquement l’élément courant
 
 en Show every entry
 fr Afficher tous les éléments
@@ -70,8 +70,8 @@ fr Filtre suivant
 en Previous filter
 fr Filtre précédent
 
-en Clear the history (pinned entries stay)
-fr Vider l'historique (les éléments épinglés restent)
+en Clear history
+fr Vider l’historique
 
 en Papier
 fr Papier
@@ -97,46 +97,37 @@ fr Redémarrer Papier
 en Quit Papier
 fr Quitter Papier
 
-en Clear the history?
+en Clear history?
 fr Vider l’historique ?
 
-en Pinned entries will stay.
-fr Les éléments épinglés resteront dans l’historique.
-
-en Clear history
-fr Vider l’historique
+en Only unpinned entries will be removed.
+fr Seuls les éléments non épinglés seront supprimés.
 
 en Remove {} entry?
 en+ Remove {} entries?
 fr Supprimer {} élément ?
 fr+ Supprimer {} éléments ?
 
-en Copied the QR code's content
+en QR code content copied
 fr Contenu du code QR copié
-
-en Papier's keys
-fr Les touches de Papier
 
 en Repository
 fr Dépôt
 
-en The preferences cannot be written
-fr Les réglages ne peuvent pas être enregistrés
+en Can't save settings
+fr Impossible d’enregistrer les réglages
 
-en {:q} is not a shortcut. Enter the modifiers and a key, such as Ctrl+Shift+V.
-fr {:q} n’est pas un raccourci. Saisissez les touches de modification et une touche, par exemple Ctrl+Maj+V.
+en Invalid shortcut {:q}. Use modifiers and a key, such as Ctrl+Shift+V.
+fr Raccourci invalide : {:q}. Utilisez des touches de modification et une touche, par exemple Ctrl+Maj+V.
 
-en {:q} is not a shortcut: click the field and press the keys.
-fr {:q} n'est pas un raccourci : cliquez dans le champ et appuyez sur les touches.
+en Invalid shortcut {:q}. Click the field and press the keys.
+fr Raccourci invalide : {:q}. Cliquez dans le champ et appuyez sur les touches.
 
 en {} is unavailable. Choose a different shortcut.
 fr {} est indisponible. Choisissez un autre raccourci.
 
-en {} cannot be used: Windows or another program holds it, or this keyboard has no such key. Choose other keys.
-fr {} est indisponible : Windows ou un autre programme l'utilise, ou ce clavier n'a pas cette touche. Choisissez d'autres touches.
-
-en The shortcut does not work: {}
-fr Le raccourci ne fonctionne pas : {}
+en Choose another shortcut. {} is in use, reserved, or missing from this keyboard.
+fr Choisissez un autre raccourci. {} est utilisé, réservé ou absent de ce clavier.
 
 en The image cannot be read
 fr L'image ne peut pas être lue
@@ -164,11 +155,11 @@ fr Rien à copier
 en Copied
 fr Copié
 
-en An empty entry is not saved: remove it instead
-fr Un élément vide n'est pas enregistré : supprimez-le plutôt
+en Can't save an empty entry. Remove it instead.
+fr Impossible d’enregistrer un élément vide. Supprimez-le.
 
-en Wait for the current edit to finish saving
-fr Attendez la fin de l’enregistrement de la modification en cours
+en Wait for the current save to finish.
+fr Attendez la fin de l’enregistrement.
 
 en Saved
 fr Enregistré
@@ -176,21 +167,21 @@ fr Enregistré
 en Editing
 fr Modification
 
-en {} characters
+en {} character
 en+ {} characters
 fr {} caractère
 fr+ {} caractères
 
-en {} lines
+en {} line
 en+ {} lines
 fr {} ligne
 fr+ {} lignes
 
-en  · saved as text
-fr  · enregistré en texte
+en  · saves as plain text
+fr  · sera enregistré en texte brut
 
-en Save in place
-fr Enregistrer dans l'élément
+en Save changes
+fr Enregistrer les modifications
 
 en Cancel
 fr Annuler
@@ -198,20 +189,20 @@ fr Annuler
 en The entry's text
 fr Le texte de l'élément
 
-en Copy the {} text as one
-en+ Copy the {} texts as one
-fr Copier le {} texte en un seul
-fr+ Copier les {} textes en un seul
+en Copy {} text
+en+ Copy {} texts as one
+fr Copier {} texte
+fr+ Copier {} textes en un seul
 
-en Pin or unpin the {} entry
-en+ Pin or unpin the {} entries
-fr Épingler ou désépingler le {} élément
-fr+ Épingler ou désépingler les {} éléments
+en Pin or unpin {} entry
+en+ Pin or unpin {} entries
+fr Épingler ou désépingler {} élément
+fr+ Épingler ou désépingler {} éléments
 
-en Remove the {} entry
-en+ Remove the {} entries
-fr Supprimer le {} élément
-fr+ Supprimer les {} éléments
+en Remove {} entry
+en+ Remove {} entries
+fr Supprimer {} élément
+fr+ Supprimer {} éléments
 
 en Open with
 fr Ouvrir avec
@@ -231,7 +222,7 @@ fr Cet élément ne contient aucune donnée à enregistrer
 en Save the entry
 fr Enregistrer l'élément
 
-en The Save dialog could not be opened
+en Can't open Save dialog
 fr Impossible d’ouvrir la fenêtre d’enregistrement
 
 en QR code
@@ -305,23 +296,20 @@ fr le type {} n’est pas pris en charge
 en the entry has no plain text
 fr l’élément ne contient pas de texte brut
 
-en On select
-fr Coller l'élément choisi
+en Paste on select
+fr Coller à la sélection
 
-en An entry chosen (Enter, a double click, Alt+1…9) is pasted into the program Papier was called from: the window hides and Papier presses the paste keys there.
-fr Un élément choisi (Entrée, un double clic, Alt+1…9) est collé dans le programme d'où Papier a été appelé : la fenêtre se masque et Papier y appuie sur les touches de collage.
+en Enter, double-click, or Alt+1…9 hides Papier and sends the paste keys to the previous app.
+fr Entrée, un double clic ou Alt+1…9 masque Papier et envoie le raccourci de collage à l’application précédente.
 
-en Keys
-fr Touches
+en Paste keys
+fr Raccourci de collage
 
-en The keys Papier presses to paste: Ctrl+V in most programs, Ctrl+Shift+V in a terminal, Shift+Insert in both on many systems.
-fr Les touches sur lesquelles Papier appuie pour coller : Ctrl+V dans la plupart des programmes, Ctrl+Maj+V dans un terminal, Maj+Inser dans les deux sur de nombreux systèmes.
+en Use Ctrl+V in most apps or Ctrl+Shift+V in terminals. Shift+Insert works in both on many systems.
+fr Utilisez Ctrl+V dans la plupart des applications ou Ctrl+Maj+V dans les terminaux. Maj+Inser fonctionne dans les deux cas sur de nombreux systèmes.
 
-en Close on copy
-fr Fermer à la copie
-
-en Close the window when an entry is copied.
-fr Fermer la fenêtre quand un élément est copié.
+en Hide after copying
+fr Masquer après la copie
 
 en Width
 fr Largeur
@@ -350,9 +338,6 @@ fr Les éléments plus anciens que ce nombre de jours sont supprimés, hors él�
 en Text
 fr Texte
 
-en Record text.
-fr Enregistrer le texte.
-
 en HTML
 fr HTML
 
@@ -361,9 +346,6 @@ fr Enregistrer le HTML qui accompagne une copie depuis un navigateur ou un édit
 
 en Image
 fr Image
-
-en Record images.
-fr Enregistrer les images.
 
 en Files
 fr Fichiers
@@ -380,8 +362,8 @@ fr Types MIME, séparés par des virgules : une copie qui en propose un n'est pa
 en Record new copies
 fr Enregistrer les nouvelles copies
 
-en Record new copies while Papier runs. Turning this off keeps existing history.
-fr Enregistrer les nouvelles copies tant que Papier est ouvert. Si vous désactivez cette option, Papier conserve l’historique.
+en Turning this off keeps existing history.
+fr Désactiver cette option conserve l’historique existant.
 
 en Size limit
 fr Taille maximale
@@ -458,14 +440,17 @@ fr Fenêtre
 en Delays and menus
 fr Délais et menus
 
+en Keys
+fr Touches
+
 en Rendering
 fr Rendu
 
 en Updates
 fr Mises à jour
 
-en This desktop draws no title bar for Papier's window (GNOME): Papier keeps its own.
-fr Ce bureau ne dessine pas de barre de titre pour la fenêtre de Papier (GNOME) : Papier garde la sienne.
+en The desktop provides no title bar. Papier uses its own.
+fr Le bureau ne fournit pas de barre de titre. Papier utilise la sienne.
 
 en Across sessions
 fr Entre les sessions
@@ -478,9 +463,6 @@ fr Exclusions
 
 en What to record
 fr Contenus à enregistrer
-
-en When choosing an entry
-fr À la sélection d’un élément
 
 en The keys that show the history from any program. In the settings, click the field and press them; as text, Ctrl, Shift, Alt, Win and a key joined by + (Ctrl+Shift+ù). Win+V stays the system's.
 fr Les touches qui affichent l'historique depuis n'importe quel programme. Dans les réglages, cliquez dans le champ et appuyez dessus ; en texte, les noms anglais Ctrl, Shift (Maj), Alt, Win et une touche, reliés par + (Ctrl+Shift+ù). Win+V reste celui du système.
@@ -512,32 +494,32 @@ fr Replier la liste
 en Open the list
 fr Ouvrir la liste
 
-en Back to the history
-fr Retour à l'historique
+en Back to history
+fr Retour à l’historique
 
 en Hide
 fr Masquer
 
-en Search the history
-fr Rechercher dans l'historique
+en Search history
+fr Rechercher dans l’historique
 
-en No entry matches.
-fr Aucun élément ne correspond.
+en No matching entries
+fr Aucun élément correspondant
 
-en The history cannot be read. See the Papier log for details.
-fr Impossible de lire l’historique. Consultez le journal de Papier pour en savoir plus.
+en Can't read history. Check the Papier log.
+fr Impossible de lire l’historique. Consultez le journal de Papier.
 
 en Loading history…
 fr Chargement de l’historique…
 
-en No saved entries
-fr Aucune entrée enregistrée
+en History is empty
+fr L’historique est vide
 
-en Nothing copied yet: copy something, it shows here.
-fr Rien de copié pour l'instant : copiez quelque chose, cela s'affiche ici.
+en Copy something to add it here.
+fr Copiez du contenu pour l’ajouter ici.
 
-en Reading the text of the image…
-fr Lecture du texte de l'image…
+en Reading image text…
+fr Lecture du texte de l’image…
 
 en {} of {} entries
 en+ {} of {} entries
@@ -566,17 +548,17 @@ en+ {} types
 fr {} format
 fr+ {} formats
 
-en Show it rendered
-fr Afficher le rendu
+en Show formatted Markdown
+fr Afficher le rendu Markdown
 
-en Show the source
-fr Afficher la source
+en Show Markdown source
+fr Afficher la source Markdown
 
 en Loading…
 fr Chargement…
 
-en Loading the image…
-fr Chargement de l'image…
+en Loading image…
+fr Chargement de l’image…
 
 en Not a diagram: {}
 fr Pas un diagramme : {}

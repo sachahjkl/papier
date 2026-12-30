@@ -80,10 +80,10 @@ entry_menu_build :: proc(app: ^App, em: f32) {
 		if e == nil || e.id != m.id || e.key != m.key { ui.menu_close(); return }
 		// (several selected: what acts on all of them; else the entry's own items)
 		if n := app.vl.selected.count; n > 1 {
-			item(app, .Copy, fmt.temp(i18n.tr(n, "Copy the {} text as one", "Copy the {} texts as one"), n))
+			item(app, .Copy, fmt.temp(i18n.tr(n, "Copy {} text", "Copy {} texts as one"), n))
 			ui.menu_separator()
-			#if PINS { item(app, .Pin, fmt.temp(i18n.tr(n, "Pin or unpin the {} entry", "Pin or unpin the {} entries"), n)) }
-			item(app, .Remove, fmt.temp(i18n.tr(n, "Remove the {} entry", "Remove the {} entries"), n))
+			#if PINS { item(app, .Pin, fmt.temp(i18n.tr(n, "Pin or unpin {} entry", "Pin or unpin {} entries"), n)) }
+			item(app, .Remove, fmt.temp(i18n.tr(n, "Remove {} entry", "Remove {} entries"), n))
 			item(app, .Select_One)
 			return
 		}
@@ -175,7 +175,7 @@ entry_save_chosen :: proc(r: platform.Dialog_Result, user: rawptr) {
 	app     := (^App)(user)
 	id, key := app.save_id, app.save_key
 	app.save_id, app.save_key = 0, 0
-	if r.status == .Failed || r.status == .Unsupported { say(app, i18n.tr("The Save dialog could not be opened")); return }
+	if r.status == .Failed || r.status == .Unsupported { say(app, i18n.tr("Can't open Save dialog")); return }
 	if r.status != .Chosen || len(r.paths) == 0 || app.quit do return
 	reader_job(&app.reader, {kind = .Save_As, .id, key = Maybe(u64)(key), path = r.paths[0]})
 }

@@ -40,7 +40,7 @@ full beside the list.
 | Enter, a double click | puts the entry back on the clipboard, hides the window and pastes it into the program you called papier from |
 | Alt+1 … Alt+9 | the same with one of the first nine entries |
 | Ctrl+P | pins or unpins the entry |
-| Shift+Delete | removes the entry |
+| Shift+Delete | asks to remove the selected entries |
 | Ctrl+E | edits the entry (text and rich text) |
 | Ctrl+O | opens the entry |
 | Ctrl+S | saves the entry into a file |
@@ -100,25 +100,27 @@ the compositor places windows), the width of the list and its fold.
 | Open | opens an address in the browser, a copied file with its program, anything else as a file of its type |
 | Open with | the applications that your system knows for the type of the entry; the default is marked |
 | Show in folder | a copied file: opens its folder |
-| Show as a QR code | text, an address or a path: a QR code in a dialog |
-| Copy the QR code's content | an image that holds a QR code: its content, as a new entry |
-| Copy the text of the image | an image, when the system can read text: the text in it, as a new entry |
+| Show as QR code | text, an address or a path: a QR code in a dialog |
+| Copy QR code content | an image that holds a text QR code: its content, as a new entry |
+| Copy image text | an image, when the system can read text: the text in it, as a new entry |
 | Save as… | writes the bytes of the entry into a file that you name |
 | Pin, Unpin | pins or unpins the entry |
-| Remove | removes the entry |
+| Remove | asks to remove the entry from history |
 
-With several entries selected, the menu acts on all of them: copy their texts as one (in the list's order, a line
-between two, as a new entry), pin or unpin them, remove them. Edit, Open, Save as and the QR code act on the cursor's
-entry, the one the preview shows.
+With several entries selected, the menu can copy their texts as one new entry, in list order with a line break
+between entries. The pin action pins the whole selection if any entry is unpinned. If all are pinned, it unpins
+them. Choose **Select only the current entry** to keep just the entry in the preview selected.
+
+The **Remove** confirmation gives the number of entries to remove. Confirm **Remove** to delete the entries
+selected when the dialog opened, including any pinned entries in that selection. **Cancel** keeps them.
+In the palette, Edit, Open, Save as and Show as QR code act on the cursor's entry, the one the preview shows.
 
 ## The command palette
 
 ![The command palette](screenshots/palette.png)
 
-Ctrl+K (or Ctrl+Shift+P) opens the palette, the same as in the other programs made with trame. With nothing
-typed, it lists what you chose most recently, then every action of papier under its group: the entry's, the
-selection's, the filters', papier's own (the settings, the setup, a check for updates, the sheet of the keys, restart,
-quit). Type to search the actions, the settings and the moves of the dialogs together; Enter runs the first.
+Ctrl+K (or Ctrl+Shift+P) opens the palette. Before you type, it lists recent choices first, then actions by group.
+Type to search actions, settings and dialog moves. Enter runs the selected result.
 
 - `>` at the start searches the actions and the moves of the dialogs only.
 - `:` searches the settings only. A switch chosen flips and the palette stays open; another setting opens the settings
@@ -127,6 +129,9 @@ quit). Type to search the actions, the settings and the moves of the dialogs tog
 An action that cannot act now is grey and listed last. The palette remembers what you choose (`palette_choices.txt` in
 papier's state folder) and puts it first next time. The palette's keys, the menus' and the tooltips' come from one
 table (`src/actions.fm`).
+
+**Clear history** opens a confirmation. Confirm **Clear history** to remove all unpinned entries, even those
+outside the current search or filter. Pinned entries stay. **Cancel** keeps the history.
 
 ## Where a dialog goes
 
@@ -147,16 +152,16 @@ the next session.
 ## A QR code in an image
 
 When the selected image holds a QR code (a screenshot of a code, a ticket, a page with a link), papier reads it when it
-shows the picture. A QR code icon then comes beside the entry, and the entry's menu and the palette offer "Copy the QR
-code's content". The content becomes a new entry, on the clipboard (pasted and the window hidden as for any copy). A code
-whose content is not text is not offered.
+shows the picture. The QR code icon, entry menu and palette offer **Copy QR code content**.
+The content becomes a new entry and goes on the clipboard. Papier stays open and does not paste it.
+Papier offers this action only for QR codes that contain text.
 
 ## The text in an image
 
-"Copy the text of the image" (Ctrl+Shift+T, the icon beside an image, the entry's menu, the palette) reads the text in the
-picture with the system's text recognition (OCR) and copies it as a new entry. A reading takes a second or more: the
-status bar says "Reading the text of the image…" until it ends, then how many lines it copied. A table keeps its rows,
-its cells parted by tabs.
+**Copy image text** (Ctrl+Shift+T, the icon beside an image, the entry menu or the palette) uses optical character
+recognition (OCR). Papier copies the result to the clipboard as a new entry and stays open without pasting it.
+Papier shows **Reading image text…** while OCR runs. On Linux and Windows, Papier reports how many lines it copied.
+Table rows stay on separate lines, with tabs between cells.
 
 The action is there only when the system can read text:
 
@@ -165,8 +170,9 @@ The action is there only when the system can read text:
   `tesseract-data-*` on Arch. The papier of the Nix flake carries Tesseract and its languages.
 - **Windows**: the "Optical character recognition" part of a language pack: Settings → Time & language → Language & region
   → a language → Language options.
+- **macOS**: the built-in Vision framework uses the supported preferred languages from System Settings.
 
-Papier reads with the user's languages (`LANG`, and English) where they are installed.
+On Linux, Papier uses the installed languages that match `LANG` and English.
 
 ## The edit view
 
@@ -238,7 +244,8 @@ papier get "$(papier list 100 | awk -F'\t' '$2 ~ /^image/ { print $1; exit }')" 
 | The history | `$XDG_DATA_HOME/FromentSoftware/Papier` (`~/.local/share/FromentSoftware/Papier`): `history.db` |
 | The history, with `history.persist` off | `$XDG_RUNTIME_DIR/papier` (without it, `$TMPDIR/papier` or `/tmp/papier`, yours alone): gone at the end of the session |
 | The preferences | `$XDG_CONFIG_HOME/FromentSoftware/Papier/prefs` (`~/.config/FromentSoftware/Papier/prefs`) |
-| The window's size and place | `$XDG_STATE_HOME/FromentSoftware/Papier/window` (`~/.local/state/FromentSoftware/Papier/window`) |
+| The window's size and place | The `window.placement` preference |
+| The list's width and fold | `$XDG_STATE_HOME/FromentSoftware/Papier/window` (`~/.local/state/FromentSoftware/Papier/window`) |
 | Where each dialog is shown, and its size | `$XDG_STATE_HOME/FromentSoftware/Papier/views.txt` |
 | What the palette remembers you chose | `$XDG_STATE_HOME/FromentSoftware/Papier/palette_choices.txt` |
 

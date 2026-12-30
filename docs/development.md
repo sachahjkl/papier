@@ -26,7 +26,7 @@ cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f bu
 | Command | What it does |
 |---|---|
 | `build [release]` | the toolkit's native library and SQLite (when their sources changed), then `build/papier` (debug, unoptimised; `release`: optimised, what ships) |
-| `test` | the unit tests of `src` and `src/history`; `-desktop` runs the separate macOS CI test group |
+| `test` | Tests `src` and `src/history`. On Linux it also checks how `papiertool` reads the Wayland trace. `-desktop` runs the separate macOS CI test group. |
 | `check` | the changelog fragments and the roadmap, the scopes, the catalogues of `i18n/`, the flake pin, `formula check` of the program for Linux, Windows and macOS and of the tool, the tests, a release build (on Windows, its launcher) |
 | `changelog new <type> <text>`, `check`, `preview` | a fragment of `changelog.d/`, their check, what the next version brings |
 | `notices [--check]` | generate or check `THIRD-PARTY-NOTICES` |

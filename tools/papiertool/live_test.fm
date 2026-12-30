@@ -1,0 +1,39 @@
+#+build linux
+#module papiertool
+
+#import "std:testing"
+
+@(test)
+overlay_trace_requires_order_and_matching_id :: proc(t: ^testing.T) {
+	// The IDs share digits so a substring match cannot pass.
+	DESTROY :: "[ 100.000] zwlr_layer_surface_v1#21.destroy()\n"
+	DELETED :: "[ 100.001]  -> wl_display#1.delete_id(21)\n"
+	OTHER :: "[ 100.001]  -> wl_display#1.delete_id(121)\n"
+	scan: Overlay_Trace
+	_, hidden := overlay_trace_scan(&scan, DELETED + DESTROY + OTHER)
+	testing.expect(t, !hidden, "a deletion before destroy or for another ID does not prove a hide")
+	_, hidden = overlay_trace_scan(&scan, DELETED)
+	testing.expect(t, hidden, "a later deletion of the destroyed role proves a hide")
+}
+
+@(test)
+overlay_trace_excludes_the_startup_hide :: proc(t: ^testing.T) {
+	// The click offset falls inside the startup destroy line, even though its suffix looks like a complete event.
+	STARTUP_TAIL :: "[ 100.000] zwlr_layer_surface_v1#21.destroy()\n"
+	DELETED :: "[ 100.001]  -> wl_display#1.delete_id(21)\n"
+	scan      := Overlay_Trace {skip_line = true}
+	_, hidden := overlay_trace_scan(&scan, STARTUP_TAIL + DELETED)
+	testing.expect(t, !hidden, "a line that began before the click cannot prove a hide")
+}
+
+@(test)
+overlay_trace_keeps_an_unfinished_line :: proc(t: ^testing.T) {
+	DESTROY :: "[ 100.000] zwlr_layer_surface_v1#21.destroy()\n"
+	DELETION :: "[ 100.001]  -> wl_display#1.delete_id(21)"
+	scan: Overlay_Trace
+	count, hidden := overlay_trace_scan(&scan, DESTROY + DELETION)
+	testing.expect_value(t, count, len(DESTROY))
+	testing.expect(t, !hidden, "an unfinished trace line cannot prove a hide")
+	_, hidden = overlay_trace_scan(&scan, DELETION + "\n")
+	testing.expect(t, hidden, "the next read completes the deletion")
+}

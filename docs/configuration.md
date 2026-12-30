@@ -27,7 +27,7 @@ text and fonts (`appearance.text.*`), the window (`window.system_title`, `window
 keys and aliases of the commands (`keys.custom`, `keys.aliases`: set from the command palette, Ctrl+Enter and
 Alt+Enter on a command) are the
 settings that every program of trame has. Its
-[docs/settings.md](https://github.com/sachahjkl/trame/blob/main/docs/settings.md) lists each with its default.
+[settings reference](https://github.com/sachahjkl/trame/blob/HEAD/docs/settings.md) lists each with its default.
 Papier's defaults: the theme `Papier`, the text size 14 px, its own title bar (`window.system_title` off).
 
 `appearance.theme` is `Papier`, a theme of trame by its name (Midnight, Graphite, Nord, Dracula, Gruvbox, Tokyo
@@ -74,8 +74,9 @@ On macOS, `capture.ignore_mimes` accepts native pasteboard type names as well as
 | `window.follow` | pointer, focus | pointer | Windows: the screen the window shows on. `pointer`: the one under the mouse pointer. `focus`: the one of the window in front. |
 | `window.shortcut` | text | Windows: Ctrl+Shift+ù. macOS: Control+Shift+V. | The keys that show the history from any program. In the settings, click the field and press the keys. As text: Ctrl, Shift, Alt, Win and a key, joined by `+`. On macOS, Ctrl means physical Control, and Win means Command. |
 
-After the first start, papier keeps the size that you give the window; `window.width` and `window.height` apply again
-when `$XDG_STATE_HOME/papier/window` is deleted.
+Papier stores the last size of the ordinary window in the `window.placement` preference. To use `window.width` and
+`window.height` again, quit Papier and remove the `window.placement` line from the preferences file.
+Deleting the window state file resets the list's width and fold.
 
 ## Examples
 

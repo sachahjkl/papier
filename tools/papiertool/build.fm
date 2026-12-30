@@ -69,7 +69,7 @@ papier_build_commands :: proc() -> [3]toolbox.Command {
 		},
 		{
 			name  = "test",
-			usage = "[-desktop]: the unit tests of src and src/history, or the macOS CI pasteboard test",
+			usage = "[-desktop]: run the unit tests, or the macOS CI pasteboard test",
 			run = test_cmd, checked = true, flags = test_flags[:],
 		},
 		{
@@ -215,6 +215,15 @@ papier_test :: proc(desktop: bool = false) -> bool {
 			defines     = collections.to_slice(&defs),
 			test        = true,
 			extra_libs  = sqlite_libs(),
+		}
+		if !toolbox.formula_build_exe(opts, { echo = true }) do return false
+		if !toolbox.run({ exe }, { echo = true, .env }) do return false
+	}
+	#if target.OS == .Linux {
+		// The compositor can split its messages at byte boundaries that a live session cannot reproduce on demand.
+		exe := fmt.temp("{}/test_papiertool", toolbox.BUILD_DIR)
+		opts := toolbox.Formula_Build_Options {
+			pkg = "tools/papiertool", out = exe, root = gt, collections = cols, test = true,
 		}
 		if !toolbox.formula_build_exe(opts, { echo = true }) do return false
 		if !toolbox.run({ exe }, { echo = true, .env }) do return false

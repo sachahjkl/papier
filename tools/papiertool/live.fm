@@ -15,6 +15,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:strings"
 time :: #import "std:temporal"
+#import "std:text/strconv"
 threads :: #import "std:threads"
 cdp :: #import "trame:cdp"
 cli :: #import "trame:cli"
@@ -22,6 +23,11 @@ ocr :: #import "trame:ocr"
 toolbox :: #import "trame:toolbox"
 
 LIVE_DIR :: "build/live"
+
+// Trame names the text boxes of menu rows and palette results separately from tooltips and inputs.
+@(private = "file") MENU_LABEL :: "lbl"
+@(private = "file") PALETTE_LABEL :: "t"
+@(private = "file") CLEAR_HISTORY_RESULT :: "Clear history  ·  Papier"
 
 @(private = "file")
 Live :: struct {
@@ -185,20 +191,21 @@ live_clipboard :: proc(l: ^Live) {
 // worker, this process asks too). Starts and ends with "bold" in the search, as live_window has it.
 @(private = "file")
 live_image_menu :: proc(l: ^Live, c: ^cdp.Client) {
+	OCR_LABEL :: "Copy image text"
 	check(l, cdp.key(c, "Escape"), "Escape clears the search")
 	check(l, cdp.type_text(c, "image/png"), "search the image")
 	check(l, cdp.wait_for(c, "rich bold live", SESSION_WAIT, gone = true), "the image alone is listed")
 	if _, available := ocr.available(); available {
 		check(l, cdp.key(c, "ContextMenu"), "the Menu key on the image")
-		check(l, cdp.wait_for(c, "Copy the text of the image", SESSION_WAIT), "the image's menu offers to read its text")
+		check(l, wait_unique_label(c, MENU_LABEL, OCR_LABEL), "the image's menu offers to read its text")
 		check(l, cdp.key(c, "Escape"), "Escape closes the menu")
-		check(l, cdp.wait_for(c, "Copy the text of the image", SESSION_WAIT, gone = true), "and it closes")
+		check(l, cdp.wait_name(c, MENU_LABEL, SESSION_WAIT, gone = true, text = OCR_LABEL), "and it closes")
 		// (the same menu from a right click on the picture of the preview)
 		_, clicked := cdp.call(c, "Toolkit.click", `{"name":"image","index":0,"count":1,"button":"right"}`)
 		check(l, clicked, "a right click on the image's preview")
-		check(l, cdp.wait_for(c, "Copy the text of the image", SESSION_WAIT), "opens the entry's menu, with its text to read")
+		check(l, wait_unique_label(c, MENU_LABEL, OCR_LABEL), "opens the entry's menu, with its text to read")
 		check(l, cdp.key(c, "Escape"), "Escape closes it")
-		check(l, cdp.wait_for(c, "Copy the text of the image", SESSION_WAIT, gone = true), "and it closes")
+		check(l, cdp.wait_name(c, MENU_LABEL, SESSION_WAIT, gone = true, text = OCR_LABEL), "and it closes")
 	} else {
 		_ = os.write_standard_output("  skip  the image's menu and OCR: this system has no OCR engine or language (tesseract)\n")
 	}
@@ -206,6 +213,18 @@ live_image_menu :: proc(l: ^Live, c: ^cdp.Client) {
 	check(l, cdp.type_text(c, "bold"), "type in the search again")
 	check(l, cdp.wait_for(c, "hello from papier live", SESSION_WAIT, gone = true), "the search leaves the other entries out again")
 	check(l, cdp.wait_for(c, "rich bold live", SESSION_WAIT), "and keeps the match")
+}
+
+@(private = "file")
+wait_unique_label :: proc(c: ^cdp.Client, name, text: string) -> bool {
+	if !cdp.wait_name(c, name, SESSION_WAIT, text = text) do return false
+	count := 0
+
+	for box in cdp.find(c, text) {
+		if box.name == name && box.text == text { count += 1 }
+	}
+
+	return count == 1
 }
 
 // The window: shown, read, searched, hidden and shown again; each time a frame comes, and the DevTools server takes a
@@ -223,9 +242,9 @@ live_window :: proc(l: ^Live) {
 	check(l, cdp.wait_for(&c, "rich bold live", SESSION_WAIT), "and keeps the match")
 	// the entry's menu, from the keyboard
 	check(l, cdp.key(&c, "ContextMenu"), "the Menu key")
-	check(l, cdp.wait_for(&c, "Open with", SESSION_WAIT), "the entry's menu opens")
+	check(l, wait_unique_label(&c, MENU_LABEL, "Open with"), "the entry's menu opens")
 	check(l, cdp.key(&c, "Escape"), "Escape")
-	check(l, cdp.wait_for(&c, "Open with", SESSION_WAIT, gone = true), "and closes")
+	check(l, cdp.wait_name(&c, MENU_LABEL, SESSION_WAIT, gone = true, text = "Open with"), "and closes")
 	live_image_menu(l, &c)
 	// the edit view: the rich text edited as text, saved in place of its entry
 	EDITED :: "rich bold live, edited"
@@ -234,10 +253,10 @@ live_window :: proc(l: ^Live) {
 	check(l, cdp.type_text(&c, ", edited"), "type in the editor")
 	// (the palette is the window's: it opens while the editor has the keyboard)
 	check(l, cdp.key(&c, "ctrl+k"), "Ctrl+K in the edit view")
-	check(l, cdp.type_text(&c, "clear the history"), "search a command in the palette")
-	check(l, cdp.wait_for(&c, "Clear the history (pinned entries stay)", SESSION_WAIT), "the palette opens over the edit view")
+	check(l, cdp.type_text(&c, ">clear history"), "search a command in the palette")
+	check(l, wait_unique_label(&c, PALETTE_LABEL, CLEAR_HISTORY_RESULT), "the palette opens over the edit view")
 	check(l, cdp.key(&c, "Escape"), "Escape closes the palette")
-	check(l, cdp.wait_for(&c, "Clear the history (pinned entries stay)", SESSION_WAIT, gone = true), "the palette is closed")
+	check(l, cdp.wait_name(&c, "palette_top", SESSION_WAIT, gone = true), "the palette is closed")
 	check(l, cdp.key(&c, "ctrl+s"), "Ctrl+S")
 	check(l, cdp.wait_for(&c, EDITED, SESSION_WAIT), "the entry is saved, edited")
 	list, _  := run_in(&l.session, PROGRAM, "list", "100")
@@ -250,13 +269,13 @@ live_window :: proc(l: ^Live) {
 	check(l, cdp.key(&c, "ctrl+,"), "Ctrl+,")
 	check(l, cdp.wait_for(&c, "Appearance", SESSION_WAIT), "the settings open")
 	check(l, cdp.key(&c, "ctrl+k"), "Ctrl+K in the settings")
-	check(l, cdp.type_text(&c, "clear the history"), "search a command in the palette")
-	check(l, cdp.wait_for(&c, "Clear the history (pinned entries stay)", SESSION_WAIT), "the palette opens over the settings")
+	check(l, cdp.type_text(&c, ">clear history"), "search a command in the palette")
+	check(l, wait_unique_label(&c, PALETTE_LABEL, CLEAR_HISTORY_RESULT), "the palette opens over the settings")
 	check(l, cdp.key(&c, "ctrl+a"), "select the search")
 	check(l, cdp.type_text(&c, "theme"), "search the settings in the palette")
 	check(l, cdp.wait_for(&c, "Settings · Appearance", SESSION_WAIT), "the palette lists the settings")
 	check(l, cdp.key(&c, "Escape"), "Escape closes the palette")
-	check(l, cdp.wait_for(&c, "Settings · Appearance", SESSION_WAIT, gone = true), "the palette is closed")
+	check(l, cdp.wait_name(&c, "palette_top", SESSION_WAIT, gone = true), "the palette is closed")
 	check(l, cdp.click_text(&c, "Appearance"), "click the Appearance page")
 	check(l, cdp.wait_for(&c, "Graphite", SESSION_WAIT), "the settings show the themes")
 	check(l, cdp.click_text(&c, "Graphite"), "click Graphite's card")
@@ -433,7 +452,8 @@ live_overlay :: proc(l: ^Live) -> (dir: string) {
 	TEXT :: "hello from the overlay"
 	OTHER :: "another entry of the overlay"
 	o: toolbox.Program_Session
-	if why := session_start(&o, LIVE_OVERLAY_DIR, { "window.overlay\ttrue" }); why != "" {
+	why := overlay_session_start(&o, LIVE_OVERLAY_DIR)
+	if why != "" {
 		check(l, false, "overlay: papier --hidden runs ({})", why)
 		toolbox.program_session_stop(&o)
 		return LIVE_OVERLAY_DIR
@@ -447,6 +467,9 @@ live_overlay :: proc(l: ^Live) -> (dir: string) {
 	c, why := toolbox.program_session_connect(&o)
 	suffix := why == "" ?"": fmt.temp(" ({})", why)
 	check(l, why == "", "overlay: the window serves the DevTools protocol{}", suffix)
+	SEARCH :: "search"
+	QUERY :: "another"
+	hidden := false
 	if why == "" {
 		check(l, cdp.wait_for(&c, TEXT, SESSION_WAIT), "overlay: the window lists the history")
 		mapped, _ := papier_window(&o)
@@ -455,28 +478,113 @@ live_overlay :: proc(l: ^Live) -> (dir: string) {
 		ow, oh := output_size(&o)
 		check(l, ow > 0 && int(width) == ow && int(height) == oh, "overlay: it covers the output ({:.0f}×{:.0f}, the output {}×{})", width, height, ow, oh)
 		check(l, cdp.shot(&c, fmt.temp("{}/overlay.png", dir)), "overlay: a picture of it")
-		check(l, cdp.type_text(&c, "another"), "overlay: type in the search, with no click first")
+		check(l, cdp.type_text(&c, QUERY), "overlay: type in the search, with no click first")
+		check(l, wait_unique_label(&c, SEARCH, QUERY), "overlay: the search field has the query")
 		check(l, cdp.wait_for(&c, TEXT, SESSION_WAIT, gone = true), "overlay: the search leaves the other entry out")
+		trace := fmt.temp("{}/sway.log", dir)
+		before_click, trace_error := os.file_size_path(trace)
 		pressed  := cdp.send(&c, "Input.dispatchMouseEvent", `{"type":"mousePressed","x":4,"y":4,"button":"left","clickCount":1}`)
 		released := cdp.send(&c, "Input.dispatchMouseEvent", `{"type":"mouseReleased","x":4,"y":4,"button":"left","clickCount":1}`)
 		check(l, pressed && released, "overlay: a click beside the panel")
-		_, _ = cdp.wait_idle(&c, SESSION_WAIT)
 		cdp.close(&c)
+		hidden = pressed && released && trace_error == .None && wait_overlay_hidden(trace, before_click)
+		check(l, hidden, "overlay: Sway destroyed the layer surface after the click ({} from byte {})", trace, before_click)
 	}
-	_, code = run_in(&o, PROGRAM, "show")
-	check(l, code == 0, "overlay: papier show after the click")
-	c2, why2 := toolbox.program_session_connect(&o)
-	if why2 == "" {
-		check(l, cdp.wait_for(&c2, TEXT, SESSION_WAIT), "overlay: the click had hidden it: the show is a new look, its search empty")
-		cdp.close(&c2)
-	} else {
-		check(l, false, "overlay: the DevTools server after the click ({})", why2)
+	if hidden {
+		_, code = run_in(&o, PROGRAM, "show")
+		check(l, code == 0, "overlay: papier show after the click")
+		c2, why2 := toolbox.program_session_connect(&o)
+		if why2 == "" {
+			check(l, cdp.wait_for(&c2, TEXT, SESSION_WAIT), "overlay: the reopened window lists the entry that the search excluded")
+			fields := cdp.find_name(&c2, SEARCH)
+			check(l, len(fields) == 1 && fields[0].text == "", "overlay: the reopened search field is empty")
+			cdp.close(&c2)
+		} else {
+			check(l, false, "overlay: the DevTools server after the click ({})", why2)
+		}
 	}
 	code = toolbox.program_session_stop(&o)
 	check(l, code == 0, "overlay: papier quit: it ends, with 0 ({})", code)
 	log_data, _ := read_file_bytes(context.temp_allocator, fmt.temp("{}/papier.log", dir))
 	check(l, !strings.contains(string(log_data), "error") && !strings.contains(string(log_data), "no overlay window"), "overlay: papier wrote no error, and had its overlay ({}/papier.log)", dir)
 	return
+}
+
+@(private = "file")
+overlay_session_start :: proc(s: ^toolbox.Program_Session, dir: string) -> string {
+	// Use the compositor's trace so the test observes the request after it crosses the Wayland socket.
+	VARIABLE :: "WAYLAND_DEBUG"
+	saved, had_value := os.lookup_env(VARIABLE, context.temp_allocator)
+	if os.set_env(VARIABLE, "server") != .None do return "cannot enable Sway's Wayland trace"
+	defer if had_value { _ = os.set_env(VARIABLE, saved) } else { _ = os.unset_env(VARIABLE) }
+	return session_start(s, dir, {"window.overlay\ttrue"})
+}
+
+@(private = "file")
+wait_overlay_hidden :: proc(trace: string, before_click: i64) -> bool {
+	file, open_error := os.open(trace)
+	if open_error != .None do return false
+	defer _ = os.close(file)
+	scan: Overlay_Trace
+	if before_click > 0 {
+		previous: [1]u8
+		count, read_error := os.read_at(file, previous, before_click - len(previous))
+		if read_error != .None || count != len(previous) do return false
+		scan.skip_line = previous[0] != '\n'
+	}
+	// Each read has room for many short Wayland messages, including a split line from the previous read.
+	TRACE_READ_BYTES :: 4096
+	buffer: [TRACE_READ_BYTES]u8
+	offset   := before_click
+	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
+
+	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
+		count, read_error := os.read_at(file, buffer, offset)
+		// At the current end of a growing log, Sway can still write the event.
+		if read_error != .None && read_error != .EOF do return false
+		consumed, hidden := overlay_trace_scan(&scan, string(buffer[:count]))
+		if hidden do return true
+		offset += i64(consumed)
+		if count == len(buffer) && consumed == 0 do return false // A line exceeds the read limit.
+		if count == len(buffer) do continue
+		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
+	}
+
+	return false
+}
+
+@(private)
+Overlay_Trace :: struct {
+	role:      u64,
+	skip_line: bool,
+}
+
+// Only Papier creates a layer surface in this session. wl_display always has ID 1.
+// Return the number of complete bytes so the next read includes any unfinished line.
+@(private)
+overlay_trace_scan :: proc(scan: ^Overlay_Trace, data: string) -> (consumed: int, hidden: bool) {
+	rest := data
+
+	for {
+		line, next, complete := strings.cut_byte(rest, '\n')
+		if !complete do return len(data) - len(rest), false
+		rest = next
+		if scan.skip_line { scan.skip_line = false; continue }
+		_, message, timestamp := strings.cut(line, "]")
+		if !timestamp || !strings.has_prefix(line, "[") do continue
+		message = strings.trim_space(message)
+		ROLE :: "zwlr_layer_surface_v1#"
+		DESTROY :: ".destroy()"
+		DELETE :: "-> wl_display#1.delete_id("
+		if strings.has_prefix(message, ROLE) && strings.has_suffix(message, DESTROY) {
+			id, valid := strconv.parse_u64(message[len(ROLE):len(message) - len(DESTROY)], 10)
+			if valid { scan.role = id }
+		}
+		if scan.role != 0 && strings.has_prefix(message, DELETE) && strings.has_suffix(message, ")") {
+			id, valid := strconv.parse_u64(message[len(DELETE):len(message) - 1], 10)
+			if valid && id == scan.role do return len(data) - len(rest), true
+		}
+	}
 }
 
 // The size of sway's first output, logical (its rect).

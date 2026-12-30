@@ -163,6 +163,14 @@ their own to float it.
 - The overlay opens shown (`host_open`); papier hides it before its first frame, and it shows at `app_show` as the
   ordinary window does. A hide takes its layer surface away; a show makes a new one.
 
+The live check confirms the hide before it sends `show`. Sway's window tree omits layer surfaces even when they are
+visible. Use the private compositor's Wayland trace instead: after the click, Sway destroys the only layer surface
+and sends `wl_display.delete_id` for the same role ID. Read from the byte offset before the click to exclude
+the hide at startup. Match complete lines in order, even when Sway writes a line in parts.
+The Linux unit suite tests those boundaries without a compositor. A live test alone cannot force a split write.
+The WebSocket stays open while the window is hidden, but DevTools no longer gets frames to answer `Toolkit.waitIdle`.
+A subsequent `show` can clear a pending hide without unmapping the surface, so check the empty search separately.
+
 ## Installation graphics
 
 Papier prepares the embedded installation logo and vendor mark during renderer startup. A settings or setup build

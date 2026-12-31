@@ -7,6 +7,14 @@ macOS 26 runner. Replace the pasteboard with a known fixture before launching Pa
 Wait for the prompt to copy something. A generic empty list can also indicate that recording is unavailable.
 Reject the baseline text separately so a failure identifies the wrong initial state.
 
+The AppKit helper test records the change count returned when the parent takes pasteboard ownership.
+After each write, require the parent to retain that count. AppKit can expose the previous count to the helper briefly.
+Poll with `Baseline` until the helper reports the exact published count, under one deadline.
+Then send one `Capture` for the previous count. A refusal for any other count does not prove that the privacy marker worked.
+Check the count again after the reply so a replacement during capture cannot pass as a privacy refusal.
+`Restore` does not return a count. Identify its publication by the source marker and distinct synthetic bytes.
+Use the count of that publication to check that the helper refuses its own offer. Report stages and counts without printing payloads.
+
 Each menu publication formats its selection tokens in temporary storage. The host clears that storage
 at the end of the frame. Format a fresh token for each simulated publication. The platform owns a copy
 of each injected command until delivery.

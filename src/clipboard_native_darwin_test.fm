@@ -12,11 +12,99 @@ cli :: #import "trame:cli"
 #import "trame:testkit"
 toolbox :: #import "trame:toolbox"
 
+// Pace count reads while AppKit propagates a write across processes.
+@(private = "file") PROPAGATION_POLL :: 10 * time.Millisecond
+
+@(private = "file")
+fixture_baseline :: proc(channel: Clip_Channel, deadline: time.Monotonic_Instant, stage: string) -> (u32, string) {
+	request := Clip_Header {u32(Clip_Code.Baseline), 0, 0, 0}
+	answer: Clip_Header
+	if !clip_header(channel, &request, deadline, true) || !clip_header(channel, &answer, deadline, false) {
+		return 0, fmt.temp("{}: Baseline exchange failed", stage)
+	}
+	expected := Clip_Header {u32(Clip_Code.Ready), answer[1], 0, 0}
+	if answer != expected do return 0, fmt.temp("{}: invalid Baseline reply {}", stage, answer)
+	return answer[1], ""
+}
+
+@(private = "file")
+fixture_wait_for_baseline :: proc(channel: Clip_Channel, previous, published: u32, stage: string) -> string {
+	if published == previous do return fmt.temp("{}: publication did not advance generation {}", stage, previous)
+	deadline := clip_deadline()
+	step     := fmt.temp("{}: wait for generation {} (previous {})", stage, published, previous)
+
+	for {
+		seen, problem := fixture_baseline(channel, deadline, step)
+		if problem != "" do return problem
+		if seen == published do return ""
+		if seen != previous do return fmt.temp("{}: helper saw unexpected generation {}", step, seen)
+		left := time.monotonic_diff(time.monotonic_now(), deadline)
+		if left <= PROPAGATION_POLL do return fmt.temp("{}: helper still sees generation {}", step, seen)
+		threads.sleep(PROPAGATION_POLL)
+	}
+}
+
+@(test)
+history_darwin_clipboard_fixture_waits_for_exact_generation :: proc(t: ^testing.T) {
+	parent, child, connected := clip_channels()
+	if !testing.expect(t, connected) do return
+	defer clip_channel_close(parent)
+	defer clip_channel_close(child)
+
+	// Use a gap to show that the writer's count, not the next integer, gates Capture.
+	PREVIOUS :: u32(100)
+	OTHER :: PREVIOUS + 1
+	PUBLISHED :: OTHER + 1
+	deadline := clip_deadline()
+	// A later correct frame must not hide an unexpected generation.
+	generations := []u32 {PREVIOUS, PREVIOUS, PUBLISHED, OTHER, PUBLISHED}
+
+	for generation in generations {
+		answer := Clip_Header {u32(Clip_Code.Ready), generation, 0, 0}
+		if !testing.expect(t, clip_header(child, &answer, deadline, true)) do return
+	}
+
+	problem := fixture_wait_for_baseline(parent, PREVIOUS, PREVIOUS, "synthetic unchanged publication")
+	if !testing.expect(t, strings.has_suffix(problem, fmt.temp("publication did not advance generation {}", PREVIOUS))) do return
+	problem = fixture_wait_for_baseline(parent, PREVIOUS, PUBLISHED, "synthetic propagation")
+	if !testing.expect(t, problem == "", problem) do return
+	problem = fixture_wait_for_baseline(parent, PREVIOUS, PUBLISHED, "synthetic replacement")
+	if !testing.expect(t, strings.has_suffix(problem, fmt.temp("unexpected generation {}", OTHER))) do return
+	next: Clip_Header
+	if !testing.expect(t, clip_header(parent, &next, deadline, false)) do return
+	if !testing.expect_value(t, next, Clip_Header { u32(Clip_Code.Ready), PUBLISHED, 0, 0 }) do return
+
+	for _ in generations[:len(generations) - 1] {
+		request: Clip_Header
+		if !testing.expect(t, clip_header(child, &request, deadline, false)) do return
+		if !testing.expect_value(t, request, Clip_Header { u32(Clip_Code.Baseline), 0, 0, 0 }) do return
+	}
+}
+
 #if #config(TRAME_DARWIN_DESKTOP_TEST, false) {
 	@(private = "file") fixture_objc :: #foreign "/usr/lib/libobjc.A.dylib"
 	#foreign fixture_objc {
 		@(private = "file", link_name = "objc_msgSend")
 		set_fixture_string :: proc "c" (item, selector, text, kind: rawptr) -> bool ---
+	}
+
+	@(private = "file")
+	fixture_expect_capture :: proc(t: ^testing.T, channel: Clip_Channel, deadline: time.Monotonic_Instant,
+		request, expected: Clip_Header, stage: string,
+	) -> bool {
+		message := request
+		answer: Clip_Header
+		return testing.expectf(t, clip_header(channel, &message, deadline, true) &&
+			clip_header(channel, &answer, deadline, false), "{}: Capture exchange failed (requested {}, expected reply {})",
+			stage, request[1], expected) &&
+		testing.expectf(t, answer == expected, "{}: Capture reply {}, expected {}", stage, answer, expected)
+	}
+
+	@(private = "file")
+	fixture_confirm_generation :: proc(t: ^testing.T, channel: Clip_Channel, published: u32, stage: string) -> bool {
+		seen, problem := fixture_baseline(channel, clip_deadline(), fmt.temp("{} after Capture", stage))
+		return testing.expect(t, problem == "", problem) &&
+		testing.expectf(t, seen == published, "{}: after Capture, helper sees generation {}, expected {}", stage, seen, published)
 	}
 
 	// This child uses the production dispatcher. The parent owns the synthetic offer.
@@ -37,22 +125,19 @@ toolbox :: #import "trame:toolbox"
 		pool := platform.darwin_pool_push()
 		defer platform.darwin_pool_pop(pool)
 		board := platform.darwin_object(platform.darwin_class("NSPasteboard"), platform.darwin_sel("generalPasteboard"))
-		if !testing.expect(t, board != nil) do return
+		if !testing.expect(t, board != nil, "open the synthetic pasteboard") do return
+		change_count := platform.darwin_sel("changeCount")
+		clear        := platform.darwin_sel("clearContents")
 		// Replace the pasteboard before asking the helper to inspect anything.
-		_ = platform.darwin_unsigned(board, platform.darwin_sel("clearContents"))
-		defer _ = platform.darwin_unsigned(board, platform.darwin_sel("clearContents"))
+		before_clear := u32(platform.darwin_unsigned(board, change_count))
+		sequence     := u32(platform.darwin_unsigned(board, clear))
+		defer _ = platform.darwin_unsigned(board, clear)
 		helper: Clipboard_Helper
 		env := []string {fmt.temp("{}=darwin_desktop_clipboard_child_fixture", testing.TEST_FILTER_VARIABLE)}
-		if !testing.expect(t, clip_start(&helper, env)) do return
+		if !testing.expect(t, clip_start(&helper, env), "start the AppKit helper") do return
 		defer clip_stop(&helper)
-
-		deadline := clip_deadline()
-		baseline := Clip_Header {u32(Clip_Code.Baseline), 0, 0, 0}
-		if !testing.expect(t, clip_header(helper.channel, &baseline, deadline, true)) do return
-		answer: Clip_Header
-		if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
-		if !testing.expect_value(t, answer[0], u32(Clip_Code.Ready)) do return
-		sequence := answer[1]
+		problem := fixture_wait_for_baseline(helper.channel, before_clear, sequence, "initial clear")
+		if !testing.expect(t, problem == "", problem) do return
 
 		Fixture :: struct { marker: string, reason: Clip_Code }
 		// AppKit requires UTIs. The protocol fixture covers the external KDE MIME name.
@@ -64,57 +149,91 @@ toolbox :: #import "trame:toolbox"
 			{"", .Changed},
 		]
 		OFFER :: "synthetic native clipboard offer"
+		// Each publication in this scenario offers one text representation.
 		WANTED :: platform.Clipboard_Formats {.Text}
+		ONE_REPRESENTATION :: u32(1)
 
-		for fixture in fixtures {
-			item := platform.darwin_object(platform.darwin_class("NSPasteboardItem"), platform.darwin_sel("new"))
+		for fixture, index in fixtures {
+			stage := fmt.temp("fixture {} ({})", index, fixture.reason)
+			item  := platform.darwin_object(platform.darwin_class("NSPasteboardItem"), platform.darwin_sel("new"))
 			defer platform.darwin_release(item)
 			put := platform.darwin_sel("setString:forType:")
-			if !testing.expect(t, set_fixture_string(item, put, platform.darwin_string(OFFER),
-					platform.darwin_string("public.utf8-plain-text"))) do return
+			if !testing.expectf(t, set_fixture_string(item, put, platform.darwin_string(OFFER),
+					platform.darwin_string("public.utf8-plain-text")), "{}: set fixture text", stage) do return
 			if fixture.marker != "" {
-				if !testing.expect(t, set_fixture_string(item, put, platform.darwin_string("private"),
-						platform.darwin_string(fixture.marker))) do return
+				if !testing.expectf(t, set_fixture_string(item, put, platform.darwin_string("private"),
+						platform.darwin_string(fixture.marker)), "{}: set privacy marker", stage) do return
 			}
-			items := platform.darwin_with_object(platform.darwin_class("NSArray"), platform.darwin_sel("arrayWithObject:"), item)
-			_      = platform.darwin_unsigned(board, platform.darwin_sel("clearContents"))
-			if !testing.expect(t, platform.darwin_bool_object(board, platform.darwin_sel("writeObjects:"), items)) do return
-			deadline = clip_deadline()
-			request := Clip_Header {u32(Clip_Code.Capture), sequence, CLIP_MAX_BYTES, u32(transmute(u8) WANTED)}
-			if !testing.expect(t, clip_header(helper.channel, &request, deadline, true)) do return
-			if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
-			if !testing.expect_value(t, answer[0], u32(fixture.reason)) do return
-			sequence = answer[1]
+			items     := platform.darwin_with_object(platform.darwin_class("NSArray"), platform.darwin_sel("arrayWithObject:"), item)
+			published := u32(platform.darwin_unsigned(board, clear))
+			if !testing.expectf(t, platform.darwin_bool_object(board, platform.darwin_sel("writeObjects:"), items),
+				"{}: write fixture for generation {}", stage, published) do return
+			current := u32(platform.darwin_unsigned(board, change_count))
+			if !testing.expectf(t, current == published, "{}: after write, parent sees generation {}, expected {}",
+				stage, current, published) do return
+			problem = fixture_wait_for_baseline(helper.channel, sequence, published, stage)
+			if !testing.expect(t, problem == "", problem) do return
+
+			deadline := clip_deadline()
+			request  := Clip_Header {u32(Clip_Code.Capture), sequence, CLIP_MAX_BYTES, u32(transmute(u8) WANTED)}
+			count    := fixture.reason == .Changed ?ONE_REPRESENTATION: 0
+			expected := Clip_Header {u32(fixture.reason), published, count, 0}
+			if !fixture_expect_capture(t, helper.channel, deadline, request, expected, stage) do return
 			if fixture.reason == .Changed {
-				reps, ok := clip_read_capture(helper.channel, deadline, answer, CLIP_MAX_BYTES, WANTED)
-				if !testing.expect(t, ok && len(reps) == 1) do return
-				testing.expect_value(t, string(reps[0].data), OFFER)
-			} else {
-				testing.expect_value(t, answer[2], u32(0))
+				reps, ok := clip_read_capture(helper.channel, deadline, expected, CLIP_MAX_BYTES, WANTED)
+				if !testing.expectf(t, ok && len(reps) == int(ONE_REPRESENTATION),
+					"{}: incomplete text reply for generation {}", stage, published) do return
+				if !testing.expectf(t, string(reps[0].data) == OFFER,
+					"{}: text bytes differ for generation {}", stage, published) do return
 			}
+			if !fixture_confirm_generation(t, helper.channel, published, stage) do return
+			sequence = published
 		}
 
-		deadline = clip_deadline()
-		same    := Clip_Header {u32(Clip_Code.Capture), sequence, CLIP_MAX_BYTES, u32(transmute(u8) WANTED)}
-		if !testing.expect(t, clip_header(helper.channel, &same, deadline, true)) do return
-		if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
-		testing.expect_value(t, answer, Clip_Header {u32(Clip_Code.Unchanged), sequence, 0, 0})
+		deadline := clip_deadline()
+		same     := Clip_Header {u32(Clip_Code.Capture), sequence, CLIP_MAX_BYTES, u32(transmute(u8) WANTED)}
+		expected := Clip_Header {u32(Clip_Code.Unchanged), sequence, 0, 0}
+		if !fixture_expect_capture(t, helper.channel, deadline, same, expected, "unchanged") do return
 
 		deadline = clip_deadline()
-		ONE_REPRESENTATION :: u32(1)
+		// Different bytes distinguish Restore from the preceding ordinary offer.
+		RESTORED_TEXT :: "synthetic native clipboard restore"
 		restore := Clip_Header {u32(Clip_Code.Restore), ONE_REPRESENTATION, 0, 0}
-		if !testing.expect(t, clip_header(helper.channel, &restore, deadline, true)) do return
-		if !testing.expect(t, clip_send(helper.channel, deadline, .Text, transmute([]u8) string(OFFER))) do return
-		if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
-		if !testing.expect_value(t, answer[0], u32(Clip_Code.Written)) do return
+		answer: Clip_Header
+		if !testing.expect(t, clip_header(helper.channel, &restore, deadline, true) &&
+			clip_send(helper.channel, deadline, .Text, transmute([]u8) string(RESTORED_TEXT)) &&
+			clip_header(helper.channel, &answer, deadline, false), "restore: Restore exchange failed") do return
+		expected = Clip_Header {u32(Clip_Code.Written), 0, 0, 0}
+		if !testing.expectf(t, answer == expected, "restore: Restore reply {}, expected {}", answer, expected) do return
+		restored, restore_problem := fixture_baseline(helper.channel, clip_deadline(), "restore")
+		if !testing.expect(t, restore_problem == "", restore_problem) ||
+		!testing.expectf(t, restored != sequence, "restore: generation stayed at {}", sequence) do return
+
+		deadline = clip_deadline()
+		// The parent can still see the previous generation after the helper writes.
+
+		for {
+			seen := u32(platform.darwin_unsigned(board, change_count))
+			if seen == restored do break
+			if !testing.expectf(t, seen == sequence, "restore: parent sees generation {}, expected {} (previous {})",
+				seen, restored, sequence) do return
+			left := time.monotonic_diff(time.monotonic_now(), deadline)
+			if !testing.expectf(t, left > PROPAGATION_POLL, "restore: parent still sees generation {}, expected {}", seen, restored) do return
+			threads.sleep(PROPAGATION_POLL)
+		}
+
 		info, inspected := platform.clipboard_inspect()
 		defer platform.clipboard_inspection_destroy(&info)
-		if !testing.expect(t, inspected && info.sequence != sequence) do return
-		testing.expect_value(t, info.source, CLIP_SOURCE)
-		deadline = clip_deadline()
-		if !testing.expect(t, clip_header(helper.channel, &same, deadline, true)) do return
-		if !testing.expect(t, clip_header(helper.channel, &answer, deadline, false)) do return
-		testing.expect_value(t, answer, Clip_Header {u32(Clip_Code.Refused), info.sequence, 0, 0})
+		if !testing.expectf(t, inspected && info.sequence == restored,
+			"restore: cannot inspect generation {} (inspection {}, generation {})", restored, inspected, info.sequence) do return
+		if !testing.expectf(t, info.source == CLIP_SOURCE, "restore: wrong source for generation {}", restored) do return
+		reply := platform.clipboard_history_read(restored, .Text, "")
+		defer platform.clipboard_reply_free(&reply)
+		if !testing.expectf(t, reply.ok && reply.text == RESTORED_TEXT,
+			"restore: missing or different text bytes for generation {}", restored) do return
+		expected = Clip_Header {u32(Clip_Code.Refused), restored, 0, 0}
+		if !fixture_expect_capture(t, helper.channel, clip_deadline(), same, expected, "restore") do return
+		_ = fixture_confirm_generation(t, helper.channel, restored, "restore")
 	}
 
 	@(test)

@@ -131,6 +131,9 @@ Keep the handler's memory alive until Trame completes the server stop.
 ## Updates
 
 
-Once a new program is in place, papier ends as soon as its window is hidden, and `host.restart_after_exit` starts the
-executable path captured at start hidden (`--hidden`) in `host.program_end`, after the session ends: the person never
-sees the switch.
+On Linux and Windows, Papier restarts hidden once the executable is installed and the window is hidden.
+On macOS, Trame verifies the signed DMG and installs the full bundle on a worker. Hiding the window keeps the resident alive.
+The user requests restart after saving or cancelling any history edit. Trame opens the installed bundle after Papier
+drains accepted writes and releases the profile claim.
+Verify the Trame pin with its signed-DMG fixture. On Apple Silicon, hide Papier after installation and check that the
+resident stays alive. Restart from Settings and check that the new resident reads the same history.

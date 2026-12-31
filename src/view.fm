@@ -621,7 +621,7 @@ build_status :: proc(app: ^App, em: f32) {
 		// (an update on offer, coming or in place: a button to act on it, where the eye goes)
 		ui.next({height = ui.px(ui.dense(em * (STATUS_EM - 0.45)))})
 		badge_w: f32
-		if b := prefs_page.update_badge(app.updates.updater, proc(user: rawptr) { app_restart((^App)(user), hidden = false) }, app); b != nil {
+		if b := prefs_page.update_badge(app.updates.updater, update_restart_action(app), app); b != nil {
 			badge_w = b.rect.max.x - b.rect.min.x + em * ui.CONTROL_GAP
 			ui.space(ui.CONTROL_GAP)
 		}

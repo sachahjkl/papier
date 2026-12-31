@@ -34,7 +34,7 @@ cc -no-pie build/papiertool.o -lm -ldl -lpthread -o build/papiertool && rm -f bu
 | `shots [--out folder]` | the pictures of the README and the site, the program's own frames |
 | `logo` | `assets/logo*.png`, drawn by the toolkit's paint package |
 | `package [version]` | `build/dist`: the archive of a release build and its SHA-256, the program alone and, with `$UPDATE_SIGNING_KEY`, its signed update manifest |
-| `update <...>` | papier's update key and manifests: `keygen`, `pubkey`, `manifest`, `verify` (trame's `toolbox.update_command`) |
+| `update <...>` | Manage the update key and manifests. Use `manifest-dmg` and `verify-dmg` for Apple Silicon. |
 | `notes <version>` | the changelog's section of that version |
 | `ship <patch\|minor\|major\|x.y.z> [--dry-run]` | a release: see below |
 | `site build <site> <out>`, `site check`, `site card` | the site's pages, their check in a real browser, the card a shared link shows |
@@ -110,18 +110,18 @@ TRAME_DEVTOOLS=9222 build/papier
 
 ## A release
 
-```sh
-./build/papiertool ship minor
-```
+From a clean checkout, run `./build/papiertool ship minor`. Use `patch`, `major` or an explicit version for a different increment.
+The tool updates the version and changelog, runs the checks and creates a local commit and annotated tag.
+Configure Git to sign annotated tags. Verify the signature with `git tag -v vX.Y.Z` before you push.
 
-From a clean checkout (`patch`, `minor`, `major` or a version; the number follows the last tag on origin, `minor` after
-`v0.19.2` is `0.20.0`): the fragments of `changelog.d/` become the section `[0.20.0]` with the date and are deleted,
-`APP_VERSION` becomes `0.20.0`, `check` runs, then a commit, the tag `v0.20.0` and the push. The release workflow (`.github/workflows/release.yml`) builds the archive on
-Ubuntu, checks that the tag is the program's version, and publishes the GitHub release with the changelog's section. The
-site (`.github/workflows/pages.yml`) follows: its download link names the new archive.
+Push the commit to `master` first. Wait for CI and Apple Silicon to pass on that exact commit.
+Then push only the verified tag with `git push origin refs/tags/vX.Y.Z`.
+A manual run builds unsigned test packages and never publishes.
 
-Each job also publishes its program alone (`papier-<version>-<platform>`, `.exe` on Windows) and its update manifest
-(`update-<platform>.json` and `.sig`), signed with the repository's secret `UPDATE_SIGNING_KEY`. The installed copies
-read the manifests of the latest release (src/updates.fm). The key's private half is also in `secrets/production.yaml`
-(SOPS: `sops -d secrets/production.yaml`); its public half is `PRODUCT.public_key` in `src/update/product.fm`. A
-release without the key fails: `papiertool package <version>` refuses to publish unsigned.
+The [release workflow](../.github/workflows/release.yml) checks the signed tag and both push runs.
+It takes the tested DMG from its own artifact. The signing step uses the repository's `UPDATE_SIGNING_KEY`.
+The tool verifies the manifest against the product's public key and the disk image.
+The workflow rejects a changed tag, an existing release or a draft for that version.
+
+One GitHub release contains 14 files: three packages and their checksums, two standalone programs,
+and three signed manifests with their detached signatures. The Mac updater installs the entire app bundle.

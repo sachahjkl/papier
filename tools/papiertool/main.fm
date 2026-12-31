@@ -81,7 +81,7 @@ commands :: proc() -> []toolbox.Command {
 			_ = collections.append(&files, [2]string {"build/D3D12/LICENSE-Agility-SDK.txt", "LICENSE-Agility-SDK.txt"})
 		}
 		r := release.commands({
-				project = p, dist = "build/dist", files = collections.to_slice(&files),
+				project = p, prepare_only = true, dist = "build/dist", files = collections.to_slice(&files),
 				check  = proc() -> cli.Exit { return toolbox.ended(papier_check()) },
 				update = papier_update.PRODUCT,
 			})

@@ -1,7 +1,9 @@
 #module papier
 
 #import "std:testing"
+#import "base:target"
 host :: #import "trame:host"
+prefs_page :: #import "trame:prefs_page"
 
 // app_restart schedules a restart on host.Program_Start (with --hidden for a background update, no args for an
 // interactive restart) and asks the loop to quit.
@@ -24,4 +26,33 @@ restart_uses_program_start :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(p.restart_args), 0)
 	// Clear restart so program_end does not try to launch an empty executable path in this test.
 	p.restart = false
+}
+
+#if target.OS == .Darwin {
+	@(test)
+	macos_update_preferences_remain_available :: proc(t: ^testing.T) {
+		testing.expect(t, !unavailable_pref(prefs_page.UPDATE_AUTO_PREF))
+		testing.expect(t, !unavailable_pref(prefs_page.UPDATE_BASE_URL_PREF))
+	}
+
+	@(test)
+	macos_update_restart_waits_for_the_history_edit :: proc(t: ^testing.T) {
+		program := host.Program_Start {allocator = context.allocator}
+		defer host.program_end(&program)
+		app := App {start = &program}
+		defer program.restart = false
+
+		restart := update_restart_action(&app)
+		if !testing.expect(t, restart != nil) do return
+
+		app.edit.active = true
+		restart(&app)
+		testing.expect(t, !app.quit && !program.restart)
+		testing.expect(t, update_restart_action(&app) == nil)
+
+		app.edit.active = false
+		restart(&app)
+		testing.expect(t, app.quit && program.restart)
+		testing.expect_value(t, len(program.restart_args), 0)
+	}
 }

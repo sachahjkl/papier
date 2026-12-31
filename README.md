@@ -75,8 +75,9 @@ Sway, older Hyprland, KDE and NixOS: [docs/desktop.md](docs/desktop.md).
 
 **Mac (Apple Silicon, macOS 13 or later):** Download the DMG and its `.sha256` file from the [latest release](https://github.com/sachahjkl/papier/releases/latest).
 In Terminal, run `shasum -a 256` followed by the DMG path. Compare the result with the hash in the `.sha256` file.
-If the checksum matches, open the DMG and drag Papier to Applications. To update, replace the existing app.
+If the checksum matches, open the DMG and drag Papier to Applications.
 The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
+Use **Settings > Updates** for later releases. If you have a history edit open, save or cancel it before restarting.
 See [Mac build and installation tests](docs/development.md#macos-development-build).
 
 ## Use

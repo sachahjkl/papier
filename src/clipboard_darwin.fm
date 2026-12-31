@@ -34,8 +34,7 @@ RESIDENT_USAGE :: `papier: the clipboard's history
 
 unavailable_pref :: proc(name: string) -> bool {
 	switch name {
-	case "paste.on_select", "paste.keys", prefs_page.UPDATE_AUTO_PREF, prefs_page.UPDATE_BASE_URL_PREF,
-		prefs_page.UPDATE_CHANNEL_PREF, prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF:
+	case "paste.on_select", "paste.keys", prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF:
 		return true
 	}
 	return false

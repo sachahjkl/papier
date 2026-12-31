@@ -126,9 +126,10 @@ action_enabled :: proc(app: ^App, a: Action) -> bool {
 	case .Select_One: return app.vl.selected.count > 1
 	case .Filter_Pinned: return PINS
 	case .Clear_History: return app.list.entries.count > app.list.pinned
-	case .Check_Updates: return target.OS != .Darwin
+	case .Check_Updates: return app.updates.updater != nil
+	case .Restart: return target.OS != .Darwin || !app.edit.active
 	case .Filter_All, .Filter_Text, .Filter_Images, .Filter_Files, .Filter_Next, .Filter_Previous,
-		.Settings, .Shortcuts, .About, .Hide, .Restart, .Quit:
+		.Settings, .Shortcuts, .About, .Hide, .Quit:
 		return true
 	}
 	return false

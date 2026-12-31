@@ -334,12 +334,14 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 		else { app.quit = true }
 	}
 	app_shortcut(app)
-	#if target.OS != .Darwin {
-		setup_logo(app)
+	if startup.ready {
 		prefs_page.updates_start(&app.updates, {
 				product = papier_update.PRODUCT, repository = "sachahjkl/papier", version = APP_VERSION,
-				prefs = &app.prefs, install = &app.install, state = &h.state, window = win,
+				prefs = &app.prefs, install = target.OS == .Darwin ? nil: &app.install, state = &h.state, window = win,
 			})
+	}
+	#if target.OS != .Darwin {
+		setup_logo(app)
 		prefs_page.install_offer(&app.install, &h.state, offer = target.OS == .Windows && !hidden && !setup_asked)
 	}
 	// After an update, the What's New page shows the changelog once.

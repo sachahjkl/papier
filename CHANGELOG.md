@@ -3,6 +3,18 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.49.1] - 2026-12-31 18:27
+
+### Added
+- **Signed updates for Apple Silicon**: Each stable release now includes a signed update manifest for the tested Mac disk image alongside the Linux and Windows updates.
+- **Signed updates on macOS**: Install updates from Settings and choose when to restart Papier.
+- **Download Papier for Mac.** The site offers a DMG and its SHA-256 checksum for Apple Silicon on macOS 13 or later.
+Apple has not notarized the app. macOS can block the first launch.
+
+### Changed
+- **Choose a download on the home page.** On a desktop, the button downloads the file for your system.
+Use the arrow to choose another file. On mobile, the button opens the full list.
+
 ## [0.49.0] - 2026-12-31 06:33
 
 ### Added
@@ -729,6 +741,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.49.1]: https://github.com/sachahjkl/papier/releases/tag/v0.49.1
 [0.49.0]: https://github.com/sachahjkl/papier/releases/tag/v0.49.0
 [0.48.0]: https://github.com/sachahjkl/papier/releases/tag/v0.48.0
 [0.47.5]: https://github.com/sachahjkl/papier/releases/tag/v0.47.5

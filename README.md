@@ -73,7 +73,11 @@ hl.bind("SUPER + V", hl.dsp.exec_cmd("papier toggle"))
 
 Sway, older Hyprland, KDE and NixOS: [docs/desktop.md](docs/desktop.md).
 
-For Apple Silicon and macOS 13 or later, see the [development build](docs/development.md#macos-development-build).
+**Mac (Apple Silicon, macOS 13 or later):** Download the DMG and its `.sha256` file from the [latest release](https://github.com/sachahjkl/papier/releases/latest).
+In Terminal, run `shasum -a 256` followed by the DMG path. Compare the result with the hash in the `.sha256` file.
+If the checksum matches, open the DMG and drag Papier to Applications. To update, replace the existing app.
+The app has an ad hoc signature. Apple has not notarized it. macOS can block the first launch.
+See [Mac build and installation tests](docs/development.md#macos-development-build).
 
 ## Use
 

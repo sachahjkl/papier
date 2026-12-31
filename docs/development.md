@@ -71,7 +71,7 @@ clang -arch arm64 -mmacosx-version-min=13.0 build/papiertool.o -lobjc \
 image in `build/macos`. Find `LICENSE` and `THIRD-PARTY-NOTICES` in the app's `Contents/Resources`.
 Pass `-out:<folder>` for another output folder. The command refuses to overwrite an existing
 bundle or disk image. Replace the whole bundle when testing a new build. The single-executable updater does not run
-on macOS, and `papiertool` does not publish macOS builds.
+on macOS. The [latest release](https://github.com/sachahjkl/papier/releases/latest) provides the versioned DMG and its SHA-256 checksum.
 
 Open `Papier.app` from Finder. Papier records new copies in
 `~/Library/Application Support/FromentSoftware/Papier/history.db`, in the same SQLite format as on Linux.

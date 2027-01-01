@@ -3,6 +3,12 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.49.3] - 2027-01-01 13:13
+
+### Fixed
+- **Release downloads.** The Linux release job now runs the shutdown test with software Vulkan.
+The missing Vulkan driver blocked publication of version 0.49.2 on all platforms.
+
 ## [0.49.2] - 2027-01-01 12:38
 
 ### Added
@@ -760,6 +766,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.49.3]: https://github.com/sachahjkl/papier/releases/tag/v0.49.3
 [0.49.2]: https://github.com/sachahjkl/papier/releases/tag/v0.49.2
 [0.49.1]: https://github.com/sachahjkl/papier/releases/tag/v0.49.1
 [0.49.0]: https://github.com/sachahjkl/papier/releases/tag/v0.49.0

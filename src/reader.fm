@@ -28,7 +28,6 @@ fmt :: #import "std:format"
 #import "std:strings"
 #import "std:sync"
 #import "std:text/utf8"
-config :: #import "trame:config"
 desktop :: #import "trame:desktop"
 diff :: #import "trame:diff"
 #import "trame:fsx"
@@ -89,7 +88,6 @@ Job_Kind :: enum u8 {
 	Drag, // id: what a drag of the entry carries
 	Join, // ids: the texts of several entries as one
 	Write, // path, data: a file of the window (its state)
-	Read_Prefs, // the preferences file, read again
 }
 
 // A job for the reader (heap; the reader frees it).
@@ -112,7 +110,6 @@ Job_Done :: struct {
 	message: string, // for the status bar ("" none)
 	text:    string, // Join
 	drag:    platform.Drag_Data, // Drag
-	prefs:   config.Prefs, // Read_Prefs (ok: read)
 }
 
 // What the window takes from the mailbox at a turn of its loop. The caller owns each part (reader_results_free).
@@ -395,7 +392,6 @@ job_done_free :: proc(d: ^Job_Done) {
 	memory.free(d.message, heap)
 	memory.free(d.text, heap)
 	drag_data_free(&d.drag)
-	if d.ok && d.kind == .Read_Prefs { config.prefs_destroy(&d.prefs) }
 	d^ = {}
 }
 
@@ -602,7 +598,7 @@ reader_turn :: proc(r: ^Reader) -> bool {
 	if has_job {
 		defer job_free(&job)
 		// After Quit there is nobody to receive a read or start a pending desktop action.
-		if target.OS != .Darwin || !stopping || job.kind == .Write || job.kind == .Save_As {
+		if !stopping || job.kind == .Write || job.kind == .Save_As {
 			d := reader_run_job(r, &job)
 			sync.lock(&r.mutex)
 			_ = collections.append(&r.done, d)
@@ -838,9 +834,6 @@ reader_run_job :: proc(r: ^Reader, j: ^Job) -> (d: Job_Done) {
 	case .Write:
 		if i := strings.last_index_any(j.path, "/\\"); i > 0 { fsx.make_dirs(j.path[:i]) }
 		d.ok = fsx.write_atomic(j.path, j.data)
-	case .Read_Prefs:
-		_, _ = prefs_open(&d.prefs, r.startup_args)
-		d.ok = true
 	case .Open_Url:
 		d.ok = platform.open_url(j.text)
 		if !d.ok { d.message = strings.clone(i18n.tr("No program opens addresses"), context.allocator) or_else "" }

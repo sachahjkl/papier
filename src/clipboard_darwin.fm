@@ -90,13 +90,12 @@ darwin_dispatch :: proc(launch: ^Darwin_Launch) -> cli.Exit {
 		return .Failed
 	}
 	if strings.has_prefix(verb, "-psn") { errs(RESIDENT_USAGE); return .Usage }
-	arguments, problems := prefs_open(&launch.prefs, args)
-
-	for problem in collections.to_slice(&problems) { errf("papier: {}", problem) }
+	arguments, problems := prefs_open(&launch.prefs, args, context.temp_allocator)
 
 	for name in config.sorted_names(&launch.prefs) {
 		if !unavailable_pref(name) do continue
 		if config.entry(&launch.prefs, config.ref_of(&launch.prefs, name)).source == .Command_Line {
+			prefs_report_problems(problems)
 			errf("papier: {} is unavailable on macOS", name)
 			return .Failed
 		}
@@ -105,10 +104,20 @@ darwin_dispatch :: proc(launch: ^Darwin_Launch) -> cli.Exit {
 	args = collections.to_slice(&arguments)
 	verb = len(args) > 0 ?args[0]: ""
 	rest = len(args) > 1 ?args[1:]: nil
+	if (verb == "" || verb == "--hidden" || verb == "toggle") && len(rest) == 0 {
+		result := darwin_claim(launch, verb, history_dir(true))
+		if launch.start && !prefs_read_claimed(&launch.prefs, &launch.owner, launch.args, &problems) {
+			launch.start = false
+			return .Failed
+		}
+		prefs_report_problems(problems)
+		return result
+	}
+	prefs_report_problems(problems)
 	switch verb {
 	case "", "--hidden", "toggle":
-		if len(rest) > 0 { errs(RESIDENT_USAGE); return .Usage }
-		return darwin_claim(launch, verb, history_dir(true))
+		errs(RESIDENT_USAGE)
+		return .Usage
 	case "show", "hide", "quit", "pin", "unpin", "delete", "clear", "reload":
 		command, valid := command_parse(strings.join(args, " ", context.temp_allocator) or_else "")
 		if !valid { errs(RESIDENT_USAGE); return .Usage }

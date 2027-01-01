@@ -300,11 +300,13 @@ history_darwin_shutdown_quiesces_both_hosts :: proc(t: ^testing.T) {
 	}
 
 	Check :: struct {
+		app:       ^App,
 		producers: []Producer,
 		thread:    int,
 	}
-	check := Check {producers = producers[:]}
-	resident_shutdown(&app, proc(data: rawptr) {
+	check := Check {app = &app, producers = producers[:]}
+	app_quiesce(&app)
+	app_shutdown_phase(time.monotonic_now(), proc(data: rawptr) {
 			check       := (^Check)(data)
 			check.thread = sync.current_thread_id()
 
@@ -312,6 +314,8 @@ history_darwin_shutdown_quiesces_both_hosts :: proc(t: ^testing.T) {
 				_ = threads.destroy(producer.thread)
 				producer.thread = nil
 			}
+
+			app_discard_posts(check.app)
 		}, &check)
 	testing.expect(t, check.thread != sync.current_thread_id(), "the shutdown worker runs outside the host thread")
 	testing.expect(t, app.main.win.on_frame == nil && app.preferences.win.on_frame == nil, "both hosts stop building frames")

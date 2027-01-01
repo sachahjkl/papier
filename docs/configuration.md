@@ -1,5 +1,7 @@
 # Configuration
 
+When Papier reloads the profile, it keeps edits made after the reload request arrives, including during the current frame.
+
 Every setting of papier is a preference: a name, a type, a default value and limits. Read them all with their values:
 
 ```sh

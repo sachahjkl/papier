@@ -27,7 +27,7 @@ DAEMON_NAME :: "papier.daemon"
 
 // What the watcher asks of the window.
 Request :: enum u8 {
-	Show, Hide, Toggle, Quit, Reload, Setup,
+	Show, Hide, Toggle, Quit, Setup,
 	Paste, // an entry is on the clipboard: paste it into the program the window was called from (app_paste)
 }
 
@@ -43,9 +43,10 @@ Watcher :: struct {
 	queue:        collections.Array(Watcher_Queued), // guarded by `mutex`
 	asked:        collections.Array(Request), // for the window, in the order they came (a hide then a show ends shown); guarded by `mutex`
 	version:      Atomic(u64), // bumped after each change of the history
-	stop:         Atomic(bool),
-	error:        string, // why it stopped, when it did by itself (read after the thread ended)
-	token:        string, // the last activation token a second start handed (owned; guarded by `mutex`)
+	reload_pending: Atomic(bool), // survives closing the command and request queues
+	stop:  Atomic(bool),
+	error: string, // why it stopped, when it did by itself (read after the thread ended)
+	token: string, // the last activation token a second start handed (owned; guarded by `mutex`)
 	next\   _settings: Watcher_Settings, // the window's newer settings, while has_next_settings (guarded by `mutex`)
 	has_next_settings: bool,
 	settings_revision: Atomic(u64),
@@ -53,9 +54,8 @@ Watcher :: struct {
 }
 
 Watcher_Queued :: struct {
-	command:         Command,
-	external:        bool, // a second instance does not receive window announcements
-	reload_revision: u64,
+	command:  Command,
+	external: bool, // a second instance does not receive window announcements
 }
 
 @(private = "file")
@@ -278,7 +278,20 @@ watcher_request :: proc(wt: ^Watcher, r: Request) {
 	sync.lock(&wt.mutex)
 	_ = collections.append(&wt.asked, r)
 	sync.unlock(&wt.mutex)
-	platform.wake(wt.window)
+	watcher_wake_window(wt)
+}
+
+watcher_wake_window :: proc(wt: ^Watcher) {
+	if wt.window != nil { platform.wake(wt.window) }
+}
+
+watcher_request_reload :: proc(wt: ^Watcher) {
+	wt.reload_pending.store(true, .Release)
+	watcher_wake_window(wt)
+}
+
+watcher_take_reload :: proc(wt: ^Watcher) -> bool {
+	return wt.reload_pending.exchange(false, .Acq_Rel)
 }
 
 // The window's commands, in the order they came (watcher_apply runs each).
@@ -303,7 +316,7 @@ watcher_take_queue :: proc(wt: ^Watcher) -> []Command {
 // The window reads the history again.
 watcher_changed :: proc(wt: ^Watcher) {
 	_ = wt.version.add(1, .Acq_Rel)
-	platform.wake(wt.window)
+	watcher_wake_window(wt)
 }
 
 // The history's version: it moves after each change.

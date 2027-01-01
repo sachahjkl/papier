@@ -2,30 +2,42 @@
 
 #import "std:testing"
 #import "base:target"
-host :: #import "trame:host"
+
 prefs_page :: #import "trame:prefs_page"
 
-// app_restart schedules a restart on host.Program_Start (with --hidden for a background update, no args for an
-// interactive restart) and asks the loop to quit.
 @(test)
-restart_uses_program_start :: proc(t: ^testing.T) {
-	p := host.Program_Start {allocator = context.allocator}
-	defer host.program_end(&p)
-	app := App {start = &p}
-
+restart_keeps_the_last_launch_mode :: proc(t: ^testing.T) {
+	app: App
 	app_restart(&app, hidden = true)
 	testing.expect(t, app.quit, "restart quits the loop")
-	testing.expect(t, p.restart, "restart schedules program_end relaunch")
-	testing.expect_value(t, len(p.restart_args), 1)
-	if len(p.restart_args) == 1 { testing.expect_value(t, p.restart_args[0], "--hidden") }
+	testing.expect_value(t, app.restart, Restart_Mode.Hidden)
 
 	app.quit = false
 	app_restart(&app, hidden = false)
 	testing.expect(t, app.quit, "interactive restart quits the loop")
-	testing.expect(t, p.restart, "interactive restart keeps relaunch scheduled")
-	testing.expect_value(t, len(p.restart_args), 0)
-	// Clear restart so program_end does not try to launch an empty executable path in this test.
-	p.restart = false
+	testing.expect_value(t, app.restart, Restart_Mode.Visible)
+}
+
+@(test)
+installed_update_waits_for_a_later_hide :: proc(t: ^testing.T) {
+	app := App {visible = true, update_phase = .Installed}
+	app_updates_restart_hidden(&app)
+	testing.expect(t, !app.quit && app.restart == .None)
+
+	app.visible = false
+	// No new publication follows the install. Hiding must use the phase from the earlier frame.
+	app_updates_follow(&app)
+	app_updates_restart_hidden(&app)
+	#if target.OS == .Darwin {
+		testing.expect(t, !app.quit && app.restart == .None, "hiding keeps the macOS resident open")
+	} else {
+		testing.expect(t, app.quit && app.restart == .Hidden, "hiding restarts the installed update in the background")
+	}
+
+	interactive := App {update_phase = .Installed}
+	app_restart(&interactive, hidden = false)
+	app_updates_restart_hidden(&interactive)
+	testing.expect_value(t, interactive.restart, Restart_Mode.Visible)
 }
 
 #if target.OS == .Darwin {
@@ -37,22 +49,18 @@ restart_uses_program_start :: proc(t: ^testing.T) {
 
 	@(test)
 	macos_update_restart_waits_for_the_history_edit :: proc(t: ^testing.T) {
-		program := host.Program_Start {allocator = context.allocator}
-		defer host.program_end(&program)
-		app := App {start = &program}
-		defer program.restart = false
+		app: App
 
 		restart := update_restart_action(&app)
 		if !testing.expect(t, restart != nil) do return
 
 		app.edit.active = true
 		restart(&app)
-		testing.expect(t, !app.quit && !program.restart)
+		testing.expect(t, !app.quit && app.restart == .None)
 		testing.expect(t, update_restart_action(&app) == nil)
 
 		app.edit.active = false
 		restart(&app)
-		testing.expect(t, app.quit && program.restart)
-		testing.expect_value(t, len(program.restart_args), 0)
+		testing.expect(t, app.quit && app.restart == .Visible)
 	}
 }

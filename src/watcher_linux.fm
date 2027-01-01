@@ -26,16 +26,17 @@ Watcher_System :: struct {
 	wake_fd: posix.FD, // eventfd: the window's commands are queued
 }
 
-watcher_start :: proc(wt: ^Watcher, owner: instance.Owner, window: ^platform.Window, prefs: ^config.Prefs) -> bool {
+watcher_start :: proc(wt: ^Watcher, owner: ^instance.Owner, window: ^platform.Window, prefs: ^config.Prefs,
+	work: proc(wt: ^Watcher, owner: instance.Owner) = watcher_main,
+) -> bool {
 	if !watcher_init_common(wt) do return false
-	wt.owner    = owner
 	wt.window   = window
 	wt.settings = prefs_read(prefs)
 	fd, err    := linux.eventfd(0, {.CLOEXEC, .NONBLOCK})
 	if err != .NONE { watcher_free(wt); return false }
 	wt.wake_fd = posix.FD(fd)
-	wt.thread  = thread.create_and_start_with_poly_data(wt, watcher_main, context)
-	if wt.thread != nil do return true
+	wt.thread  = thread.create_and_start_with_poly_data2(wt, owner^, work, context)
+	if wt.thread != nil { owner^ = {}; return true }
 	posix.close(wt.wake_fd)
 	watcher_free(wt)
 	return false
@@ -43,7 +44,7 @@ watcher_start :: proc(wt: ^Watcher, owner: instance.Owner, window: ^platform.Win
 
 // Stops the thread and waits for it.
 watcher_stop :: proc(wt: ^Watcher) {
-	watcher_inbox_close(wt)
+	watcher_inbox_finish(wt)
 	wt.stop.store(true, .Release)
 	watcher_poke(wt)
 	if wt.thread != nil {
@@ -61,7 +62,8 @@ watcher_poke :: proc(wt: ^Watcher) {
 }
 
 @(private = "file")
-watcher_main :: proc(wt: ^Watcher) {
+watcher_main :: proc(wt: ^Watcher, owner: instance.Owner) {
+	wt.owner = owner
 	if ok, why := wlclip.connect(&wt.client); !ok {
 		wt.error = fmt.to_string("papier: {}", why)
 		errln(wt.error)
@@ -77,7 +79,6 @@ watcher_main :: proc(wt: ^Watcher) {
 	defer history.close(&wt.store)
 	watcher_trim(wt)
 	if !instance.owner_start(&wt.owner, watcher_message, wt) { errln("papier: the command socket cannot be opened") }
-	defer instance.owner_stop(&wt.owner)
 
 	for !wt.stop.load(.Acquire) {
 		if !wlclip.poll_begin(&wt.client) do break
@@ -92,6 +93,7 @@ watcher_main :: proc(wt: ^Watcher) {
 			watcher_request(wt, .Quit)
 			break
 		}
+		if wt.stop.load(.Acquire) do break
 		if n > 0 && (pfd[1].revents & posix.POLLIN) != 0 { instance.pump_messages() }
 		if n > 0 && (pfd[2].revents & posix.POLLIN) != 0 {
 			buf: u64
@@ -104,6 +106,7 @@ watcher_main :: proc(wt: ^Watcher) {
 	}
 
 	instance.owner_closing(&wt.owner)
+	watcher_drain(wt)
 }
 
 // A command from another process (the instance socket), on this thread. What the window must do (quit) goes to it

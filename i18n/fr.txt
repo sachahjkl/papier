@@ -117,6 +117,9 @@ fr Dépôt
 en Can't save settings
 fr Impossible d’enregistrer les réglages
 
+en Can't reload settings
+fr Impossible de recharger les réglages
+
 en Invalid shortcut {:q}. Use modifiers and a key, such as Ctrl+Shift+V.
 fr Raccourci invalide : {:q}. Utilisez des touches de modification et une touche, par exemple Ctrl+Maj+V.
 

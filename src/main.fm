@@ -60,22 +60,23 @@ run :: proc(all_args: []string) -> cli.Exit {
 	// the vendor's folder; the log is not open yet, so a failure goes to the standard error)
 	if _, why := platform.user_dirs_move(APP_NAME, APP_FOLDER); why != "" { errf("papier: {}", why) }
 	prefs: config.Prefs
-	args_arr, problems := prefs_open(&prefs, all_args)
+	args_arr, problems := prefs_open(&prefs, all_args, context.temp_allocator)
 	defer config.prefs_destroy(&prefs)
-
-	for p in collections.to_slice(&problems) { errf("papier: {}", p) }
 
 	args := collections.to_slice(&args_arr)
 	// (--install, --uninstall and --status: no window, whether papier runs or not; --setup is a verb below: the running
 	// papier shows it)
 	if cmd, _ := setup.command_of(args); setup.command_alone(cmd) {
+		prefs_report_problems(problems)
 		return setup.command_run(cmd, setup_options(), process.console_write)
 	}
 	verb := len(args) > 0 ?args[0]: ""
 	rest := len(args) > 1 ?args[1:]: nil
+	if verb == "" || verb == "--hidden" || verb == "toggle" || verb == "--setup" {
+		return start(&prefs, verb, all_args, &problems)
+	}
+	prefs_report_problems(problems)
 	switch verb {
-	case "", "--hidden", "toggle", "--setup":
-		return start(&prefs, verb, all_args)
 	case "show", "hide", "quit", "copy", "pin", "unpin", "delete", "clear", "reload":
 		c, ok := command_parse(strings.join(args, " ", context.temp_allocator) or_else "")
 		if !ok { errs(USAGE); return .Usage }
@@ -98,14 +99,16 @@ run :: proc(all_args: []string) -> cli.Exit {
 
 // The running papier is asked to show (or toggle) its window; when none runs, this process becomes it.
 @(private = "file")
-start :: proc(prefs: ^config.Prefs, verb: string, args: []string) -> cli.Exit {
+start :: proc(prefs: ^config.Prefs, verb: string, args: []string, problems: ^collections.Array(string)) -> cli.Exit {
 	hidden  := verb == "--hidden"
 	message := hidden ?instance.MESSAGE_PING: verb == "toggle" ?"toggle": verb == "--setup" ?"setup": "show"
 	// (Wayland: the launcher's token goes with it, so the running papier's window gets the keyboard)
 	if token := platform.activation_token_from_env(context.temp_allocator); token != "" && !hidden && !strings.contains_any(token, " \n") {
 		message = fmt.temp("{} {}", message, token)
 	}
-	outcome, owner := instance.acquire({name = DAEMON_NAME}, transmute([]u8) message)
+	outcome, owner, profile_ok := prefs_claim(prefs, args, problems, {name = DAEMON_NAME}, transmute([]u8) message)
+	if !profile_ok do return .Failed
+	prefs_report_problems(problems^)
 	switch outcome {
 	case .First: return app_run(prefs, hidden, owner, setup_asked = verb == "--setup", startup_args = args)
 	case .Forwarded: return .Done

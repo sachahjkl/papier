@@ -4,7 +4,6 @@
 #import "base:target"
 #import "std:memory"
 #import "std:os"
-config :: #import "trame:config"
 #import "history"
 
 // The window's commands, in the order they came.
@@ -17,13 +16,13 @@ watcher_drain :: proc(wt: ^Watcher) {
 
 	for item in watcher_take_commands(wt) {
 		#if target.OS == .Darwin {
-			watcher_apply(wt, item.command, notify = !item.external, reload_revision = item.reload_revision)
+			watcher_apply(wt, item.command, notify = !item.external)
 		} else { watcher_apply(wt, item.command) }
 		memory.free(item.command.text, os.heap_allocator())
 	}
 }
 
-watcher_apply :: proc(wt: ^Watcher, c: Command, notify: bool = true, reload_revision: u64 = 0, prefs_path: string = "") {
+watcher_apply :: proc(wt: ^Watcher, c: Command, notify: bool = true) {
 	changed := false
 	switch c.verb {
 	case .Ping, .Refresh: // (the history is papier's own: always up to date)
@@ -68,22 +67,7 @@ watcher_apply :: proc(wt: ^Watcher, c: Command, notify: bool = true, reload_revi
 	case .Clear:
 		changed = history.clear_all(&wt.store) > 0
 		_       = history.collect(&wt.store)
-	case .Reload:
-		if reload_revision != 0 && reload_revision < wt.applied_settings_revision {
-			watcher_request(wt, .Reload)
-			break
-		}
-		prefs: config.Prefs
-		_, _ = prefs_open(&prefs, wt.startup_args, context.temp_allocator, path = prefs_path)
-		settings_free(&wt.settings)
-		wt.settings = watcher_read_settings(&prefs)
-		config.prefs_destroy(&prefs)
-		#if target.OS == .Darwin {
-			wt.baseline = false
-			if reload_revision != 0 { wt.applied_settings_revision = reload_revision }
-		}
-		_ = watcher_trim(wt)
-		watcher_request(wt, .Reload)
+	case .Reload: watcher_request_reload(wt)
 	}
 	if changed { watcher_changed(wt) }
 	#if target.OS == .Darwin { if notify { watcher_history_applied(wt, c, changed) } }

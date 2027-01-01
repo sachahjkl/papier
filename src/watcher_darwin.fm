@@ -102,17 +102,17 @@ watcher_poke :: proc(wt: ^Watcher) {
 
 @(private = "file")
 watcher_capture_report :: proc(wt: ^Watcher, status: Capture_Status) {
-	if wt.capture_status.exchange(status, .Acq_Rel) != status { platform.wake(wt.window) }
+	if wt.capture_status.exchange(status, .Acq_Rel) != status { watcher_wake_window(wt) }
 }
 
 watcher_copy_report :: proc(wt: ^Watcher, result: History_Copy_Result) {
 	wt.copy_result.store(result, .Release)
-	platform.wake(wt.window)
+	watcher_wake_window(wt)
 }
 
 watcher_edit_report :: proc(wt: ^Watcher, result: History_Edit_Result) {
 	wt.edit_result.store(result, .Release)
-	platform.wake(wt.window)
+	watcher_wake_window(wt)
 }
 
 watcher_history_applied :: proc(wt: ^Watcher, command: Command, changed: bool) {
@@ -143,7 +143,7 @@ watcher_history_applied :: proc(wt: ^Watcher, command: Command, changed: bool) {
 	for {
 		if (previous == .Missing || previous == .Unavailable) && result != .Unavailable do return
 		observed, published := wt.history_result.compare_exchange(previous, result, .Acq_Rel, .Acquire)
-		if published { platform.wake(wt.window); return }
+		if published { watcher_wake_window(wt); return }
 		previous = observed
 	}
 }
@@ -164,10 +164,13 @@ watcher_message :: proc(user: rawptr, message: []u8) -> bool {
 	if !wt.admitting.load(.Acquire) || wt.stop.load(.Acquire) do return false
 	if command.verb == .Ping do return true
 	if wt.queue.count + wt.asked.count >= PENDING_COMMAND_LIMIT do return false
+	if command.verb == .Reload {
+		_ = wt.settings_revision.add(1, .Acq_Rel)
+		watcher_request_reload(wt)
+		return true
+	}
 	if collections.array_reserve(&wt.queue, wt.queue.count + 1) != .None do return false
-	queued := Watcher_Queued {.command, external = true}
-	if command.verb == .Reload { queued.reload_revision = wt.settings_revision.add(1, .Acq_Rel) + 1 }
-	_ = collections.append(&wt.queue, queued)
+	_ = collections.append(&wt.queue, Watcher_Queued {.command, external = true})
 	if command.verb == .Quit { watcher_refuse_admission(wt) }
 	watcher_poke(wt)
 	return true

@@ -6,8 +6,9 @@
 #import "std:collections"
 #import "std:os"
 #import "std:testing"
+#import "trame:config"
 instance :: #import "trame:instance"
-#import "trame:platform"
+#import "trame:testkit"
 unwatched :: #import "trame:testkit/unwatched"
 
 // An installer's --quit (the toolkit's MESSAGE_QUIT) ends papier as its Quit does: the instance's handler hands it to the
@@ -18,18 +19,40 @@ the_instance_messages :: proc(t: ^testing.T) {
 			ctx := context
 			ctx.allocator = os.heap_allocator()
 			context       = ctx
-			win: platform.Window // (no system window: a wake of it does nothing)
 			app: App
-			app.watcher.window = &win
-			app.watcher.asked  = collections.array_make(Request, 0, context.allocator)
+			app.watcher.asked = collections.array_make(Request, 0, context.allocator)
 			defer collections.destroy(&app.watcher.asked)
 
 			watcher_message(&app.watcher, transmute([]u8) string(instance.MESSAGE_PING))
 			testing.expect_value(t, app.watcher.asked.count, 0)
 			testing.expect(t, !app.quit, "a ping does not end papier")
 
+			watcher_changed(&app.watcher)
+			testing.expect_value(t, watcher_version(&app.watcher), 1)
 			watcher_message(&app.watcher, transmute([]u8) string(instance.MESSAGE_QUIT))
 			app_requests(&app)
 			testing.expect(t, app.quit, "a quit ends papier")
+		})
+}
+
+@(test)
+watcher_refused_thread_keeps_the_startup_claim :: proc(t: ^testing.T) {
+	unwatched.run(t, proc(t: ^testing.T) {
+			directory      := testkit.temp_folder(t, "papier-refused-watcher")
+			options        := instance.Instance_Options {name = instance.key("papier.test", directory), wait_ms = -1}
+			outcome, owner := instance.acquire(options, nil)
+			if !testing.expect_value(t, outcome, instance.Outcome.First) do return
+			defer instance.owner_stop(&owner)
+			prefs: config.Prefs
+			prefs_register(&prefs, context.temp_allocator)
+			defer config.prefs_destroy(&prefs)
+			watcher: Watcher
+			testing.expect(t, !watcher_start(&watcher, &owner, nil, &prefs, work = nil))
+			testing.expect_value(t, watcher.owner.state, instance.Owner_State.None)
+			testing.expect_value(t, owner.state, instance.Owner_State.Claimed)
+			instance.owner_stop(&owner)
+			recovered, replacement := instance.acquire(options, nil)
+			testing.expect_value(t, recovered, instance.Outcome.First)
+			instance.owner_stop(&replacement)
 		})
 }

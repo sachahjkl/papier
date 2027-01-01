@@ -1,0 +1,269 @@
+#module papier
+
+#import "base:target"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "trame:config"
+#import "trame:fsx"
+#import "trame:platform"
+#import "trame:prefs_page"
+#import "trame:store"
+#import "trame:tasks"
+#import "trame:ui"
+
+@(private)
+Prefs_Reload_Phase :: enum { Idle, Reading, Releasing }
+
+@(private = "file")
+RELOAD_EXTRA_DEFINITIONS :: [3]string {prefs_page.INSTALL_CHOICE_PREF, prefs_page.SIDEBAR_PREF, prefs_page.SIDEBAR_FOLD_PREF}
+
+Prefs_Reload :: struct {
+	phase:       Prefs_Reload_Phase, // only the interface changes the phase
+	active:      bool, // this edit window has started and Trame has closed writer admission
+	close_guard: bool, // the edit window protects final fields, but a reload may not arrive
+	again:       bool, // a newer request made the current read obsolete
+	failed:      bool, // the loop displays the refusal on its normal status path
+	task:        tasks.Reserved_Submission,
+	done:        Atomic(bool),
+	prepared:    bool,
+	allocator:   Allocator,
+	extra_defs:  [len(RELOAD_EXTRA_DEFINITIONS)]config.Def,
+	replacement: config.Prefs,
+	replacement_defs: ^memory.Growing_Arena,
+	live\      _defs: ^memory.Growing_Arena,
+}
+
+app_request_prefs_reload :: proc(app: ^App) {
+	if !app.reader.up do return
+	reload := &app.prefs_reload
+	if reload.active {
+		reload.again = true
+		return
+	}
+	prefs_reload_begin(app)
+	prefs_reload_capture_defs(app)
+	if reload.phase == .Idle && !prefs_reload_submit(app, .Reading, prefs_reload_read_work) {
+		prefs_reload_cancel(app)
+	}
+}
+
+app_take_prefs_reload :: proc(app: ^App) -> bool {
+	if !app.reader.up || !watcher_take_reload(&app.watcher) do return false
+	app_request_prefs_reload(app)
+	return true
+}
+
+app_save_preferences :: proc(app: ^App) {
+	if app_take_prefs_reload(app) || app.prefs_reload.active do return
+	config.user_writer_save(&app.prefs_writer, &app.prefs)
+}
+
+@(private = "file")
+prefs_reload_begin :: proc(app: ^App) {
+	config.user_writer_reload_begin(&app.prefs_writer, &app.prefs)
+	app.prefs_reload.active, app.prefs_reload.allocator = true, app.prefs.allocator
+}
+
+prefs_reload_protect_close :: proc(app: ^App) {
+	if app.prefs_reload.active || !app.prefs_writer.open do return
+	prefs_reload_begin(app)
+	app.prefs_reload.close_guard = true
+}
+
+// Settings registers its sidebar at the first build. Installation adds its choice at startup.
+@(private = "file")
+prefs_reload_capture_defs :: proc(app: ^App) -> (added: bool) {
+	for name, index in RELOAD_EXTRA_DEFINITIONS {
+		definition := &app.prefs_reload.extra_defs[index]
+		if definition.name != "" do continue
+		if ref := config.ref_of(&app.prefs, name); ref != config.NO_REF {
+			definition^ = config.entry(&app.prefs, ref).def
+			added       = true
+		}
+	}
+
+	return
+}
+
+@(private = "file")
+prefs_reload_submit :: proc(app: ^App, phase: Prefs_Reload_Phase, work: tasks.Work) -> bool {
+	reload := &app.prefs_reload
+	reload.done.store(false, .Relaxed)
+	reload.task = {.work, data = app}
+	if !tasks.submit_reserved(&app.reader.pool, &reload.task) do return false
+	reload.phase = phase
+	return true
+}
+
+@(private = "file")
+prefs_reload_cancel :: proc(app: ^App) {
+	config.user_writer_reload_cancel(&app.prefs_writer)
+	app.prefs_reload.active, app.prefs_reload.again = false, false
+	app.prefs_reload.failed = true
+	app.settings_due        = true
+}
+
+@(private = "file")
+prefs_profile_text :: proc(path: string) -> (text: string, records: int, ok: bool) {
+	info, error := os.lstat(path, context.temp_allocator)
+	if error == .Not_Found do return "", 0, true
+	if error != .None do return "", 0, false
+	if info.type == .Symlink { info, error = os.stat(path, context.temp_allocator) }
+	if error != .None || info.type != .Regular do return "", 0, false
+	bytes, read := fsx.read_all(path, context.temp_allocator)
+	if !read do return "", 0, false
+	text = string(bytes)
+	if !strings.has_suffix(text, "\n") do return "", 0, false
+	rest      := text
+	header, _ := strings.lines_iterator(&rest)
+	if strings.trim_prefix(header, "\xEF\xBB\xBF") != config.USER_MAGIC do return "", 0, false
+
+	for line in strings.lines_iterator(&rest) {
+		if line == "" || line[0] == '#' do continue
+		if strings.index_byte(line, '\t') <= 0 do return "", 0, false
+		records += 1
+	}
+
+	return text, records, true
+}
+
+prefs_load_checked :: proc(prefs: ^config.Prefs, path: string) -> (problems: collections.Array(string), ok: bool) {
+	text, records := prefs_profile_text(path) or_return
+	applied: int
+	applied, problems = config.load_text(prefs, text, .User, path)
+	if applied + problems.count != records do return
+
+	// Trame prefixes retained-value diagnostics with the name length. A fatal error is not a record.
+	for problem in collections.to_slice(&problems) {
+		if !strings.has_prefix(problem, "[len=") do return
+	}
+
+	return problems, true
+}
+
+@(private = "file")
+prefs_reload_prepare :: proc(app: ^App, args: []string) -> bool {
+	reload := &app.prefs_reload
+	// A refused or superseded result can remain owned here until the next read.
+	prefs_reload_destroy(&reload.replacement, &reload.replacement_defs)
+	store.writer_reload_wait(&app.prefs_writer.file)
+	heap        := os.heap_allocator()
+	definitions := memory.new(memory.Growing_Arena, heap) or { return false }
+	definitions^ = memory.growing_arena_make(heap)
+	reload.replacement_defs = definitions
+	push_context (allocator = reload.allocator) {
+		prefs_register(&reload.replacement, memory.growing_arena_allocator(definitions))
+
+		for definition in reload.extra_defs {
+			if definition.name != "" { config.register(&reload.replacement, []config.Def { definition }) }
+		}
+
+		if _, ok := prefs_load_checked(&reload.replacement, app.prefs_path); !ok do return false
+		config.apply_args(&reload.replacement, args, context.temp_allocator)
+	}
+	return config.user_writer_reload_prepare(&app.prefs_writer, &reload.replacement)
+}
+
+@(private = "file")
+prefs_reload_read_work :: proc(data: rawptr) {
+	app := (^App)(data)
+	app.prefs_reload.prepared = prefs_reload_prepare(app, app.reader.startup_args)
+	prefs_reload_done(app)
+}
+
+@(private = "file")
+prefs_reload_release_work :: proc(data: rawptr) {
+	app    := (^App)(data)
+	reload := &app.prefs_reload
+	prefs_reload_destroy(&reload.replacement, &reload.replacement_defs)
+	prefs_reload_done(app)
+}
+
+prefs_reload_destroy :: proc(prefs: ^config.Prefs, definitions: ^^memory.Growing_Arena) {
+	config.prefs_destroy(prefs)
+	if definitions^ == nil do return
+	memory.destroy(definitions^)
+	memory.free(definitions^, os.heap_allocator())
+	definitions^ = nil
+}
+
+@(private = "file")
+prefs_reload_done :: proc(app: ^App) {
+	window := app.reader.window
+	app.prefs_reload.done.store(true, .Release)
+	if window != nil { platform.wake(window) }
+}
+
+prefs_reload_follow :: proc(app: ^App) -> bool {
+	reload := &app.prefs_reload
+	if reload.phase == .Idle || !reload.done.load(.Acquire) do return false
+	finished := reload.phase
+	// A settings window can open while the reader prepares the earlier schema.
+	schema_changed := reload.active && prefs_reload_capture_defs(app)
+	// Taking the marker reserves this adoption against a competing request.
+	_ = app_take_prefs_reload(app)
+	reload.phase = .Idle
+	if finished == .Releasing || reload.again || schema_changed {
+		reload.again = false
+		if !reload.active || prefs_reload_submit(app, .Reading, prefs_reload_read_work) do return false
+		prefs_reload_cancel(app)
+	} else if !reload.prepared || !prefs_reload_adopt(app) {
+		prefs_reload_cancel(app)
+	} else {
+		ui.frame_effects_cancel(&app.standard)
+		config.user_writer_reload_notify(&app.prefs, &reload.replacement)
+		app.settings_due = true
+		app.palette_state.settings.source.version += 1
+	}
+	// If the pool refuses retirement, shutdown or the next read still owns this registry.
+	_ = prefs_reload_submit(app, .Releasing, prefs_reload_release_work)
+	return true
+}
+
+@(private = "file")
+prefs_reload_adopt :: proc(app: ^App) -> bool {
+	reload := &app.prefs_reload
+	if !config.user_writer_reload_adopt(&app.prefs_writer, &app.prefs, &reload.replacement) do return false
+	reload.active = false
+	reload.live_defs, reload.replacement_defs = reload.replacement_defs, reload.live_defs
+	#if target.OS != .Darwin {
+		// Visibility comes from the live install state, not from either profile file.
+		names := []string {prefs_page.MENU_PREF, prefs_page.AUTOSTART_PREF}
+
+		for name in names {
+			previous := config.ref_of(&reload.replacement, name)
+			current  := config.ref_of(&app.prefs, name)
+			if previous != config.NO_REF && current != config.NO_REF {
+				config.entry(&app.prefs, current).def.hidden = config.entry(&reload.replacement, previous).def.hidden
+			}
+		}
+	}
+	return true
+}
+
+// The reader has joined. Finish the last requested reload without applying window effects.
+prefs_reload_finish :: proc(app: ^App, args: []string) {
+	reload := &app.prefs_reload
+	defer prefs_reload_destroy(&reload.replacement, &reload.replacement_defs)
+	requested := watcher_take_reload(&app.watcher)
+	if reload.close_guard {
+		reload.close_guard = false
+		if !requested {
+			// No read took the writer's queue. Leave accepted writes and retries in place.
+			config.user_writer_reload_cancel(&app.prefs_writer)
+			reload.active = false
+			return
+		}
+	}
+	if requested && !reload.active { prefs_reload_begin(app) }
+	if !reload.active do return
+	prefs_reload_capture_defs(app)
+	// Even a reply that never reached the window must not leave the writer closed at shutdown.
+	if !prefs_reload_prepare(app, args) || !prefs_reload_adopt(app) {
+		config.user_writer_reload_cancel(&app.prefs_writer)
+		errln("papier: the preferences cannot be reloaded")
+	}
+	reload.active = false
+}

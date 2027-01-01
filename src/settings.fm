@@ -1,5 +1,7 @@
 #module papier
 
+#import "trame:instance"
+
 // The preferences: one registry (trame:config) for the daemon and the picker. The user's file is
 // $XDG_CONFIG_HOME/FromentSoftware/Papier/prefs (`papier set <name> <value>` writes it); `--pref name=value` overrides it for one run.
 // The look, the text, the scrolling, the input, the delays, the rendering, the updates and the messages are the toolkit's
@@ -94,6 +96,46 @@ views_path :: proc(allocator: Allocator = context.temp_allocator) -> string {
 // `descriptions`: where the toolkit's standard preferences make their descriptions, which the registry keeps and never
 // frees (a registry read for one turn of a loop gives its temporary allocator).
 prefs_open :: proc(p: ^config.Prefs, args: []string, descriptions: Allocator = context.allocator, path: string = "") -> (rest: collections.Array(string), problems: collections.Array(string)) {
+	prefs_register(p, descriptions)
+	_, file_problems := config.load_file(p, path == "" ?prefs_file(): path, .User)
+	rest, problems    = config.apply_args(p, args, context.temp_allocator)
+	_ = collections.append_slice(&problems, collections.to_slice(&file_problems))
+	return
+}
+
+prefs_claim :: proc(prefs: ^config.Prefs, args: []string, problems: ^collections.Array(string),
+	options: instance.Instance_Options, message: []u8, path: string = "",
+) -> (instance.Outcome, instance.Owner, bool) {
+	outcome, owner := instance.acquire(options, message)
+	if outcome != .First do return outcome, owner, true
+	if !prefs_read_claimed(prefs, &owner, args, problems, path) do return .Unresponsive, owner, false
+	return .First, owner, true
+}
+
+prefs_read_claimed :: proc(prefs: ^config.Prefs, owner: ^instance.Owner, args: []string,
+	problems: ^collections.Array(string), path: string = "",
+) -> bool {
+	replacement: config.Prefs
+	prefs_register(&replacement, context.allocator)
+	file_problems, ok := prefs_load_checked(&replacement, path == "" ?prefs_file(): path)
+	if !ok {
+		config.prefs_destroy(&replacement)
+		instance.owner_stop(owner)
+		errln("papier: the preferences cannot be read")
+		return false
+	}
+	_, args_problems := config.apply_args(&replacement, args, context.temp_allocator)
+	_ = collections.append_slice(&args_problems, collections.to_slice(&file_problems))
+	config.prefs_destroy(prefs)
+	prefs^, problems^ = replacement, args_problems
+	return true
+}
+
+prefs_report_problems :: proc(problems: collections.Array(string)) {
+	for problem in collections.to_slice(&problems) { errf("papier: {}", problem) }
+}
+
+prefs_register :: proc(p: ^config.Prefs, descriptions: Allocator) {
 	p^ = config.prefs_make()
 	prefs_page.standard_register(p, prefs_page.STANDARD_ALL, standard_defaults(), descriptions)
 	config.register(p, PREF_DEFS)
@@ -104,10 +146,6 @@ prefs_open :: proc(p: ^config.Prefs, args: []string, descriptions: Allocator = c
 		}
 	}
 	prefs_page.changelog_register(p) // (the version last started: What's new after an update)
-	_, file_problems := config.load_file(p, path == "" ?prefs_file(): path, .User)
-	rest, problems    = config.apply_args(p, args, context.temp_allocator)
-	_ = collections.append_slice(&problems, collections.to_slice(&file_problems))
-	return
 }
 
 prefs_read :: proc(p: ^config.Prefs, allocator: Allocator = context.allocator) -> (s: Settings) {

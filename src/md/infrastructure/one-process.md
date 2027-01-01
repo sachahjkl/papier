@@ -21,8 +21,17 @@ never closed. The toolkit marks the window closed when the request comes; `host_
   its window frozen and its memory growing by tens of megabytes a second. `papiertool live` closes the window through
   sway (`swaymsg kill`) and checks that it hides and comes back.
 
-On Linux and Windows, quit closes the UI post queues before detaching Setup on the UI thread. The shutdown worker
-finishes Setup on that same Install object. Launch the installed copy only after the watcher releases the instance.
+On all three platforms, close the UI post queues and retire frame callbacks before the main thread starts the
+shutdown pump. The pump serves native completions while workers stop. It does not run application callbacks.
+Arm one 60-second watchdog before saving placement or withdrawing any host. Keep it armed across worker phases
+and native destruction. Admission failure keeps the app intact. Reuse the same deadline if admission is retried.
+Keep the hosts alive until their producers stop. Wait for retirement on the worker, then finish Settings before
+the history host on the interface thread.
+On Linux and Windows, detach Setup on the interface thread and finish the same Install object on a worker.
+The clipboard watcher closes its listener on its own thread and finishes accepted local writes.
+The reader finishes pending file writes and cancels pending reads and desktop actions. The final worker releases the instance claim after
+the view and preference writes and the crash session end. If the final preference save fails, report failure and
+release the profile as usual. Do not launch an installed copy or a requested restart with stale preferences.
 
 The startup worker must obtain the chores pool before preparing DevTools or starting profile services. If the pool
 is unavailable, startup releases the instance claim without opening a window. This prevents a pool startup retry
@@ -38,7 +47,7 @@ refused submission or quit while the transport starts.
 
 The DevTools shutdown fixtures call `tasks.run_startup` from a fresh worker. Earlier offscreen frames mark the test
 runner as an interface thread for its lifetime, so startup on that thread depends on test order. Keep window setup,
-submission and shutdown on the runner because Darwin shutdown must run on the AppKit main thread.
+submission and shutdown on the runner because the shutdown pump requires the process's main thread.
 
 ## The second start
 
@@ -46,12 +55,58 @@ A second `papier` takes the instance name (`trame:instance`: a lock file and a U
 taken, sends its command (`show`, `toggle`, `copy 42`…) and ends. The compositor binds `papier toggle`; papier binds no
 global key of its own.
 
+The command line can read preferences before it knows whether it will become the resident. If it gets the claim,
+read the resident profile again while holding it. The previous owner can save a newer profile before releasing it.
+Use the same checked reader as reload. If it cannot read the full profile, release the claim before starting a writer.
+On Linux and Windows, watcher startup transfers the claim only if it can start its thread. A refused start leaves
+one owner in startup so shutdown can release the claim once.
+
 - A start or a command waits the toolkit's `instance.WAIT_MS_DEFAULT` (2 s) for a papier that is starting or closing;
   a silent one ends the wait at once. papier keeps no wait of its own: no command needs a shorter one.
 - An installer's `--status` and `--quit` are the toolkit's `instance.running` and `instance.quit`: the running papier
   takes the toolkit's quit message as its own Quit.
-- A reload reads the current preference file and reapplies the resident's startup overrides in both workers.
-  The second process can change the file; its command-line overrides belong only to its own run.
+- A second process can change the file; its command-line overrides belong only to its own run.
+  The watcher forwards the reload request. It receives settings from the registry the window adopts.
+  This prevents it from trimming history using a file the window has not accepted.
+
+The window closes admission to its preference writer when it starts a reload. The saver drops the old pending
+text, and the reader waits for any write that already started before opening the file. The frame never waits.
+The read defines the ordering with an already active write. It does not roll back a write that completed before it.
+
+The live registry borrows the watcher's reload marker from writer start until writer stop. Its address stays
+stable, including while the watcher initializes and retires. If a request arrives during a frame, Trame reserves
+its edit generation at the first mutation that sees the marker. When Papier takes the request, admission keeps
+that generation. Only Papier publishes and takes the marker.
+
+The reader prepares a replacement registry, including
+the installation and sidebar definitions already registered in Papier. If the first settings build registers
+the sidebar during a read, repeat the read with those definitions and keep the edit window open.
+Adoption replays only the edited keys and keeps the existing observers. A local
+change wins for its key, including a reset. Notify observers only of effective changes after adoption.
+
+One reserved task on the reader's pool transfers ownership without creating a job on the interface thread.
+An overlapping request keeps the edit window open and makes the current result obsolete. Discard that result
+on the reader before the next read. After adoption, send the old registry and its definition arena to the reader
+for destruction.
+Taking the reload marker reserves adoption against publication of a new request. If a request wins that order,
+read again in the same edit window before notifying observers or passing settings to the watcher. Check the same
+marker before publishing a save, including when a request arrived after the window handled its other commands.
+Only a missing profile means reset to defaults. A read error, a non-file or incomplete syntax cancels the reload.
+Accept unknown names and invalid values in complete records; later versions can still use their original text.
+Use one read for validation and parsing. Check that the loader accounted for every complete record. An allocation
+or decoding failure can stop the loader early, including on the last record. Only diagnostics that describe a
+retained value count as a parsed record. Reapply the resident's startup overrides after the complete read.
+If the pool refuses the read or Trame refuses the replacement, cancel the reload and reopen the writer.
+Keep local edits for the next save. If the pool refuses destruction, keep the registry for the next read or quit.
+Republish the retained settings on cancellation so the capture watcher can resume at the current revision.
+The pool copies the task before entering its callback. After publishing completion, the callback only wakes
+the window it copied before publication. The reader joins before the wake target is destroyed.
+
+An acknowledged reload survives the watcher's window queue and the shutdown of its listener. Before validating
+the last Settings fields and window placement, open the edit window without reading or waiting. This protects
+those edits even if an in-flight handler has not published its reload marker yet. The shutdown worker waits for
+the last handler and takes any outstanding reload. If none exists, cancel the edit window without draining the
+writer. Otherwise, complete the read and rebase without applying window effects, then save the rebased profile.
 
 ## What the shortcut does
 
@@ -119,7 +174,8 @@ queue before it starts a shutdown worker. The worker joins producers and discard
 thread detaches any host. AppKit can complete native work during this wait without drawing frames or running
 application callbacks.
 
-Each Darwin shutdown worker has one minute to finish. Final storage writes need more time than a command exchange.
+Allow one minute for application shutdown. Each pump phase takes only the time left in that budget.
+Final storage writes need more time than a command exchange.
 The history writer terminates and reaps its private clipboard helper before releasing its references.
 If the shutdown worker cannot start, Papier reports the failure and exits.
 On expiry after admission, Trame exits the process with code 124.
@@ -131,7 +187,9 @@ Keep the handler's memory alive until Trame completes the server stop.
 ## Updates
 
 
-On Linux and Windows, Papier restarts hidden once the executable is installed and the window is hidden.
+On Linux and Windows, Setup supplies the installation target before the updater starts. For a Setup install,
+Trame records the version during placement. Keep the last published phase and check it after hiding the window.
+The restart must not wait for another event or another status change.
 On macOS, Trame verifies the signed DMG and installs the full bundle on a worker. Hiding the window keeps the resident alive.
 The user requests restart after saving or cancelling any history edit. Trame opens the installed bundle after Papier
 drains accepted writes and releases the profile claim.

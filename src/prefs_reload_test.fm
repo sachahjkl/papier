@@ -1,0 +1,411 @@
+#module papier
+
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+#import "std:threads"
+trame_base :: #import "trame:base"
+#import "trame:config"
+#import "trame:instance"
+#import "trame:prefs_page"
+#import "trame:store"
+#import "trame:testkit"
+
+@(test)
+papier_startup_reads_the_profile_after_handover :: proc(t: ^testing.T) {
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			t := (^testing.T)(data)
+			PROFILE_WIDTH :: i64(720)
+			SAVED\ _WIDTH :: i64(740)
+			START_HEIGHT :: i64(640)
+			WIDTH :: "window.width"
+			HEIGHT :: "window.height"
+			directory := testkit.temp_folder(t, "papier-claim-profile")
+			path      := fmt.temp("{}/prefs", directory)
+			options   := instance.Instance_Options {name = instance.key("papier.test", directory), wait_ms = -1}
+			outcome, previous := instance.acquire(options, nil)
+			if !testing.expect_value(t, outcome, instance.Outcome.First) do return
+			defer instance.owner_stop(&previous)
+			if !testing.expect(t, config.write_user_file(path, fmt.temp("{}\n{}\t{}\n", config.USER_MAGIC, WIDTH, PROFILE_WIDTH))) do return
+			prefs: config.Prefs
+			defer config.prefs_destroy(&prefs)
+			args        := []string {"--pref", fmt.temp("{}={}", HEIGHT, START_HEIGHT), "--hidden"}
+			_, problems := prefs_open(&prefs, args, context.temp_allocator, path)
+			testing.expect_value(t, config.int_of(&prefs, WIDTH), PROFILE_WIDTH)
+			if !testing.expect(t, config.write_user_file(path, fmt.temp("{}\n{}\t{}\n", config.USER_MAGIC, WIDTH, SAVED_WIDTH))) do return
+			instance.owner_stop(&previous)
+			claimed, owner, loaded := prefs_claim(&prefs, args, &problems, options, nil, path)
+			defer instance.owner_stop(&owner)
+			testing.expect(t, loaded)
+			testing.expect_value(t, claimed, instance.Outcome.First)
+			testing.expect_value(t, config.int_of(&prefs, WIDTH), SAVED_WIDTH)
+			testing.expect_value(t, config.int_of(&prefs, HEIGHT), START_HEIGHT)
+			instance.owner_stop(&owner)
+
+			// The next owner sees a valid first record and an interrupted last record.
+			interrupted := fmt.temp("{}\n{}\t{}\n{}\t", config.USER_MAGIC, WIDTH, PROFILE_WIDTH, HEIGHT)
+			if !testing.expect(t, config.write_user_file(path, interrupted)) do return
+			refused, failed_owner, profile_ok := prefs_claim(&prefs, args, &problems, options, nil, path)
+			defer instance.owner_stop(&failed_owner)
+			testing.expect(t, !profile_ok && refused != .First, "an interrupted second read cannot start a writer")
+			testing.expect_value(t, config.int_of(&prefs, WIDTH), SAVED_WIDTH)
+			recovered, replacement := instance.acquire(options, nil)
+			testing.expect_value(t, recovered, instance.Outcome.First)
+			defer instance.owner_stop(&replacement)
+			INVALID_WIDTH :: "not an integer"
+			if !testing.expect(t, config.write_user_file(path, fmt.temp("{}\n{}\t{}\n", config.USER_MAGIC, WIDTH, INVALID_WIDTH))) do return
+			testing.expect(t, prefs_read_claimed(&prefs, &replacement, args, &problems, path))
+			text, present := config.user_text(&prefs, WIDTH)
+			testing.expect(t, present)
+			testing.expect_value(t, text, INVALID_WIDTH)
+			testing.expect_value(t, os.remove(path), .None)
+			testing.expect(t, prefs_read_claimed(&prefs, &replacement, args, &problems, path))
+			_, present = config.user_text(&prefs, WIDTH)
+			testing.expect(t, !present)
+			testing.expect_value(t, config.int_of(&prefs, HEIGHT), START_HEIGHT)
+		}, t)
+}
+
+@(test)
+papier_reload_refused_submission_leaves_writer_open :: proc(t: ^testing.T) {
+	TEST_LIMIT :: 6 * time.Second
+	WIDTH_PREF :: "window.width"
+	PROFILE_WIDTH :: i64(720)
+	testing.set_fail_timeout(t, TEST_LIMIT)
+	app: App
+	path := fmt.temp("{}/prefs", testkit.temp_folder(t, "papier-refused-reload"))
+	app.prefs_path = path
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			app := (^App)(data)
+			prefs_open(&app.prefs, nil, path = app.prefs_path)
+			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
+			store.writer_put(&app.prefs_writer.file, nil)
+			store.writer_flush(&app.prefs_writer.file)
+		}, &app) do return
+	defer testkit.run_worker(t, proc(data: rawptr) {
+			app := (^App)(data)
+			config.user_writer_stop(&app.prefs_writer, &app.prefs)
+			config.prefs_destroy(&app.prefs)
+			memory.free(app.status, context.allocator)
+		}, &app)
+
+	// Simulate a reader whose last dispatch cannot accept new work.
+	app.reader.up, app.reader.scheduled = true, true
+	app_request_prefs_reload(&app)
+	if !testing.expect(t, !app.prefs_reload.active, "refusal must not leave the reload active") do return
+	testing.expect_value(t, config.set_int(&app.prefs, WIDTH_PREF, PROFILE_WIDTH), .None)
+	config.user_writer_save(&app.prefs_writer, &app.prefs)
+	Proof :: struct { app: ^App, t: ^testing.T }
+	proof := Proof {&app, t}
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			proof := (^Proof)(data)
+			store.writer_flush(&proof.app.prefs_writer.file)
+			bytes, status := os.read_entire_file(proof.app.prefs_path, context.temp_allocator)
+			testing.expect(proof.t, status == .None)
+			testing.expect_value(proof.t, string(bytes), fmt.temp("{}\n{}\t{}\n", config.USER_MAGIC, WIDTH_PREF, PROFILE_WIDTH))
+		}, &proof)
+}
+
+@(test)
+papier_reload_discards_pending_preferences :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .Discard)
+}
+
+@(test)
+papier_reload_keeps_a_new_edit_and_observers :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .Edit)
+}
+
+@(test)
+papier_reload_finishes_on_shutdown_with_a_reset :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .Quit)
+}
+
+@(test)
+papier_reload_replaces_an_unconsumed_reply :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .Latest)
+}
+
+@(test)
+papier_reload_is_taken_before_the_frame_can_save :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .Before_Save)
+}
+
+@(test)
+papier_reload_preserves_an_edit_after_the_request_in_the_same_frame :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .During_Frame)
+}
+
+@(test)
+papier_reload_refuses_incomplete_or_unreadable_profiles :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .Directory)
+	prefs_reload_test(t, .Incomplete)
+	prefs_reload_test(t, .Empty)
+}
+
+@(test)
+papier_reload_resets_after_profile_removal :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .Removed)
+}
+
+@(test)
+papier_reload_keeps_invalid_values_in_complete_records :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .Invalid_Value)
+}
+
+@(test)
+papier_reload_refuses_a_partially_allocated_profile :: proc(t: ^testing.T) {
+	prefs_reload_test(t, .Allocation_Failure)
+}
+
+@(private = "file")
+Prefs_Reload_Test :: enum { Discard, Edit, Quit, Latest, Before_Save, During_Frame, Directory, Incomplete, Empty, Removed, Invalid_Value, Allocation_Failure }
+
+@(private = "file")
+RELOAD_LARGE_VALUE :: "This unknown setting is the last complete record in the file. Its allocation must fail."
+
+@(private = "file")
+Prefs_Reload_Allocator :: struct {
+	heap:       Allocator,
+	checking:   bool,
+	calls:      int,
+	fail_value: bool,
+	value_refused: Atomic(bool),
+	retired:       Atomic(uintptr),
+	released:      Atomic(bool),
+}
+
+@(private = "file")
+prefs_reload_allocate :: proc(data: rawptr, mode: memory.Allocator_Mode, size, alignment: int,
+	old: rawptr, old_size: int, location: Source_Place) -> ([]byte, memory.Allocator_Error) {
+	probe := (^Prefs_Reload_Allocator)(data)
+	if probe.fail_value && size == len(RELOAD_LARGE_VALUE) && (mode == .Allocate || mode == .Allocate_Non_Zeroed) {
+		probe.value_refused.store(true, .Release)
+		return nil, .Out_Of_Memory
+	}
+	if trame_base.on_interface_thread() && probe.checking { probe.calls += 1 }
+	if mode == .Free && old != nil && uintptr(old) == probe.retired.load(.Acquire) {
+		probe.released.store(true, .Release)
+	}
+	return (transmute(memory.Allocator_Proc) probe.heap.procedure)(probe.heap.data, mode, size, alignment, old, old_size, location)
+}
+
+@(private = "file")
+prefs_reload_test :: proc(t: ^testing.T, mode: Prefs_Reload_Test) {
+	TEST\  _LIMIT :: 10 * time.Second
+	REPLY\ _LIMIT :: 3 * time.Second
+	DEFERRED_SAVE :: time.Hour
+	WIDTH\  _PREF :: "window.width"
+	HEIGHT\ _PREF :: "window.height"
+	LIMIT\  _PREF :: "history.max_entries"
+	DESTRUCTIVE_LIMIT :: 1
+	PENDING\ _WIDTH :: i64(600)
+	EARLY\   _WIDTH :: i64(610)
+	PROFILE\ _WIDTH :: i64(720)
+	NEWEST\  _WIDTH :: i64(740)
+	OLD\   _HEIGHT :: i64(640)
+	EDIT\  _HEIGHT :: i64(540)
+	FINAL\ _HEIGHT :: i64(560)
+	FILE\  _HEIGHT :: i64(700)
+	INVALID_HEIGHT :: "not an integer"
+	SIDEBAR_FOLD :: "folded narrow"
+	testing.set_fail_timeout(t, TEST_LIMIT)
+	read_refused := mode == .Directory || mode == .Incomplete || mode == .Empty || mode == .Allocation_Failure
+	Fixture :: struct {
+		app: App, directory: string, t: ^testing.T, mode: Prefs_Reload_Test,
+		stopped: bool, text: string, probe: Prefs_Reload_Allocator,
+	}
+	fixture := Fixture {directory = testkit.temp_folder(t, "papier-reload"), .t, .mode,
+		probe = {heap = os.heap_allocator()}}
+	app := &fixture.app
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			f   := (^Fixture)(data)
+			app := &f.app
+			app.prefs_path = fmt.to_string("{}/prefs", f.directory)
+			allocator     := Allocator {procedure = transmute(rawptr) prefs_reload_allocate, data = &f.probe}
+			push_context (allocator = allocator) { prefs_open(&app.prefs, nil, path = app.prefs_path) }
+			config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path, reload_pending = &app.watcher.reload_pending)
+			store.writer_put(&app.prefs_writer.file, nil)
+			store.writer_flush(&app.prefs_writer.file)
+			saver := &app.prefs_writer.file.saver
+			sync.mutex_lock(&saver.mutex)
+			saver.wait, saver.most = DEFERRED_SAVE, DEFERRED_SAVE
+			testing.expect_value(f.t, config.set_int(&app.prefs, WIDTH_PREF, PENDING_WIDTH), .None)
+			if f.mode == .Quit { testing.expect_value(f.t, config.set_int(&app.prefs, HEIGHT_PREF, OLD_HEIGHT), .None) }
+			config.user_writer_save(&app.prefs_writer, &app.prefs)
+			sync.mutex_unlock(&saver.mutex)
+			file := fmt.temp("{}\n{}\t{}\n", config.USER_MAGIC, WIDTH_PREF, PROFILE_WIDTH)
+			switch f.mode {
+			case .Quit: file = fmt.temp("{}\n{}\t{}\n{}\t{}\n", config.USER_MAGIC, HEIGHT_PREF, FILE_HEIGHT, WIDTH_PREF, PROFILE_WIDTH)
+			case .Latest: file = fmt.temp("{}{}\t{}\n", file, LIMIT_PREF, DESTRUCTIVE_LIMIT)
+			case .Invalid_Value: file = fmt.temp("{}\n{}\t{}\n", file, HEIGHT_PREF, INVALID_HEIGHT)
+			case .Allocation_Failure:
+				file = fmt.temp("{}future.setting\t{}\n", file, RELOAD_LARGE_VALUE)
+				f.probe.fail_value = true
+			case .Incomplete: file = fmt.temp("{}{}", file, HEIGHT_PREF)
+			case .Empty: file = ""
+			case:
+			}
+			switch f.mode {
+			case .Directory:
+				testing.expect_value(f.t, os.remove(app.prefs_path), .None)
+				testing.expect_value(f.t, os.make_directory(app.prefs_path), .None)
+			case .Removed: testing.expect_value(f.t, os.remove(app.prefs_path), .None)
+			case: testing.expect(f.t, config.write_user_file(app.prefs_path, file))
+			}
+			reader_start(&app.reader, nil, f.directory)
+		}, &fixture) do return
+	defer {
+		prefs_page.standard_unwatch(&app.standard)
+		settings_free(&app.settings)
+		_ = testkit.run_worker(t, proc(data: rawptr) {
+				app := (^App)(data)
+				reader_stop(&app.reader)
+				prefs_reload_finish(app, nil)
+				config.user_writer_stop(&app.prefs_writer, &app.prefs)
+				prefs_reload_destroy(&app.prefs, &app.prefs_reload.live_defs)
+				memory.free(app.prefs_path, context.allocator)
+			}, app)
+	}
+
+	notified       := 0
+	width_notified := 0
+	config.watch(&app.prefs, HEIGHT_PREF, proc(user: rawptr, _: string, _: ^config.Prefs) {
+			(^int)(user)^ += 1
+		}, &notified)
+	config.watch(&app.prefs, WIDTH_PREF, proc(user: rawptr, _: string, _: ^config.Prefs) {
+			(^int)(user)^ += 1
+		}, &width_notified)
+	trame_base.interface_thread_mark()
+	blocking := trame_base.blocking_count_here()
+	fixture.probe.checking = true
+	if mode == .Before_Save {
+		app_requests(app)
+		testing.expect_value(t, config.set_int(&app.prefs, HEIGHT_PREF, EDIT_HEIGHT), .None)
+		accepted_version := app.prefs_writer.version
+		watcher_request_reload(&app.watcher)
+		app_save_preferences(app)
+		testing.expect_value(t, app.prefs_writer.version, accepted_version)
+		testing.expect(t, app.prefs_reload.active)
+	} else if mode == .During_Frame {
+		app_save_preferences(app)
+		testing.expect_value(t, config.set_int(&app.prefs, WIDTH_PREF, EARLY_WIDTH), .None)
+		watcher_request_reload(&app.watcher)
+		testing.expect_value(t, config.set_int(&app.prefs, HEIGHT_PREF, EDIT_HEIGHT), .None)
+		width_notified = 0
+		app_requests(app)
+	} else {
+		watcher_request_reload(&app.watcher)
+		app_requests(app)
+	}
+	fixture.probe.checking = false
+	width := PROFILE_WIDTH
+	if mode == .Removed { width = config.entry(&app.prefs, config.ref_of(&app.prefs, WIDTH_PREF)).def.default.i }
+	if read_refused {
+		width = PENDING_WIDTH
+		testing.expect_value(t, config.set_int(&app.prefs, HEIGHT_PREF, EDIT_HEIGHT), .None)
+	}
+	if mode == .Quit {
+		testing.expect_value(t, config.reset(&app.prefs, HEIGHT_PREF), .None)
+	} else {
+		if mode == .Edit {
+			testing.expect_value(t, config.set_int(&app.prefs, HEIGHT_PREF, EDIT_HEIGHT), .None)
+			config.register(&app.prefs, []config.Def {{name = prefs_page.SIDEBAR_FOLD_PREF, kind = .String, hidden = true}})
+			testing.expect_value(t, config.set_string(&app.prefs, prefs_page.SIDEBAR_FOLD_PREF, SIDEBAR_FOLD), .None)
+		}
+		if mode == .Latest {
+			started := time.monotonic_now()
+
+			for !app.prefs_reload.done.load(.Acquire) && time.monotonic_since(started) < REPLY_LIMIT { threads.yield() }
+
+			if !testing.expect(t, app.prefs_reload.done.load(.Acquire), "the first read completed") do return
+			fixture.probe.retired.store(uintptr(app.prefs_reload.replacement.entries.data), .Release)
+			testing.expect_value(t, config.set_int(&app.prefs, HEIGHT_PREF, EDIT_HEIGHT), .None)
+			_ = testkit.run_worker(t, proc(data: rawptr) {
+					f := (^Fixture)(data)
+					testing.expect(f.t, config.write_user_file(f.app.prefs_path, fmt.temp("{}\n{}\t{}\n", config.USER_MAGIC, WIDTH_PREF, NEWEST_WIDTH)))
+				}, &fixture)
+			fixture.probe.checking = true
+			app_requests(app)
+			// B arrives after this frame checked its requests and before it tries to adopt A.
+			watcher_request_reload(&app.watcher)
+			generation := app.prefs_writer.reload
+			_ = app_follow_reader(app)
+			fixture.probe.checking = false
+			testing.expect_value(t, config.int_of(&app.prefs, WIDTH_PREF), PENDING_WIDTH)
+			testing.expect_value(t, app.prefs_writer.reload, generation)
+			testing.expect_value(t, width_notified, 0)
+			testing.expect(t, !app.settings_due, "an obsolete reply must not publish its history limit")
+			width = NEWEST_WIDTH
+		}
+		started := time.monotonic_now()
+		fixture.probe.checking = true
+
+		for app.prefs_reload.active && time.monotonic_since(started) < REPLY_LIMIT {
+			_ = app_follow_reader(app)
+			threads.yield()
+		}
+
+		fixture.probe.checking = false
+		testing.expect(t, !app.prefs_reload.active)
+		testing.expect_value(t, app.prefs_reload.failed, read_refused)
+		testing.expect_value(t, config.int_of(&app.prefs, WIDTH_PREF), width)
+		testing.expect_value(t, width_notified, read_refused ?0: 1)
+		if read_refused {
+			testing.expect_value(t, config.int_of(&app.prefs, HEIGHT_PREF), EDIT_HEIGHT)
+		}
+		if mode == .Latest {
+			testing.expect(t, fixture.probe.released.load(.Acquire), "the reader freed the superseded registry")
+		}
+	}
+	if mode == .Edit {
+		testing.expect_value(t, config.int_of(&app.prefs, HEIGHT_PREF), EDIT_HEIGHT)
+		notified = 0
+		testing.expect_value(t, config.set_int(&app.prefs, HEIGHT_PREF, FINAL_HEIGHT), .None)
+		testing.expect_value(t, notified, 1)
+	}
+	if mode == .Invalid_Value {
+		value, found := config.user_text(&app.prefs, HEIGHT_PREF)
+		testing.expect(t, found)
+		testing.expect_value(t, value, INVALID_HEIGHT)
+		testing.expect_value(t, config.set_int(&app.prefs, WIDTH_PREF, NEWEST_WIDTH), .None)
+		width = NEWEST_WIDTH
+	}
+	testing.expect_value(t, trame_base.blocking_count_here(), blocking)
+	testing.expect_value(t, fixture.probe.calls, 0)
+	if mode == .Allocation_Failure {
+		testing.expect(t, fixture.probe.value_refused.load(.Acquire), "the last record failed allocation")
+	}
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			f   := (^Fixture)(data)
+			app := &f.app
+			reader_stop(&app.reader)
+			prefs_reload_finish(app, nil)
+			if f.mode == .Directory { testing.expect_value(f.t, os.remove(app.prefs_path), .None) }
+			f.stopped      = config.user_writer_stop(&app.prefs_writer, &app.prefs)
+			bytes, status := os.read_entire_file(app.prefs_path)
+			if f.mode == .Removed {
+				testing.expect_value(f.t, status, os.Error.Not_Found)
+				return
+			}
+			testing.expect(f.t, status == .None)
+			f.text = string(bytes)
+		}, &fixture)
+	testing.expect(t, fixture.stopped)
+	expected := fmt.temp("{}\n{}\t{}\n", config.USER_MAGIC, WIDTH_PREF, width)
+	if mode == .Edit {
+		expected = fmt.temp("{}\n{}\t{}\n{}\t{}\n{}\t{}\n", config.USER_MAGIC, prefs_page.SIDEBAR_FOLD_PREF, SIDEBAR_FOLD, HEIGHT_PREF, FINAL_HEIGHT, WIDTH_PREF, width)
+	}
+	if mode == .Latest || mode == .During_Frame || read_refused {
+		expected = fmt.temp("{}\n{}\t{}\n{}\t{}\n", config.USER_MAGIC, HEIGHT_PREF, EDIT_HEIGHT, WIDTH_PREF, width)
+	}
+	if mode == .Invalid_Value {
+		expected = fmt.temp("{}\n{}\t{}\n{}\t{}\n", config.USER_MAGIC, HEIGHT_PREF, INVALID_HEIGHT, WIDTH_PREF, width)
+	}
+	if mode == .Removed { expected = "" }
+	testing.expect_value(t, fixture.text, expected)
+	memory.free(fixture.text, os.heap_allocator())
+}

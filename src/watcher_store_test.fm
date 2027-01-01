@@ -32,6 +32,8 @@ history_watcher_reload_keeps_resident_overrides :: proc(t: ^testing.T) {
 			window: platform.Window
 			wt := Watcher {system = {.store}, window = &window, startup_args = args, settings = prefs_read(&initial)}
 			defer store = wt.store
+			if !testing.expect(t, watcher_init_common(&wt)) do return
+			#if target.OS == .Linux { wt.wake_fd = -1 }
 			defer watcher_free(&wt)
 
 			// A second instance writes an unrelated setting and asks the resident to reload.
@@ -41,7 +43,16 @@ history_watcher_reload_keeps_resident_overrides :: proc(t: ^testing.T) {
 			defer config.prefs_destroy(&edit)
 			if !testing.expect_value(t, config.set_int(&edit, "history.max_entries", NEW_HISTORY_LIMIT), config.Set_Error.None) do return
 			if !testing.expect(t, config.save_user(&edit, path)) do return
-			watcher_apply(&wt, {verb = .Reload}, prefs_path = path)
+			previous_limit := wt.settings.max_entries
+			watcher_apply(&wt, {verb = .Reload})
+			if !testing.expect(t, watcher_take_reload(&wt)) do return
+			testing.expect_value(t, wt.settings.max_entries, previous_limit)
+			adopted: config.Prefs
+			prefs_open(&adopted, args, context.temp_allocator, path = path)
+			defer config.prefs_destroy(&adopted)
+			watcher_settings(&wt, &adopted)
+			watcher_inbox_finish(&wt)
+			if !testing.expect(t, watcher_take_settings(&wt)) do return
 			#if target.OS == .Darwin {
 				// Replay a baseline, a refusal and a valid copy if the reload incorrectly enables capture.
 				environment := []string {fmt.temp("{}=darwin_clipboard_child_fixture", testing.TEST_FILTER_VARIABLE)}

@@ -15,7 +15,7 @@ fmt :: #import "std:format"
 #import "std:os"
 #import "std:slice"
 time :: #import "std:temporal"
-threads :: #import "std:threads"
+setup :: #import "trame:setup"
 cli :: #import "trame:cli"
 config :: #import "trame:config"
 crash_bar :: #import "trame:crash_bar"
@@ -34,6 +34,7 @@ prefs_page :: #import "trame:prefs_page"
 tasks :: #import "trame:tasks"
 timefmt :: #import "trame:timefmt"
 #import "trame:ui"
+#import "trame:update"
 papier_update :: #import "update"
 
 // papier's own texts in each language it speaks besides English (the toolkit's are the toolkit's).
@@ -64,6 +65,7 @@ App :: struct {
 	emoji_data:   []u8, // The Darwin worker reads the font file before the host opens.
 	prefs:        config.Prefs,
 	prefs_writer: config.User_Writer, // the preferences file, written off the window's thread when they change
+	prefs_reload: Prefs_Reload,
 	prefs_path:   string, // the preferences file, at the settings' foot (owned)
 	standard:     prefs_page.Standard_Watch, // the toolkit's standard settings, applied as they change
 	themes_file:  prefs_page.Themes_File, // papier's themes, then the user's own (themes.txt beside the preferences)
@@ -146,12 +148,14 @@ App :: struct {
 	history_failed: bool,
 	capture_status: string,
 	sel_rect:       ui.Rect, // the selected row, as last built (where the Menu key opens the menu)
-	room:        f32, // the page's width at this build (the window's, but what views docked at a side take), logical pixels
-	install:     prefs_page.Install, // the install: its offer, its dialog, the settings' page
-	changelog:   prefs_page.Changelog, // What's new: CHANGELOG.md on a page of the settings, said once after an update
-	start:       ^host.Program_Start, // its restart_after_exit starts this program again once it has ended
-	updates:     prefs_page.Updates, // program updates handling
-	hotkey_held: bool, // Windows: window.shortcut is registered
+	room:         f32, // the page's width at this build (the window's, but what views docked at a side take), logical pixels
+	install:      prefs_page.Install, // the install: its offer, its dialog, the settings' page
+	changelog:    prefs_page.Changelog, // What's new: CHANGELOG.md on a page of the settings, said once after an update
+	start:        ^host.Program_Start,
+	restart:      Restart_Mode,
+	updates:      prefs_page.Updates,
+	update_phase: update.Phase,
+	hotkey_held:  bool, // Windows: window.shortcut is registered
 	shortcut_problem: string, // why it is not (owned; "": it is)
 	status:       string, // a message for the status bar (owned), until status_until (ui clock, ms)
 	paste_due:    bool, // the paste keys wait for the focus to be back in another window (app_paste_follow)
@@ -188,7 +192,7 @@ app_prepare :: proc(data: rawptr) {
 	#if target.OS != .Darwin { prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer) }
 	prefs_page.language_start(&app.prefs, PROGRAM_CATALOGUES)
 	app.prefs_path = prefs_file(os.heap_allocator())
-	config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path)
+	config.user_writer_start(&app.prefs_writer, &app.prefs, app.prefs_path, reload_pending = &app.watcher.reload_pending)
 	prefs_page.themes_file_init(&app.themes_file, themes_file(), themes())
 	app.remembered = state_load()
 	app.state_file = state_path(os.heap_allocator())
@@ -214,8 +218,7 @@ app_connect :: proc(data: rawptr) {
 		if !watcher_start(&app.watcher, win, &app.prefs, startup.directory) do return
 		if !watcher_store_ready(&app.watcher) { watcher_stop(&app.watcher); return }
 	} else {
-		if !watcher_start(&app.watcher, startup.owner, win, &app.prefs) do return
-		startup.owner = {} // The watcher now owns the instance claim.
+		if !watcher_start(&app.watcher, &startup.owner, win, &app.prefs) do return
 	}
 	ui.palette_memory_open(&app.palette, &app.main.state, palette_choices_path())
 	reader_start(&app.reader, win, startup.directory, startup.args)
@@ -228,52 +231,35 @@ app_connect :: proc(data: rawptr) {
 app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup_asked: bool = false, directory: string = "",
 	startup_args: []string = nil,
 ) -> cli.Exit {
-	claim := owner
-	defer {
-		#if target.OS == .Darwin {
-			if claim.state != .None {
-				resident_finish(proc(data: rawptr) { instance.owner_stop((^instance.Owner)(data)) }, &claim)
-			}
-		}
+	app := memory.new(App, context.allocator) or {
+		claim := owner
+		app_shutdown_phase(time.monotonic_now(), proc(data: rawptr) { instance.owner_stop((^instance.Owner)(data)) }, &claim)
+		return .Failed
 	}
-	app := memory.new(App, context.allocator) or { return .Failed }
 	defer memory.free(app, context.allocator)
 	program: host.Program_Start
 	app.start = &program
-	startup  := App_Startup {.app, .prefs, args = startup_args, owner = claim, .directory}
-	defer {
-		#if target.OS == .Darwin {
-			// The callback data and profile claim outlive the hosts, the final writes and the crash session.
-			if app.watcher.server != nil {
-				resident_finish(proc(data: rawptr) { instance.serve_stop((^instance.Server)(data)) }, app.watcher.server)
-			}
-		} else { memory.free(startup.directory, os.heap_allocator()) }
-	}
+	startup  := App_Startup {.app, .prefs, args = startup_args, .owner, .directory}
+	#if target.OS != .Darwin { defer memory.free(startup.directory, os.heap_allocator()) }
 	worker_ran: bool
 	#if target.OS == .Darwin { worker_ran = resident_startup(app_prepare, &startup) }
 	else { worker_ran = tasks.run_startup(app_prepare_devtools, &startup) }
 	if !worker_ran || !startup.chores_ready {
 		if !worker_ran { errln("papier: cannot start the lifecycle worker") }
 		else { errln("papier: cannot start the background work pool") }
-		#if target.OS != .Darwin { app_shutdown(&startup) }
+		app_close_required(&startup)
 		return .Failed
 	}
 	#if target.OS == .Darwin {
-		claim = startup.owner
 		if app.watcher.server == nil {
 			errln("papier: the command socket cannot be opened")
-			app_shutdown(&startup)
+			app_close_required(&startup)
 			return .Failed
 		}
 	} else { app_prepare(&startup) }
-	ctx       := context
-	ctx.logger = program.logger
-	context    = ctx
-	defer {
-		#if target.OS == .Darwin {
-			resident_finish(proc(data: rawptr) { host.program_end((^host.Program_Start)(data)) }, &program)
-		} else { host.program_end(&program) }
-	}
+	ctx         := context
+	ctx.logger   = program.logger
+	context      = ctx
 	app.diagrams = markdown.Diagrams {layout = mermaid.layout}
 	crash_bar.init(&app.crash_bar, program.last_crash)
 	app.ids_version = 1 // Zero would tell the list to compare the IDs.
@@ -281,19 +267,12 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	platform.dragdrop_thread_init()
 	if !app_open_window(app) {
 		log.error("papier: no window")
-		#if target.OS == .Darwin { watcher_refuse_admission(&app.watcher) }
-		app_shutdown(&startup)
-		#if target.OS == .Darwin {
-			release_views(app)
-			resident_finish(proc(data: rawptr) { app_free((^App)(data)) }, app)
-		} else {
-			ui.views_destroy(&app.views)
-			app_free(app)
-		}
+		app_close_required(&startup)
 		return .Failed
 	}
 	h   := &app.main
 	win := h.win
+	_    = prefs_page.user_writer_wake_on(&app.prefs_writer, win)
 	_    = devtools.start_from_env_async(app.devtools, win)
 	ui.set_views(&h.state, &app.views)
 	ui.views_set_windows(&app.views, host.view_windows(h.shared))
@@ -337,7 +316,7 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 	if startup.ready {
 		prefs_page.updates_start(&app.updates, {
 				product = papier_update.PRODUCT, repository = "sachahjkl/papier", version = APP_VERSION,
-				prefs = &app.prefs, install = target.OS == .Darwin ? nil: &app.install, state = &h.state, window = win,
+				prefs = &app.prefs, install = target.OS == .Darwin ? nil: &app.install, window = win,
 			})
 	}
 	#if target.OS != .Darwin {
@@ -397,8 +376,12 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 		app_updates_follow(app)
 		// (the window's place kept as it moves, while it is shown: hidden, it is where it was left)
 		if app.visible && !app.overlay { prefs_page.placement_track(&app.placement, &app.prefs, win, ui.now_ms()) }
-		config.user_writer_save(&app.prefs_writer, &app.prefs)
+		app_save_preferences(app)
 		if config.user_writer_failed(&app.prefs_writer) { say(app, i18n.tr("Can't save settings")) }
+		if app.prefs_reload.failed {
+			app.prefs_reload.failed = false
+			say(app, i18n.tr("Can't reload settings"))
+		}
 		#if target.OS != .Darwin {
 			if app_follow_reader(app) { host.host_settle(h) }
 		}
@@ -426,50 +409,173 @@ app_run :: proc(prefs: ^config.Prefs, hidden: bool, owner: instance.Owner, setup
 		if app.state_due { app.state_due = false; state_write(app) }
 		drag_run(app)
 		if app.hide_due { app_hide_now(app) }
+		app_updates_restart_hidden(app)
 	}
 
-	#if target.OS == .Darwin { watcher_refuse_admission(&app.watcher) }
-	app_remember(app)
-	prefs_page.standard_unwatch(&app.standard)
-	app_shutdown(&startup)
-	#if target.OS != .Darwin { setup_logo_destroy(app) }
-	view_clear(app)
-	thumbs_destroy(app)
-	entry_menu_free(&app.menu) // (its applications' icons are this renderer's: before the window goes)
-	markdown.diagrams_destroy(&app.diagrams)
-	prefs_page.changelog_destroy(&app.changelog)
-	crash_bar.destroy(&app.crash_bar)
-	// (after the last build, while the window's State is there: which views were open is written, their windows close)
-	#if target.OS == .Darwin { release_views(app) }
-	else { ui.views_destroy(&app.views) }
-	if app.preferences.win != nil { host.host_close(&app.preferences) }
-	host.host_close(h)
-	// Linux and Windows hand over to the installed copy after the watcher releases the instance.
-	#if target.OS != .Darwin { prefs_page.install_launch(&app.install) }
-	#if target.OS == .Darwin {
-		resident_finish(proc(data: rawptr) { app_free((^App)(data)) }, app)
-	}
-	else { app_free(app) }
+	app_close_required(&startup)
 	return app.exit
 }
 
 @(private)
-app_shutdown :: proc(startup: ^App_Startup) {
+APP_SHUTDOWN_LIMIT :: time.Minute
+
+@(private = "file")
+app_close_required :: proc(startup: ^App_Startup) {
+	if app_close(startup) do return
+	errln("papier: cannot start shutdown")
+	os.exit(1)
+}
+
+@(private)
+app_close :: proc(startup: ^App_Startup, started: time.Monotonic_Instant = time.monotonic_now()) -> bool {
+	if !platform.shutdown_begin(time.monotonic_advance(started, APP_SHUTDOWN_LIMIT)) do return false
+	defer platform.shutdown_end()
+	app := startup.app
+	#if target.OS == .Darwin { watcher_refuse_admission(&app.watcher) }
+	prefs_reload_protect_close(app)
+	prefs_page.leave(&app.settings_page)
+	app_remember(app)
+	prefs_page.standard_unwatch(&app.standard)
+	app_shutdown(startup, started)
+
+	#if target.OS != .Darwin { setup_logo_destroy(app) }
+	view_clear(app)
+	thumbs_destroy(app)
+	entry_menu_free(&app.menu)
+	markdown.diagrams_destroy(&app.diagrams)
+	prefs_page.changelog_destroy(&app.changelog)
+	crash_bar.destroy(&app.crash_bar)
+
+	close: App_Close_Storage
+	close.startup = startup
+
+	for h := app.shared.hosts; h != nil; h = h.next { ui.file_pickers_destroy_begin(&h.state, &close.storage) }
+
+	ui.palette_destroy_begin(&app.palette, &close.storage)
+	ui.views_destroy_begin(&app.views, &close.storage)
+	app_close_host(&app.preferences, started)
+	app_close_host(&app.main, started)
+	app_shutdown_phase(started, app_close_storage, &close)
+	ctx       := context
+	ctx.logger = {}
+	context    = ctx
+	return true
+}
+
+@(private = "file")
+app_close_host :: proc(window: ^host.Host, started: time.Monotonic_Instant) {
+	if window.win == nil do return
+	host.host_close_begin(window)
+	if !host.host_close_ready(window) {
+		app_shutdown_phase(started, proc(data: rawptr) { host.host_close_wait((^host.Host)(data)) }, window)
+	}
+	host.host_close_finish(window)
+}
+
+@(private = "file")
+App_Close_Storage :: struct {
+	startup: ^App_Startup,
+	storage: ui.Storage_Close,
+}
+
+@(private = "file")
+app_close_storage :: proc(data: rawptr) {
+	close := (^App_Close_Storage)(data)
+	app   := close.startup.app
+	ui.storage_close_finish(&close.storage)
+	saved      := app_free(app)
+	program    := app.start
+	executable := program.executable
+	program.executable = "" // Keep the path until after the instance claim is released.
+	allocator         := program.allocator
+	launch := program.launch
+	host.program_end(program)
+	ctx       := context
+	ctx.logger = {}
+	context    = ctx
+	defer memory.free(executable, allocator)
+
+	#if target.OS == .Darwin {
+		instance.serve_stop(app.watcher.server)
+		app.watcher.server = nil
+	} else { instance.owner_stop(&app.watcher.owner) }
+	instance.owner_stop(&close.startup.owner)
+
+	if !saved {
+		#if target.OS != .Darwin {
+			install_allocator := app.install.allocator.procedure != nil ?app.install.allocator: context.allocator
+			memory.free(app.install.launch, install_allocator)
+			app.install.launch = ""
+		}
+		return
+	}
+	#if target.OS != .Darwin { prefs_page.install_launch(&app.install) }
+	if app.restart != .None {
+		args := app.restart == .Hidden ? []string {"--hidden"}: nil
+		if launch == nil { launch = proc(executable: string, args: []string) -> bool { return setup.launch(executable, args) } }
+		if executable == "" || !launch(executable, args) { errln("papier: cannot restart") }
+	}
+}
+
+@(private)
+app_shutdown :: proc(startup: ^App_Startup, started: time.Monotonic_Instant = time.monotonic_now()) {
 	app   := startup.app
 	state := app.main.win != nil ? & app.main.state: nil
 	devtools.stop_begin(app.devtools, state)
-	#if target.OS == .Darwin {
-		resident_shutdown(app, app_shutdown_work, startup)
-	} else {
-		for window := app.shared.hosts; window != nil; window = window.next { ui.post_close(&window.state) }
+	app_quiesce(app)
+	#if target.OS != .Darwin { prefs_page.install_end_begin(&app.install) }
+	app_shutdown_phase(started, app_shutdown_work, startup)
+}
 
-		prefs_page.install_end_begin(&app.install)
-		worker := threads.create_and_start_with_data(startup, app_shutdown_work, context)
-		if worker == nil {
-			errln("papier: cannot start the lifecycle worker")
+@(private)
+app_quiesce :: proc(app: ^App) {
+	if app.shared.main != nil {
+		host.hosts_withdraw(&app.shared)
+	} else {
+		for h := app.shared.hosts; h != nil; h = h.next {
+			h.win.on_frame = nil
+			ui.post_close(&h.state)
+		}
+	}
+	platform.tray_destroy(app.tray)
+	app.tray = nil
+}
+
+@(private = "file")
+App_Shutdown_Phase :: struct {
+	work:      tasks.Work,
+	data:      rawptr,
+	allocator: Allocator,
+	logger:    Logger,
+}
+
+@(private)
+app_shutdown_phase :: proc(started: time.Monotonic_Instant, work: tasks.Work, data: rawptr) {
+	remaining := APP_SHUTDOWN_LIMIT - time.monotonic_since(started)
+	if remaining <= 0 {
+		errln("papier: shutdown timed out")
+		os.exit(124)
+	}
+	phase := App_Shutdown_Phase {.work, .data, allocator = context.allocator, logger = context.logger}
+	if !platform.run_shutdown(proc(data: rawptr) {
+			phase := (^App_Shutdown_Phase)(data)
+			ctx   := context
+			ctx.allocator, ctx.logger = phase.allocator, phase.logger
+			context = ctx
+			phase.work(phase.data)
+		}, &phase, remaining) {
+		errln("papier: cannot start the lifecycle worker")
+		os.exit(1)
+	}
+}
+
+@(private)
+app_discard_posts :: proc(app: ^App) {
+	for h := app.shared.hosts; h != nil; h = h.next {
+		if !ui.post_discard_closed(&h.state) {
+			errln("papier: the UI post queue is still open")
 			os.exit(1)
 		}
-		_ = threads.destroy(worker)
 	}
 }
 
@@ -482,29 +588,17 @@ app_shutdown_work :: proc(data: rawptr) {
 	if startup.ready { app_stop_workers(app) }
 	#if target.OS == .Darwin {
 		if !startup.ready { watcher_close_admission(&app.watcher) }
-		// The platform watchdog bounds the whole drain, including chores.
-		_ = ui.chores_stop(bound = 0)
-	} else {
-		if !startup.ready { instance.owner_stop(&startup.owner) }
-		prefs_page.install_end_finish(&app.install)
-		if !ui.chores_stop() {
-			errln("papier: background work did not finish")
-			os.exit(1)
-		}
-
-		for window := app.shared.hosts; window != nil; window = window.next {
-			if !ui.post_discard_closed(&window.state) {
-				errln("papier: the UI post queue is still open")
-				os.exit(1)
-			}
-		}
+		instance.serve_closing_wait(app.watcher.server)
 	}
+	prefs_reload_finish(app, startup.args)
+	_ = ui.chores_stop(bound = 0)
+	app_discard_posts(app)
+	#if target.OS != .Darwin { prefs_page.install_end_finish(&app.install) }
 }
 
 @(private = "file")
 app_stop_workers :: proc(data: rawptr) {
 	app := (^App)(data)
-	prefs_page.updates_stop(&app.updates)
 	#if target.OS == .Darwin {
 		watcher_close_admission(&app.watcher)
 		reader_stop(&app.reader)
@@ -513,6 +607,7 @@ app_stop_workers :: proc(data: rawptr) {
 	decoder_stop(&app.decoder)
 	slow_stop(&app.slow)
 	#if target.OS != .Darwin { reader_stop(&app.reader) }
+	prefs_page.updates_stop(&app.updates)
 }
 
 // The window: an overlay when window.overlay asks it and the compositor has the layer shell, else the ordinary window.
@@ -535,7 +630,7 @@ app_open_window :: proc(app: ^App, headless: bool = false) -> bool {
 	return true
 }
 
-app_free :: proc(app: ^App) {
+app_free :: proc(app: ^App) -> (saved: bool) {
 	history_list_free(&app.list)
 	if app.has_list_next { history_list_free(&app.list_next) }
 	loaded_free(&app.loaded)
@@ -553,7 +648,7 @@ app_free :: proc(app: ^App) {
 	licence_destroy(app)
 	ui.line_edit_destroy(&app.search)
 	ui.vlist_destroy(&app.vl)
-	#if target.OS != .Darwin { ui.palette_destroy(&app.palette) }
+
 	ui.shortcuts_sheet_destroy(&app.sheet)
 	qr_destroy(app)
 	ui.text_edit_destroy(&app.edit.area)
@@ -562,20 +657,20 @@ app_free :: proc(app: ^App) {
 	memory.free(app.shortcut_problem, context.allocator)
 	settings_free(&app.settings)
 	ui.keymap_destroy(&app.keymap) // (after standard_unwatch: its changes no longer reach the keymap)
-	if !config.user_writer_stop(&app.prefs_writer, &app.prefs) {
-		#if target.OS == .Darwin {
-			errln("papier: the preferences cannot be written")
-			app.exit = .Failed
-		}
+	saved = config.user_writer_stop(&app.prefs_writer, &app.prefs)
+	if !saved {
+		errln("papier: the preferences cannot be written")
+		app.exit = .Failed
 	}
 	prefs_page.placement_keeper_destroy(&app.placement)
-	config.prefs_destroy(&app.prefs)
+	prefs_reload_destroy(&app.prefs, &app.prefs_reload.live_defs)
+	return
 }
 
 // What the standard settings reach besides the interface: the renderer, the fonts, the host's partial redraw, and
 // papier's own monospace face, which the monospace setting's Default draws in (the families chosen are the toolkit's
 // to load and apply, live).
-@(private = "file")
+@(private)
 app_standard_targets :: proc(app: ^App) -> prefs_page.Standard_Targets {
 	return { renderer = &app.shared.r, fonts = &app.shared.fonts, partial_redraw = &app.main.partial_redraw, pacer = &app.main.pacer, faces = #partial[ui.Text_Face]font.Font_Id { .Mono = app.mono }, keymap = &app.keymap }
 }
@@ -829,7 +924,7 @@ app_reload :: proc(app: ^App) {
 app_follow_reader :: proc(app: ^App) -> bool {
 	res := reader_take(&app.reader, wait = target.OS != .Darwin)
 	defer reader_results_free(&res)
-	changed := false
+	changed := prefs_reload_follow(app)
 	if res.failed {
 		log.errorf("papier: the history cannot be opened: {}", res.failure)
 		#if target.OS == .Darwin { app.history_failed, changed = true, true }
@@ -888,35 +983,6 @@ ocr_offered :: proc(app: ^App) -> bool { return app.ocr_offered }
 app_job_done :: proc(app: ^App, d: ^Job_Done) {
 	#partial switch d.kind {
 	case .Drag: drag_arrived(app, d)
-	case .Read_Prefs:
-		if d.ok {
-			// (the watch is the old registry's: let go before it goes, then made on the new one, which applies its values)
-			prefs_page.standard_unwatch(&app.standard)
-			// (the install's watch of general.menu and general.autostart is the old registry's too, and its id means
-			// another observer in the new one: let go here, so that install_init watches the new registry)
-			#if target.OS != .Darwin {
-				config.unwatch(&app.prefs, app.install.watch)
-				app.install.watch = 0
-			}
-			config.prefs_destroy(&app.prefs)
-			app.prefs, d.prefs, d.ok = d.prefs, {}, false
-			// (the new registry holds papier's own definitions only: the toolkit's install.choice is declared again, as
-			// at the start, and takes the value the file gave it)
-			#if target.OS != .Darwin { prefs_page.install_init(&app.install, &app.prefs, setup_options(), &app.announcer) }
-			// (install_init hid the two switches of the new registry: the installed copy shows them again, and the
-			// desktop follows what the file says now)
-			#if target.OS != .Darwin { prefs_page.install_follow(&app.install) }
-			prefs_page.standard_watch(&app.standard, &app.prefs, &app.main.state, app_standard_targets(app))
-			// (the file holds what was just read: the writer has nothing to write until the next change)
-			app.prefs_writer.version = app.prefs.user_version
-			settings_free(&app.settings)
-			app.settings       = prefs_read(&app.prefs)
-			app.announcer.mode = app.settings.messages
-			// (the palette's settings were read from the old registry: a policy may fix other ones in the new)
-			app.palette_state.settings.source.version += 1
-			app_shortcut(app)
-			app_title_follow(app)
-		}
 	case .Join:
 		// (several entries' texts as one new entry)
 		if d.ok { copy_new_text(app, d.text, d.message); return }
@@ -933,9 +999,6 @@ app_requests :: proc(app: ^App, retry: ^bool = nil) {
 	for r in watcher_take_requests(&app.watcher, retry) {
 		switch r {
 		case .Quit: app.quit = true; return
-		case .Reload:
-			// (the file changed: the reader reads it, app_job_done applies it)
-			reader_job(&app.reader, {kind = .Read_Prefs})
 		case .Toggle: app_toggle(app)
 		case .Show: app_show(app)
 		case .Hide: app_hide(app)
@@ -948,6 +1011,7 @@ app_requests :: proc(app: ^App, retry: ^bool = nil) {
 		}
 	}
 
+	_ = app_take_prefs_reload(app)
 	app_reload(app)
 }
 

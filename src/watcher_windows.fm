@@ -24,15 +24,16 @@ Watcher_System :: struct {
 	refused: bool, // the last read was refused (the window was not in the foreground): read at the next show
 }
 
-watcher_start :: proc(wt: ^Watcher, owner: instance.Owner, window: ^platform.Window, prefs: ^config.Prefs) -> bool {
+watcher_start :: proc(wt: ^Watcher, owner: ^instance.Owner, window: ^platform.Window, prefs: ^config.Prefs,
+	work: proc(wt: ^Watcher, owner: instance.Owner) = watcher_main,
+) -> bool {
 	if !watcher_init_common(wt) do return false
-	wt.owner    = owner
 	wt.window   = window
 	wt.settings = prefs_read(prefs)
 	wt.wake     = win.CreateEventW(nil, false, false, nil)
 	if wt.wake == nil { watcher_free(wt); return false }
-	wt.thread = thread.create_and_start_with_poly_data(wt, watcher_main, context)
-	if wt.thread != nil do return true
+	wt.thread = thread.create_and_start_with_poly_data2(wt, owner^, work, context)
+	if wt.thread != nil { owner^ = {}; return true }
 	_ = win.CloseHandle(wt.wake)
 	watcher_free(wt)
 	return false
@@ -40,7 +41,7 @@ watcher_start :: proc(wt: ^Watcher, owner: instance.Owner, window: ^platform.Win
 
 // Stops the thread and waits for it.
 watcher_stop :: proc(wt: ^Watcher) {
-	watcher_inbox_close(wt)
+	watcher_inbox_finish(wt)
 	wt.stop.store(true, .Release)
 	watcher_poke(wt)
 	if wt.thread != nil {
@@ -55,7 +56,8 @@ watcher_stop :: proc(wt: ^Watcher) {
 watcher_poke :: proc(wt: ^Watcher) { _ = win.SetEvent(wt.wake) }
 
 @(private = "file")
-watcher_main :: proc(wt: ^Watcher) {
+watcher_main :: proc(wt: ^Watcher, owner: instance.Owner) {
+	wt.owner = owner
 	if err := history.system_start(classify, watcher_system_changed, wt); err != .None {
 		wt.error = fmt.to_string("papier: {}", history.SYSTEM_ERROR_TEXT[err])
 		errln(wt.error)
@@ -64,25 +66,31 @@ watcher_main :: proc(wt: ^Watcher) {
 	}
 	defer history.system_stop()
 	if !instance.owner_start(&wt.owner, watcher_message, wt) { errln("papier: the command window cannot be made") }
-	defer instance.owner_stop(&wt.owner)
 	watcher_refresh(wt)
 
 	for !wt.stop.load(.Acquire) {
 		handles := [1]win.HANDLE {wt.wake}
 		_        = win.MsgWaitForMultipleObjects(1, raw_data(handles[:]), false, win.INFINITE, win.QS_ALLINPUT)
+		if wt.stop.load(.Acquire) do break
 		instance.pump_messages() // (the instance's window: commands of other processes)
 		_ = watcher_take_settings(wt) // (the system keeps the history: no setting of the window changes it)
 
-		for c in watcher_take_queue(wt) {
-			watcher_apply(wt, c)
-			memory.free(c.text, os.heap_allocator())
-		}
+		watcher_drain(wt)
 
 		if wt.stale.exchange(false, .Acq_Rel) { watcher_refresh(wt) }
 		memory.free_all(context.temp_allocator)
 	}
 
 	instance.owner_closing(&wt.owner)
+	watcher_drain(wt)
+}
+
+@(private = "file")
+watcher_drain :: proc(wt: ^Watcher) {
+	for c in watcher_take_queue(wt) {
+		watcher_apply(wt, c)
+		memory.free(c.text, os.heap_allocator())
+	}
 }
 
 // The system's history changed (on a thread of the system's): read at the next turn of the loop.
@@ -132,13 +140,7 @@ watcher_apply :: proc(wt: ^Watcher, c: Command) {
 	case .Pin, .Unpin: // (the system does not let a program pin)
 	case .Delete: _ = history.system_delete(c.id)
 	case .Clear: _ = history.system_clear()
-	case .Reload:
-		prefs: config.Prefs
-		_, _ = prefs_open(&prefs, wt.startup_args, context.temp_allocator)
-		settings_free(&wt.settings)
-		wt.settings = prefs_read(&prefs)
-		config.prefs_destroy(&prefs)
-		watcher_request(wt, .Reload)
+	case .Reload: watcher_request_reload(wt)
 	}
 	// (each change comes back as the system's HistoryChanged, which reads the history again)
 }

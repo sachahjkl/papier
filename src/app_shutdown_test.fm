@@ -1,0 +1,274 @@
+#module papier
+
+#import "base:target"
+
+#import "std:collections"
+fmt :: #import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+time :: #import "std:temporal"
+#import "std:testing"
+trame_base :: #import "trame:base"
+#import "trame:config"
+#import "trame:host"
+#import "trame:instance"
+#import "trame:platform"
+#import "trame:prefs_page"
+#import "trame:store"
+#import "trame:testkit"
+#import "trame:ui"
+
+@(test)
+app_shutdown_saves_before_relaunch :: proc(t: ^testing.T) {
+	app_shutdown_relaunch_test(t, fail_write = false)
+}
+
+@(test)
+app_shutdown_does_not_relaunch_after_a_failed_save :: proc(t: ^testing.T) {
+	app_shutdown_relaunch_test(t, fail_write = true)
+}
+
+@(test)
+app_shutdown_retries_an_admitted_save_without_reloading :: proc(t: ^testing.T) {
+	app_shutdown_relaunch_test(t, fail_write = true, retry_write = true)
+}
+
+@(test)
+app_shutdown_honors_an_acknowledged_reload_before_relaunch :: proc(t: ^testing.T) {
+	app_shutdown_relaunch_test(t, fail_write = true, external_reload = true)
+}
+
+@(test)
+app_shutdown_keeps_the_field_validated_with_a_pending_reload :: proc(t: ^testing.T) {
+	app_shutdown_relaunch_test(t, fail_write = true, external_reload = true, final_field = true)
+}
+
+@(test)
+app_shutdown_keeps_the_field_validated_before_a_late_reload_posts :: proc(t: ^testing.T) {
+	app_shutdown_relaunch_test(t, fail_write = true, external_reload = true, final_field = true, late_reload = true)
+}
+
+@(private = "file")
+app_shutdown_relaunch_test :: proc(t: ^testing.T, fail_write: bool, external_reload: bool = false,
+	final_field: bool = false, late_reload: bool = false, retry_write: bool = false,
+) {
+	TEST_LIMIT :: 10 * time.Second
+	DEFERRED_SAVE :: time.Hour
+	INSTANCE_NAME :: "papier.test"
+	RELOAD_INSTANCE_NAME :: "papier.rx"
+	PREFS\    _PATH :: "{}/prefs.txt"
+	ATTEMPT\  _PATH :: "{}/attempted"
+	RELAUNCH\ _PATH :: "{}/relaunched"
+	PREF :: "window.close_on_copy"
+	EXTERNAL_VALUE :: "true"
+	FIELD_PREF :: "window.width"
+	FIELD_EDIT :: "740"
+	FIELD_ON_DISK :: "720"
+	testing.set_fail_timeout(t, TEST_LIMIT)
+	directory := testkit.temp_folder(t, "papier-shutdown")
+	heap      := os.heap_allocator()
+	Fixture :: struct {
+		app:        App,
+		directory:  string,
+		claimed:    bool,
+		owner:      instance.Owner,
+		fail_write: bool,
+		external_reload: bool,
+		final_field:     bool,
+		late_reload:     bool,
+		attempted:       bool,
+		released:        bool,
+	}
+	fixture := Fixture {.directory, .fail_write, .external_reload, .final_field, .late_reload}
+	app     := &fixture.app
+	if !testkit.run_worker(t, proc(data: rawptr) {
+			c := context
+			c.allocator = os.heap_allocator()
+			context     = c
+			f    := (^Fixture)(data)
+			name := instance.key(INSTANCE_NAME, f.directory)
+			outcome, owner    := instance.acquire({.name, wait_ms = -1}, nil)
+			f.claimed, f.owner = outcome == .First, owner
+			f.app.prefs        = config.prefs_make()
+			config.register(&f.app.prefs, PREF_DEFS)
+			path := fmt.temp(PREFS_PATH, f.directory)
+			f.app.prefs_path = strings.clone(path, os.heap_allocator()) or_else ""
+			if f.fail_write && os.make_directory(path) != .None do return
+			config.user_writer_start(&f.app.prefs_writer, &f.app.prefs, path, reload_pending = &f.app.watcher.reload_pending)
+			saver := &f.app.prefs_writer.file.saver
+			sync.mutex_lock(&saver.mutex)
+			saver.wait, saver.most = DEFERRED_SAVE, DEFERRED_SAVE
+			sync.mutex_unlock(&saver.mutex)
+		}, &fixture) do return
+
+	program := host.Program_Start {
+		allocator  = heap,
+		executable = strings.clone(directory, heap) or_else "",
+		launch = proc(directory: string, args: []string) -> bool {
+			_ = os.write_entire_file(fmt.temp(ATTEMPT_PATH, directory), nil)
+			if platform.is_main_thread() || len(args) != 1 || args[0] != "--hidden" do return false
+			name := instance.key(INSTANCE_NAME, directory)
+			outcome, owner := instance.acquire({.name, wait_ms = -1}, nil)
+			if outcome != .First do return false
+			defer instance.owner_stop(&owner)
+
+			data, status := os.read_entire_file(fmt.temp(PREFS_PATH, directory), context.temp_allocator)
+			if status != .None || !strings.contains(string(data), PREF) do return false
+			return os.write_entire_file(fmt.temp(RELAUNCH_PATH, directory), data) == .None
+		},
+	}
+	app.start = &program
+	startup  := App_Startup {.app, owner = fixture.owner}
+	testing.expect(t, fixture.claimed, "hold an isolated instance claim")
+	testing.expect_value(t, config.set_bool(&app.prefs, PREF, false), config.Set_Error.None)
+	config.user_writer_save(&app.prefs_writer, &app.prefs)
+	testing.expect_value(t, app.prefs_writer.version, app.prefs.user_version)
+	if fail_write {
+		_ = testkit.run_worker(t, proc(data: rawptr) {
+				store.writer_flush(&(^App)(data).prefs_writer.file)
+			}, app)
+		testing.expect(t, config.user_writer_failed(&app.prefs_writer))
+	}
+	if retry_write {
+		_ = testkit.run_worker(t, proc(data: rawptr) {
+				_ = os.remove((^App)(data).prefs_path)
+			}, app)
+	}
+	if external_reload {
+		if !testkit.run_worker(t, proc(data: rawptr) {
+				f   := (^Fixture)(data)
+				app := &f.app
+				if os.remove(app.prefs_path) != .None do return
+				text := fmt.temp("{}\n{}\t{}\n", config.USER_MAGIC, PREF, EXTERNAL_VALUE)
+				if f.final_field { text = fmt.temp("{}{}\t{}\n", text, FIELD_PREF, FIELD_ON_DISK) }
+				if !config.write_user_file(app.prefs_path, text) do return
+				if f.late_reload { f.attempted = true; return }
+				if !watcher_init_common(&app.watcher) do return
+				options        := instance.Instance_Options {name = instance.key(RELOAD_INSTANCE_NAME, f.directory), wait_ms = -1}
+				outcome, owner := instance.acquire(options, nil)
+				if outcome != .First do return
+				server: ^instance.Server
+				#if target.OS == .Darwin {
+					watcher_open_admission(&app.watcher)
+					server = instance.serve_start_checked(owner, watcher_message, &app.watcher)
+				} else {
+					server = instance.serve_start(owner, watcher_message, &app.watcher)
+				}
+				if server == nil do return
+				defer instance.serve_stop(server)
+				message    := transmute([]u8) string("reload")
+				f.attempted = instance.send(options, message) == .Forwarded
+			}, &fixture) do return
+		defer watcher_free(&app.watcher)
+		testing.expect(t, fixture.attempted, "the watcher accepted reload")
+	}
+	if final_field {
+		page       := &app.settings_page
+		page.prefs  = &app.prefs
+		field      := memory.new(type_of(page.fields.entries[0].value^), context.allocator) or { return }
+		field.dirty = true
+		ui.line_edit_set(&field.text, FIELD_EDIT)
+		name := strings.clone(FIELD_PREF, context.allocator) or { return }
+		testing.expect_value(t, collections.set(&page.fields, name, field), memory.Allocator_Error.None)
+		if late_reload {
+			// The handler has passed admission and reaches the watcher only after validation.
+			page.user    = app
+			page.changed = proc(user: rawptr, _: string) { watcher_request_reload(&(^App)(user).watcher) }
+		}
+	}
+	app_restart(app)
+	trame_base.interface_thread_mark()
+	blocking := trame_base.blocking_count_here()
+	testing.expect(t, app_close(&startup))
+	testing.expect_value(t, trame_base.blocking_count_here(), blocking)
+
+	_ = testkit.run_worker(t, proc(data: rawptr) {
+			f        := (^Fixture)(data)
+			f.claimed = os.exists(fmt.temp(RELAUNCH_PATH, f.directory))
+			f.attempted = os.exists(fmt.temp(ATTEMPT_PATH, f.directory))
+			if f.claimed {
+				text, error := os.read_entire_file(fmt.temp(RELAUNCH_PATH, f.directory), context.temp_allocator)
+				value       := EXTERNAL_VALUE if f.external_reload else "false"
+				expected    := fmt.temp("{}\n{}\t{}\n", config.USER_MAGIC, PREF, value)
+				if f.final_field { expected = fmt.temp("{}{}\t{}\n", expected, FIELD_PREF, FIELD_EDIT) }
+				f.claimed = error == .None && string(text) == expected
+			}
+			name := instance.key(INSTANCE_NAME, f.directory)
+			outcome, owner := instance.acquire({.name, wait_ms = -1}, nil)
+			f.released      = outcome == .First
+			instance.owner_stop(&owner)
+		}, &fixture)
+	testing.expect(t, fixture.released)
+	relaunch := !fail_write || external_reload || retry_write
+	testing.expect_value(t, fixture.attempted, relaunch)
+	testing.expect_value(t, fixture.claimed, relaunch)
+}
+
+@(test)
+app_shutdown_keeps_the_watchdog_armed_during_host_destruction :: proc(t: ^testing.T) {
+	TEST\  _LIMIT :: 20 * time.Second
+	CHILD\ _LIMIT :: 10 * time.Second
+	CHILD_MARKER :: "PAPIER_SHUTDOWN_DESTRUCTION_TEST"
+	WINDOW_SIZE :: [96, 96]
+	testing.set_fail_timeout(t, TEST_LIMIT)
+	if os.get_env(CHILD_MARKER, context.temp_allocator) != "1" {
+		executable, error := os.executable_path(context.temp_allocator)
+		if !testing.expect_value(t, error, os.Error.None) do return
+		child, started := os.process_start({
+				command = {executable}, stdout = os.null_file,
+				env = {fmt.temp("{}={}", testing.TEST_FILTER_VARIABLE, t.name), CHILD_MARKER + "=1"},
+			})
+		if !testing.expect_value(t, started, os.Error.None) do return
+		defer _ = os.process_close(&child)
+		result, waited := os.process_wait(&child, CHILD_LIMIT)
+		if waited == .Timeout {
+			_    = os.process_kill(&child)
+			_, _ = os.process_wait(&child, CHILD_LIMIT)
+		}
+		if testing.expect_value(t, waited, os.Error.None) { testing.expect_value(t, result.exit_code, 0) }
+		return
+	}
+	app: App
+	program: host.Program_Start
+	app.start = &program
+	startup  := App_Startup {app = &app}
+	build :: proc(_: ^host.Host, _: host.Vec2) {}
+	if !testing.expect(t, host.host_open(&app.main, &app.shared, { title = APP_TITLE, size = WINDOW_SIZE, headless = true }, build)) do return
+	if !testing.expect(t, host.host_open(&app.preferences, &app.shared, { title = "Settings", size = WINDOW_SIZE, headless = true }, build)) {
+		app_close(&startup)
+		return
+	}
+	Probe :: struct { order: [2]^platform.Window, count: int, refused: bool }
+	probe := Probe {refused = true}
+	destroyed :: proc(window: ^platform.Window, data: rawptr) {
+		probe := (^Probe)(data)
+		probe.order[probe.count] = window
+		probe.count += 1
+		admitted    := platform.shutdown_begin(time.monotonic_advance(time.monotonic_now(), TEST_LIMIT))
+		if admitted { platform.shutdown_end() }
+		probe.refused = probe.refused && !admitted
+	}
+	windows := []^platform.Window {app.main.win, app.preferences.win}
+
+	for window in windows {
+		platform.window_on_destroy(window, destroyed, &probe)
+	}
+
+	main, preferences := app.main.win, app.preferences.win
+	trame_base.interface_thread_mark()
+	blocking := trame_base.blocking_count_here()
+	started  := time.monotonic_now()
+	if testing.expect(t, platform.shutdown_begin(time.monotonic_advance(started, TEST_LIMIT))) {
+		testing.expect(t, !app_close(&startup, started))
+		testing.expect_value(t, probe.count, 0)
+		testing.expect(t, app.main.win == main && app.preferences.win == preferences)
+		platform.shutdown_end()
+	}
+	testing.expect(t, app_close(&startup, started))
+	testing.expect_value(t, trame_base.blocking_count_here(), blocking)
+	testing.expect_value(t, probe.count, len(probe.order))
+	testing.expect(t, probe.order[0] == preferences && probe.order[1] == main)
+	testing.expect(t, probe.refused, "native destruction still owns the shutdown scope")
+}

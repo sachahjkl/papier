@@ -7,9 +7,11 @@
 prefs_page :: #import "trame:prefs_page"
 update :: #import "trame:update"
 
+@(nonblocking)
 app_updates_follow :: proc(app: ^App) {
 	changed, st := prefs_page.updates_follow(&app.updates)
 	if changed {
+		app.update_phase = st.phase
 		host.host_settle(&app.main) // (the badge and the settings show the state)
 		#if target.OS == .Darwin {
 			if app.preferences.win != nil && !app.preferences.hidden { host.host_settle(&app.preferences) }
@@ -17,8 +19,13 @@ app_updates_follow :: proc(app: ^App) {
 		// (the status bar's badge shows the phase: the status line says only what it cannot, once)
 		if words, _ := update.notice(st); words != "" && app.visible { say(app, "{}", words) }
 	}
+}
+
+// Check after applying a hide request and before the resident can wait again.
+@(nonblocking)
+app_updates_restart_hidden :: proc(app: ^App) {
 	#if target.OS != .Darwin {
-		if st.phase == .Installed && !app.visible && !app.quit { app_restart(app) }
+		if app.update_phase == .Installed && !app.visible && !app.quit { app_restart(app) }
 	}
 }
 
@@ -27,12 +34,12 @@ update_restart_action :: proc(app: ^App) -> proc(user: rawptr) {
 	return proc(user: rawptr) { action_run((^App)(user), .Restart) }
 }
 
-// Trame starts the replacement after Papier drains accepted writes and releases the profile claim.
+Restart_Mode :: enum { None, Hidden, Visible }
+
+// Start the replacement only after the final writes and release of the instance.
 app_restart :: proc(app: ^App, hidden: bool = true) {
-	if app.start != nil {
-		host.restart_after_exit(app.start, hidden ? []string {"--hidden"}: nil)
-	}
-	app.quit = true
+	app.restart = hidden ? .Hidden: .Visible
+	app.quit    = true
 }
 
 // The palette can ask before the first automatic check.

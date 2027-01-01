@@ -286,16 +286,6 @@ menu_action :: proc(app: ^App, command: string, from_history: bool) -> Maybe(Act
 	return nil
 }
 
-release_views :: proc(app: ^App) {
-	close: ui.Storage_Close
-
-	for h := app.shared.hosts; h != nil; h = h.next { ui.file_pickers_destroy_begin(&h.state, &close) }
-
-	ui.palette_destroy_begin(&app.palette, &close)
-	ui.views_destroy_begin(&app.views, &close)
-	resident_finish(proc(data: rawptr) { ui.storage_close_finish((^ui.Storage_Close)(data)) }, &close)
-}
-
 resident_connect :: proc(app: ^App, work: tasks.Work, data: rawptr) {
 	window := app.main.win
 	frame  := window.on_frame
@@ -311,43 +301,6 @@ resident_startup :: proc(work: tasks.Work, data: rawptr) -> bool {
 	// A terminal command must not create an AppKit application. A marked main thread must keep pumping.
 	if !toolkit.on_interface_thread() do return tasks.run_startup(work, data)
 	return platform.run_shutdown(work, data, LIFECYCLE_LIMIT)
-}
-
-@(private = "file")
-Darwin_Shutdown :: struct {
-	app:  ^App,
-	work: tasks.Work,
-	data: rawptr,
-}
-
-// Hide the desktop surfaces and retire their admission on the main thread. The hosts still own the States.
-resident_shutdown :: proc(app: ^App, work: tasks.Work, data: rawptr) {
-	for h := app.shared.hosts; h != nil; h = h.next {
-		h.win.on_frame = nil
-		ui.post_close(&h.state)
-	}
-
-	platform.tray_destroy(app.tray)
-	app.tray = nil
-
-	for h := app.shared.hosts; h != nil; h = h.next {
-		_ = platform.set_menu_commands(h.win, nil)
-		platform.darwin_close_panels(h.win)
-		platform.hide_window(h.win)
-	}
-
-	shutdown := Darwin_Shutdown {.app, .work, .data}
-	resident_finish(proc(data: rawptr) {
-			shutdown := (^Darwin_Shutdown)(data)
-			shutdown.work(shutdown.data)
-
-			for h := shutdown.app.shared.hosts; h != nil; h = h.next {
-				if !ui.post_discard_closed(&h.state) {
-					errln("papier: the UI post queue is still open")
-					os.exit(1)
-				}
-			}
-		}, &shutdown)
 }
 
 // A refusal means the callback did not run. Do not detach resources that its producers still borrow.

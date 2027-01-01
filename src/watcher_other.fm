@@ -11,7 +11,7 @@ instance :: #import "trame:instance"
 
 Watcher_System :: struct {}
 
-watcher_start :: proc(_: ^Watcher, _: instance.Owner, _: ^platform.Window, _: ^config.Prefs) -> bool {
+watcher_start :: proc(_: ^Watcher, _: ^instance.Owner, _: ^platform.Window, _: ^config.Prefs) -> bool {
 	return false
 }
 

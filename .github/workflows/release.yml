@@ -69,10 +69,11 @@ jobs:
     container: debian:bookworm
     timeout-minutes: 40
     steps:
-      - name: git, curl, the GitHub CLI
+      - name: Install release tools and software Vulkan for headless tests
         run: |
           apt-get update -qq
-          apt-get install -y -qq git ca-certificates curl jq gh binutils xz-utils >/dev/null
+          apt-get install -y -qq git ca-certificates curl jq gh binutils xz-utils libvulkan1 mesa-vulkan-drivers >/dev/null
+          test -r /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
           git config --global --add safe.directory '*'
 
       - uses: actions/checkout@v4

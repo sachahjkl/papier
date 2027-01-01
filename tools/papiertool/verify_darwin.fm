@@ -136,6 +136,7 @@ verify_history_bundle :: proc(bundle_path, screenshot_path: string) -> (why: str
 	if !available do return "cannot reserve a loopback port"
 	log := fmt.temp("{}/resident.log", root)
 	command := []string {"/usr/bin/open", "-n", "-W", "-a", bundle, "--env", home, "--env", temp,
+		"--env", "PAPIER_TEMPORARY_PROFILE=1",
 		"--env", fmt.temp("TRAME_DEVTOOLS={}", port), "--stderr", log}
 	launcher := os.process_start({ .command }) or { return "LaunchServices did not start" }
 	defer _ = os.process_close(&launcher)

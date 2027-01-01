@@ -70,15 +70,16 @@ App :: struct {
 	standard:     prefs_page.Standard_Watch, // the toolkit's standard settings, applied as they change
 	themes_file:  prefs_page.Themes_File, // papier's themes, then the user's own (themes.txt beside the preferences)
 	licence:      prefs_page.Licence, // the licence page: the settings' Licence page
-	settings:     Settings,
-	announcer:    ui.Announcer, // where "Copied", "Saved"... are said (general.messages)
-	crash_bar:    crash_bar.Bar, // the last session's crash, said in a bar at the top of the window
-	save_id:      u64, // The entry captured when the Save dialog opens.
-	save_key:     u64, // Its content version.
-	watcher:      Watcher,
-	decoder:      Decoder, // the pictures of the preview
-	slow:         Slow, // the text of an image, the thumbnails of files
-	ocr_offered:  bool, // the slow worker said the system reads text (OCR)
+	persistent_licence: bool,
+	settings:    Settings,
+	announcer:   ui.Announcer, // where "Copied", "Saved"... are said (general.messages)
+	crash_bar:   crash_bar.Bar, // the last session's crash, said in a bar at the top of the window
+	save_id:     u64, // The entry captured when the Save dialog opens.
+	save_key:    u64, // Its content version.
+	watcher:     Watcher,
+	decoder:     Decoder, // the pictures of the preview
+	slow:        Slow, // the text of an image, the thumbnails of files
+	ocr_offered: bool, // the slow worker said the system reads text (OCR)
 	markdown_source: bool, // Markdown is shown as its source, not rendered (the session's choice)
 	ocr_reading:     u64, // the image whose text is being read (0: none; app_ocr_follow)
 	tray: ^platform.Tray,
@@ -205,7 +206,9 @@ app_prepare_devtools :: proc(data: rawptr) {
 	startup := (^App_Startup)(data)
 	startup.chores_ready = ui.chores() != nil
 	if !startup.chores_ready do return
-	startup.app.devtools, _ = devtools.start_prepare("papier")
+	startup.app.devtools, _        = devtools.start_prepare("papier")
+	startup.app.persistent_licence = !#config(TEST, false) && os.get_env("TRAME_WINDOW_TEST", context.temp_allocator) == "" &&
+	os.get_env("PAPIER_TEMPORARY_PROFILE", context.temp_allocator) == ""
 }
 
 @(private = "file")

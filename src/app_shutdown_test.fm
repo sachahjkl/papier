@@ -121,6 +121,11 @@ app_shutdown_relaunch_test :: proc(t: ^testing.T, fail_write: bool, external_rel
 	}
 	app.start = &program
 	startup  := App_Startup {.app, owner = fixture.owner}
+	licence_init(app)
+	testing.expect(t, app.licence.options.store.memory)
+	testing.expect_value(t, app.licence.options.trial.program, APP_FOLDER)
+	testing.expect_value(t, app.licence.options.trial.days, 7)
+	app.licence.trial = {ready = true, status = {state = .Expired}}
 	testing.expect(t, fixture.claimed, "hold an isolated instance claim")
 	testing.expect_value(t, config.set_bool(&app.prefs, PREF, false), config.Set_Error.None)
 	config.user_writer_save(&app.prefs_writer, &app.prefs)

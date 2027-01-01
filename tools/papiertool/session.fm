@@ -45,6 +45,7 @@ session_start :: proc(s: ^toolbox.Program_Session, dir: string, prefs: []string 
 	o := toolbox.Program_Options {
 		command = {PROGRAM, "--hidden"},
 		desktop = {config = SWAY_CONFIG, homes = true},
+		env     = {"PAPIER_TEMPORARY_PROFILE=1"},
 		files   = files[:n],
 		quit    = {PROGRAM, "quit"},
 	}

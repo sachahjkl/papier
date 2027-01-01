@@ -36,6 +36,9 @@ the files, the tests) is [docs/architecture.md](../../docs/architecture.md).
 
 ## Subtleties
 
+The Licence page shows the seven-day trial. Expiry leaves preference saves and shutdown unchanged.
+Tests, screenshots and temporary profiles keep the licence in memory so they cannot start the installed copy's trial.
+
 - The window's thread touches no disk, network, process or blocking call, and does no work in proportion to the
   history in a frame. On Linux and Windows, startup still reads the window's state and preferences before opening it.
   A drag out of the list runs the system's loop, which blocks by nature.

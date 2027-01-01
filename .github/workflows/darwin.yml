@@ -132,6 +132,7 @@ jobs:
           id: software.froment.papier
           version: ${{ steps.app.outputs.version }}
           icon: assets/logo.png
+          dmg-background: packaging/dmg-background.png
           resources: ${{ steps.resources.outputs.directory }}
           launch-test: --version
           window-test: "true"

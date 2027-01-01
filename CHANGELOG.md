@@ -3,6 +3,25 @@
 All notable changes to papier are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the versions follow [semantic versioning](https://semver.org/).
 
+## [0.49.2] - 2027-01-01 12:38
+
+### Added
+- **Seven-day trial.** The Licence page shows the trial status. All features remain available after the trial ends.
+
+### Changed
+- **Mac installation.** Finder shows Papier beside the Applications folder. The background shows where to drag the app.
+
+### Fixed
+- **Single-line fields.** Text stays visible as you type. On Windows, the caret and selection stay aligned with the text while fonts load.
+- **Restart after hiding Papier**: on Linux and Windows, Papier restarts in the background when you hide it after an update finishes.
+- **Quit with the history and settings saved.** Papier gives the entire shutdown one deadline and releases the profile before restarting.
+If Papier accepted a reload before quitting, it preserves the fields you finish editing as it closes.
+If the final settings cannot be saved, Papier reports the failure and cancels the restart.
+- **Reload your settings without losing edits.** Papier keeps changes you make while it reads the file.
+It also keeps changes made after a reload request arrives during a frame.
+If the file cannot be read or is incomplete, Papier keeps the active settings.
+If another instance just released the profile, Papier starts only after it can read the entire profile.
+
 ## [0.49.1] - 2026-12-31 18:27
 
 ### Added
@@ -741,6 +760,7 @@ The command line is `--install`, `--uninstall`, `--status` and `--setup`, as in 
   `uninstall` and `status`.
 - **papiertool**: `build`, `test`, `check`, `live` (the real program in a headless sway), `shots`, `logo`, `package`,
   `notes`, `ship`, `site`.
+[0.49.2]: https://github.com/sachahjkl/papier/releases/tag/v0.49.2
 [0.49.1]: https://github.com/sachahjkl/papier/releases/tag/v0.49.1
 [0.49.0]: https://github.com/sachahjkl/papier/releases/tag/v0.49.0
 [0.48.0]: https://github.com/sachahjkl/papier/releases/tag/v0.48.0

@@ -92,10 +92,9 @@ jobs:
             build/sqlite/STAMP
           key: sqlite-linux-v1-${{ hashFiles('ext/sqlite/**', 'tools/papiertool/build.fm') }}
 
-      # (reuse the release build papiertool check just produced: no redundant debug rebuild, and the artifact stays the release build)
       - name: papiertool live
         run: |
-          nix develop --command ./build/papiertool live --keep --no-build
+          nix develop --command ./build/papiertool live --keep
 
       - uses: actions/upload-artifact@v4
         if: always()

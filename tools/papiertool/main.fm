@@ -25,18 +25,23 @@ REPOSITORY :: "https://github.com/sachahjkl/papier"
 }
 #if target.OS == .Windows {
 	PROGRAM :: "build/papier.exe"
+	AUTOMATION_PROGRAM :: "build/automation/papier.exe"
 } else {
 	PROGRAM :: "build/papier"
+	AUTOMATION_PROGRAM :: "build/automation/papier"
 }
 
 @(private = "file")
 LINUX_DEFINES := ["THREADS_PTHREAD=true"]
 
+@(private = "file")
+RELEASE_DEFINES := ["DEBUG=false", "TRAME_DEVTOOLS=false", "TRAME_DEBUG_WINDOW=false"]
+
 // What papier is to its tool and to the toolkit's standard commands, and what Windows shows of it. papier.com's rules
 // (its console launcher, which the toolkit builds and papier embeds): a command waits and gives its output and exit code
 // through; no argument, --hidden and toggle, which may become the running papier, do not wait.
-project :: proc() -> toolbox.Project {
-	return {
+project :: proc(release: bool = false) -> toolbox.Project {
+	p := toolbox.Project {
 		name = "papier", repository = REPOSITORY, changelog = "CHANGELOG.md",
 		version_file = "src/main.fm", version_line = "APP_VERSION :: ", program = PROGRAM,
 		linux_defines = LINUX_DEFINES[:],
@@ -44,11 +49,14 @@ project :: proc() -> toolbox.Project {
 		launcher      = {default_rule = "wait", others = "(none),toggle,--hidden", refuses_exit = 2},
 		title = "Papier", description = "Clipboard manager",
 		publisher = "Froment Software", copyright = "Copyright (c) 2026 sachahjkl",
-		// (live and shots drive the release build over CDP: Devtools; only the icons papier names: Lucide_Subset; a
-		// ```mermaid block of a Markdown entry drawn: Mermaid)
 		features = {.Mermaid, .Devtools, .Lucide_Subset, .Webp},
 		works    = WORKS[:],
 	}
+	if release {
+		p.features -= {.Devtools}
+		p.defines   = RELEASE_DEFINES[:]
+	}
+	return p
 }
 
 // The `licence` and `paddle` commands: papier's licence, its development pair, its Paddle catalogue.
@@ -85,6 +93,7 @@ commands :: proc() -> []toolbox.Command {
 				check  = proc() -> cli.Exit { return toolbox.ended(papier_check()) },
 				update = papier_update.PRODUCT,
 			})
+		r[0].run_with = package_release
 		_ = collections.append_slice(&list, r)
 	}
 	_ = collections.append_slice(&list, []toolbox.Command {
@@ -101,9 +110,9 @@ commands :: proc() -> []toolbox.Command {
 	l := toolbox.licence_commands(LICENCE_TOOL)
 	_  = collections.append_slice(&list, []toolbox.Command {l[0], l[1]})
 	#if target.OS == .Darwin {
-		@(static) bundle_flags := ["out:"]
+		@(static) bundle_flags := ["out:", "automation"]
 		_ = collections.append(&list, toolbox.Command {
-				name = "bundle", usage = "[-out:dir]: package the development build as a macOS app and disk image",
+				name = "bundle", usage = "[-out:dir] [-automation]: package a local macOS app and disk image",
 				checked = true, flags = bundle_flags[:], run = bundle_application,
 			})
 		_ = collections.append(&list, toolbox.Command {
@@ -119,6 +128,14 @@ commands :: proc() -> []toolbox.Command {
 			})
 	}
 	return collections.to_slice(&list)
+}
+
+@(private = "file")
+package_release :: proc(args: []string, user: rawptr) -> cli.Exit {
+	options     := (^release.Release_Options)(user)^
+	mode, known := toolbox.build_mode_of(options.program)
+	if !known || mode != .Release do return toolbox.done("run papiertool build release first")
+	return release.package_archive(options, args)
 }
 
 main :: proc() {

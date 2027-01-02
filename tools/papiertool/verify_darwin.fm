@@ -88,7 +88,7 @@ verify_disk_image :: proc(image_path, screenshot_path: string) -> (why: string) 
 	}
 	applications := fmt.temp("{}/Applications", root)
 	if os.make_directory(mount) != .None || os.make_directory(applications) != .None do return "cannot prepare the installation folders"
-	// The package action already verified the disk image. Mount it read-only to test the same installed binary.
+	// Mount the private automation image read-only to reproduce a normal installation.
 	// Attaching an image starts a system service and can take longer than opening the installed app.
 	ATTACH_LIMIT :: time.Minute
 	if !toolbox.run({ "/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount, image },

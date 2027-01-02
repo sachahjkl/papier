@@ -143,6 +143,11 @@ jobs:
           for file in LICENSE THIRD-PARTY-NOTICES; do
             cmp -- "$file" "build/macos/Papier.app/Contents/Resources/$file"
           done
+      - name: Build the private history test image with DevTools
+        run: |
+          set -euo pipefail
+          ./build/papiertool build automation
+          ./build/papiertool bundle -automation
       - name: Check cold and warm opens of the installed history
         timeout-minutes: 8
         env:
@@ -162,12 +167,12 @@ jobs:
           # The verifier starts the installed resident with its own loopback DevTools port.
           unset FORMULA_TEST_FILTER FORMULA_TEST_TRAP TRAME_DEVTOOLS
           unset TRAME_WINDOW_TEST TRAME_WINDOW_READY TRAME_WINDOW_PNG
-          ./build/papiertool verify-installed build/macos/Papier.dmg build/macos/finder.png
+          ./build/papiertool verify-installed build/macos-history/Papier.dmg build/macos-history/finder.png
       - name: Check the disk image and both screenshots
         run: |
           set -euo pipefail
           test -s build/macos/Papier.dmg
-          for png in build/macos/window.png build/macos/finder.png; do
+          for png in build/macos/window.png build/macos-history/finder.png; do
             test -s "$png"
             /usr/bin/sips -g format "$png" | grep -Fx '  format: png'
           done
@@ -177,7 +182,7 @@ jobs:
           name: papier-window
           path: |
             build/macos/window.png
-            build/macos/finder.png
+            build/macos-history/finder.png
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

@@ -82,11 +82,11 @@ run_live :: proc(args: []string) -> cli.Exit {
 	}
 
 	if no_build {
-		if !os.exists(PROGRAM) {
-			fmt.eprintln("papiertool live: {} is not built", PROGRAM)
+		if !os.exists(AUTOMATION_PROGRAM) {
+			fmt.eprintln("papiertool live: {} is not built", AUTOMATION_PROGRAM)
 			return .Failed
 		}
-	} else if !papier_build() {
+	} else if !papier_build(automation = true) {
 		return .Failed
 	}
 	l: Live
@@ -118,12 +118,12 @@ run_live :: proc(args: []string) -> cli.Exit {
 live_clipboard :: proc(l: ^Live) {
 	TEXT :: "hello from papier live"
 	check(l, copy_and_wait(&l.session, TEXT), "a text copied is in the history")
-	list, _ := run_in(&l.session, PROGRAM, "list", "100")
+	list, _ := run_in(&l.session, AUTOMATION_PROGRAM, "list", "100")
 	if f, found := entry_of(list, TEXT); found && len(f) > 1 { check(l, f[1] == "text", "its kind is text ({})", f[1]) }
 
 	rich := "rich bold live"
 	check(l, copy_and_wait(&l.session, "<p>rich <b>bold</b> live</p>", "text/html", seen = rich), "HTML copied is in the history, its tags out of the preview")
-	list, _ = run_in(&l.session, PROGRAM, "list", "100")
+	list, _ = run_in(&l.session, AUTOMATION_PROGRAM, "list", "100")
 	if f, found := entry_of(list, rich); found && len(f) > 1 { check(l, f[1] == "html", "its kind is html ({})", f[1]) }
 
 	image := "image/png 64 × 64"
@@ -131,14 +131,14 @@ live_clipboard :: proc(l: ^Live) {
 
 	file := "/etc/hostname"
 	check(l, copy_and_wait(&l.session, "file:///etc/hostname\r\n", "text/uri-list", seen = file), "a file copied is in the history")
-	list, _ = run_in(&l.session, PROGRAM, "list", "100")
+	list, _ = run_in(&l.session, AUTOMATION_PROGRAM, "list", "100")
 	if f, found := entry_of(list, file); found && len(f) > 1 { check(l, f[1] == "files", "its kind is files ({})", f[1]) }
 
 	// a password manager's secret, then a marker: once the marker is there, the secret was seen and left out
 	check(l, wl_copy(&l.session, "hunter2-secret", "x-kde-passwordManagerHint"), "wl-copy a secret")
 	marker := "after the secret"
 	check(l, copy_and_wait(&l.session, marker), "a marker after it is in the history")
-	list, _ = run_in(&l.session, PROGRAM, "list", "100")
+	list, _ = run_in(&l.session, AUTOMATION_PROGRAM, "list", "100")
 	check(l, !strings.contains(list, "hunter2"), "the secret is not in the history")
 
 	// the same text again: the entry moves to the top, nothing is added
@@ -156,7 +156,7 @@ live_clipboard :: proc(l: ^Live) {
 
 	// an entry put back on the clipboard: every type it had
 	if f, found := entry_of(list, image); found && len(f) > 0 {
-		_, code := run_in(&l.session, PROGRAM, "copy", f[0])
+		_, code := run_in(&l.session, AUTOMATION_PROGRAM, "copy", f[0])
 		check(l, code == 0, "papier copy {}", f[0])
 		deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 		types    := ""
@@ -231,7 +231,7 @@ wait_unique_label :: proc(c: ^cdp.Client, name, text: string) -> bool {
 // new connection.
 @(private = "file")
 live_window :: proc(l: ^Live) {
-	_, code := run_in(&l.session, PROGRAM, "show")
+	_, code := run_in(&l.session, AUTOMATION_PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	c, ok := live_connect(l, "the window serves the DevTools protocol")
 	if !ok do return
@@ -259,7 +259,7 @@ live_window :: proc(l: ^Live) {
 	check(l, cdp.wait_name(&c, "palette_top", SESSION_WAIT, gone = true), "the palette is closed")
 	check(l, cdp.key(&c, "ctrl+s"), "Ctrl+S")
 	check(l, cdp.wait_for(&c, EDITED, SESSION_WAIT), "the entry is saved, edited")
-	list, _  := run_in(&l.session, PROGRAM, "list", "100")
+	list, _  := run_in(&l.session, AUTOMATION_PROGRAM, "list", "100")
 	f, found := entry_of(list, EDITED)
 	check(l, found && len(f) > 1 && f[1] == "text", "the history has it, as text")
 
@@ -292,7 +292,7 @@ live_window :: proc(l: ^Live) {
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		prefs, _ = run_in(&l.session, PROGRAM, "prefs")
+		prefs, _ = run_in(&l.session, AUTOMATION_PROGRAM, "prefs")
 		if strings.contains(prefs, "appearance.theme = Graphite") do break
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
@@ -326,9 +326,9 @@ live_window :: proc(l: ^Live) {
 	cdp.close(&c)
 
 	for round in 1..=3 {
-		_, hcode := run_in(&l.session, PROGRAM, "hide")
+		_, hcode := run_in(&l.session, AUTOMATION_PROGRAM, "hide")
 		check(l, hcode == 0, "round {}: papier hide", round)
-		_, scode := run_in(&l.session, PROGRAM, "show")
+		_, scode := run_in(&l.session, AUTOMATION_PROGRAM, "show")
 		check(l, scode == 0, "round {}: papier show", round)
 		rc    := live_connect(l, fmt.temp("round {}: the DevTools server takes a connection", round)) or_continue
 		asked := time.monotonic_now()
@@ -348,7 +348,7 @@ live_preview :: proc(l: ^Live) {
 	for i in 1..=80 { _, _ = fmt.write(&b, "Paragraph {} of the long preview, a line of text to make it tall.\n\n", i) }
 
 	check(l, copy_and_wait(&l.session, strings.to_string(&b), seen = TOP), "a long Markdown text is in the history")
-	_, code := run_in(&l.session, PROGRAM, "show")
+	_, code := run_in(&l.session, AUTOMATION_PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	c, ok := live_connect(l, "the window serves the DevTools protocol")
 	if !ok do return
@@ -412,7 +412,7 @@ wait_preview_up :: proc(c: ^cdp.Client, text: string, left, from: f64) -> bool {
 // The shortcut while the window is shown but the person went to another place.
 @(private = "file")
 live_toggle :: proc(l: ^Live) {
-	_, code := run_in(&l.session, PROGRAM, "show")
+	_, code := run_in(&l.session, AUTOMATION_PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	check(l, wait_papier_window(l, mapped = true, focused = true), "the window is shown, with the keyboard")
 	_, wcode := run_in(&l.session, "swaymsg", "workspace", "elsewhere")
@@ -426,21 +426,21 @@ live_toggle :: proc(l: ^Live) {
 // The compositor's close hides the window as Escape does, and the window comes back.
 @(private = "file")
 live_close :: proc(l: ^Live) {
-	_, code := run_in(&l.session, PROGRAM, "show")
+	_, code := run_in(&l.session, AUTOMATION_PROGRAM, "show")
 	check(l, code == 0, "papier show")
 	check(l, wait_papier_window(l, mapped = true, focused = true), "the window is shown, with the keyboard")
 	_, kcode := run_in(&l.session, "swaymsg", "[app_id=\"papier\"]", "kill")
 	check(l, kcode == 0, "the compositor asks the window to close (swaymsg kill)")
 	check(l, wait_papier_window(l, mapped = false, focused = false), "the window hides")
-	out, _ := run_in(&l.session, PROGRAM, "--status")
+	out, _ := run_in(&l.session, AUTOMATION_PROGRAM, "--status")
 	check(l, strings.contains(out, "running: true"), "papier still runs")
-	_, code = run_in(&l.session, PROGRAM, "show")
+	_, code = run_in(&l.session, AUTOMATION_PROGRAM, "show")
 	check(l, code == 0, "papier show after the close")
 	c, ok := live_connect(l, "the DevTools server takes a connection after the close")
 	if !ok do return
 	check(l, cdp.wait_for(&c, "hello from papier live", SESSION_WAIT), "a frame of the window again")
 	cdp.close(&c)
-	_, _ = run_in(&l.session, PROGRAM, "hide")
+	_, _ = run_in(&l.session, AUTOMATION_PROGRAM, "hide")
 	check(l, wait_papier_window(l, mapped = false, focused = false), "papier hide")
 }
 
@@ -462,7 +462,7 @@ live_overlay :: proc(l: ^Live) -> (dir: string) {
 	fmt.println("live: papier with window.overlay ({})", dir)
 	check(l, copy_and_wait(&o, TEXT), "overlay: a text copied is in the history")
 	check(l, copy_and_wait(&o, OTHER), "overlay: another one")
-	_, code := run_in(&o, PROGRAM, "show")
+	_, code := run_in(&o, AUTOMATION_PROGRAM, "show")
 	check(l, code == 0, "overlay: papier show")
 	c, why := toolbox.program_session_connect(&o)
 	suffix := why == "" ?"": fmt.temp(" ({})", why)
@@ -491,7 +491,7 @@ live_overlay :: proc(l: ^Live) -> (dir: string) {
 		check(l, hidden, "overlay: Sway destroyed the layer surface after the click ({} from byte {})", trace, before_click)
 	}
 	if hidden {
-		_, code = run_in(&o, PROGRAM, "show")
+		_, code = run_in(&o, AUTOMATION_PROGRAM, "show")
 		check(l, code == 0, "overlay: papier show after the click")
 		c2, why2 := toolbox.program_session_connect(&o)
 		if why2 == "" {
@@ -612,7 +612,7 @@ output_size :: proc(s: ^toolbox.Program_Session) -> (w, h: int) {
 @(private = "file")
 sway_toggle :: proc(l: ^Live) -> bool {
 	cwd, _  := os.working_directory(context.temp_allocator)
-	command := fmt.temp("exec env XDG_CONFIG_HOME={}/config XDG_DATA_HOME={}/data XDG_STATE_HOME={}/state {}/{} toggle", l.dir, l.dir, l.dir, cwd, PROGRAM)
+	command := fmt.temp("exec env XDG_CONFIG_HOME={}/config XDG_DATA_HOME={}/data XDG_STATE_HOME={}/state {}/{} toggle", l.dir, l.dir, l.dir, cwd, AUTOMATION_PROGRAM)
 	_, code := run_in(&l.session, "swaymsg", command)
 	return code == 0
 }

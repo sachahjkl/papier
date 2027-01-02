@@ -51,6 +51,8 @@ Tests, screenshots and temporary profiles keep the licence in memory so they can
 
 On a tag push, publication requires the master CI run for the same commit.
 The Linux package also runs tests in Debian, where the shipped binary links against the target glibc.
+Release builds omit Trame's debug window and DevTools endpoint. They also reject development licences.
+Keep the optimised build for CDP automation at a separate path so tests and screenshots cannot replace the release binary.
 
 The site takes its download version from the changelog. Packaging can still be in progress when master changes.
 Keep the current site until Trame verifies all three downloads. Each platform has a signed update manifest.

@@ -64,7 +64,7 @@ papier_build_commands :: proc() -> [3]toolbox.Command {
 	return {
 		{
 			name  = "build",
-			usage = fmt.to_string("[release|debug]: what papier needs built first, then {} (release: optimised, what ships; debug: fastest build)", PROGRAM),
+			usage = "[release|debug|automation]: build Papier (release: optimised; debug: unoptimised; automation: optimised with DevTools)",
 			run = build_cmd, checked = true, positionals = -1,
 		},
 		{
@@ -83,11 +83,11 @@ papier_build_commands :: proc() -> [3]toolbox.Command {
 @(private = "file")
 build_cmd :: proc(args: []string) -> cli.Exit {
 	word := len(args) > 0 ?args[0]: ""
-	if word != "" && word != "release" && word != "debug" {
-		fmt.eprintln("build: {:q} is not release or debug", word)
+	if word != "" && word != "release" && word != "debug" && word != "automation" {
+		fmt.eprintln("build: {:q} is not release, debug or automation", word)
 		return .Usage
 	}
-	return toolbox.ended(papier_build(release = word == "release", debug = word == "debug"))
+	return toolbox.ended(papier_build(release = word == "release", automation = word == "automation"))
 }
 
 @(private = "file")
@@ -104,11 +104,16 @@ check_cmd :: proc(_: []string) -> cli.Exit {
 	return toolbox.ended(papier_check())
 }
 
-papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
-	p    := project()
+papier_build :: proc(release: bool = false, automation: bool = false) -> bool {
+	p    := project(release)
 	mode := release ?toolbox.Build_Mode.Release: toolbox.Build_Mode.Debug
-	_     = debug
-	if !papier_prepare(p, mode == .Release) do return false
+	out  := PROGRAM
+	if automation {
+		mode = .Dev
+		out  = AUTOMATION_PROGRAM
+		_    = os.make_directory_all("build/automation")
+	}
+	if !papier_prepare(p, release || automation) do return false
 	lucide := toolbox.lucide_subset_path()
 	if .Lucide_Subset in p.features && lucide == "" {
 		fmt.eprintln("build: the Lucide subset ({}) is not there", toolbox.LUCIDE_SUBSET_FILE)
@@ -130,12 +135,12 @@ papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 		if why != "" { fmt.eprintln("build: {}", why); return false }
 	}
 	opts := toolbox.Formula_Build_Options {
-		pkg         = "src",
-		out         = PROGRAM,
+		pkg = "src",
+		.out,
 		root        = toolbox.toolkit_dir(p),
 		collections = toolbox.project_collections(p),
 		defines     = defs,
-		release     = mode == .Release,
+		release     = release || automation,
 		link_native = true,
 		link_fontconfig  = target.OS == .Linux,
 		windows_gui      = mode != .Debug && target.OS == .Windows,
@@ -145,14 +150,14 @@ papier_build :: proc(release: bool = false, debug: bool = false) -> bool {
 	}
 	if !toolbox.formula_build_exe(opts, { echo = true }) do return false
 	#if target.OS == .Darwin {
-		if !toolbox.run({ PROGRAM, "--version" }, { echo = true }) do return false
+		if !toolbox.run({ out, "--version" }, { echo = true }) do return false
 	}
-	mode_file := fmt.temp("{}{}", PROGRAM, toolbox.MODE_SUFFIX)
+	mode_file := fmt.temp("{}{}", out, toolbox.MODE_SUFFIX)
 	if !toolbox.write_if_changed(mode_file, toolbox.build_mode_name(mode)) {
 		fmt.eprintln("build: {} cannot be written", mode_file)
 		return false
 	}
-	fmt.println("built {}, {}", PROGRAM, toolbox.build_mode_name(mode))
+	fmt.println("built {}, {}", out, toolbox.build_mode_name(mode))
 	return true
 }
 

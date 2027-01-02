@@ -43,17 +43,17 @@ session_start :: proc(s: ^toolbox.Program_Session, dir: string, prefs: []string 
 	}
 	// (the log is the default, <dir>/papier.log)
 	o := toolbox.Program_Options {
-		command = {PROGRAM, "--hidden"},
+		command = {AUTOMATION_PROGRAM, "--hidden"},
 		desktop = {config = SWAY_CONFIG, homes = true},
 		env     = {"PAPIER_TEMPORARY_PROFILE=1"},
 		files   = files[:n],
-		quit    = {PROGRAM, "quit"},
+		quit    = {AUTOMATION_PROGRAM, "quit"},
 	}
 	if why = toolbox.program_session_start(s, dir, o); why != "" { return }
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		if out, _ := run_in(s, PROGRAM, "--status"); strings.contains(out, "running: true") { return "" }
+		if out, _ := run_in(s, AUTOMATION_PROGRAM, "--status"); strings.contains(out, "running: true") { return "" }
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 
@@ -96,12 +96,12 @@ wait_list :: proc(s: ^toolbox.Program_Session, done: proc(list: string, data: ra
 	deadline := time.monotonic_advance(time.monotonic_now(), SESSION_WAIT)
 
 	for time.monotonic_diff(time.monotonic_now(), deadline) > 0 {
-		out, code := run_in(s, PROGRAM, "list", "100")
+		out, code := run_in(s, AUTOMATION_PROGRAM, "list", "100")
 		if code == 0 && done(out, data) do return out, true
 		threads.sleep(time.from_milliseconds(SESSION_POLL_MS))
 	}
 
-	out, _ := run_in(s, PROGRAM, "list", "100")
+	out, _ := run_in(s, AUTOMATION_PROGRAM, "list", "100")
 	return out, false
 }
 

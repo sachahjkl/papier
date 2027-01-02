@@ -7,13 +7,14 @@ cli :: #import "trame:cli"
 toolbox :: #import "trame:toolbox"
 
 bundle_application :: proc(args: []string) -> cli.Exit {
-	p      := project()
-	tool   := os.absolute_path("build/trame", context.temp_allocator) or_else ""
-	binary := os.absolute_path(p.program, context.temp_allocator) or_else ""
-	icon   := os.absolute_path("assets/logo.png", context.temp_allocator) or_else ""
-	out    := os.absolute_path(toolbox.flag_value(args, "out", "build/macos"), context.temp_allocator) or_else ""
+	p    := project()
+	tool := os.absolute_path("build/trame", context.temp_allocator) or_else ""
+	automation := toolbox.has_flag(args, "automation")
+	binary     := os.absolute_path(automation ?AUTOMATION_PROGRAM: p.program, context.temp_allocator) or_else ""
+	icon       := os.absolute_path("assets/logo.png", context.temp_allocator) or_else ""
+	out        := os.absolute_path(toolbox.flag_value(args, "out", automation ?"build/macos-history": "build/macos"), context.temp_allocator) or_else ""
 	if tool == "" || binary == "" || icon == "" || out == "" || !os.exists(tool) || !os.exists(binary) {
-		fmt.eprintln("bundle: build Papier on macOS first (papiertool build)")
+		fmt.eprintln("bundle: build Papier and the Trame tool on macOS first")
 		return .Failed
 	}
 	build := os.absolute_path("build", context.temp_allocator) or { return toolbox.done("bundle: cannot resolve build directory") }
